@@ -2,9 +2,12 @@
 
 Software Requirements Specification
 
-**Course:** System Analysis and Design Assignment 1 Part I  
-**Team:** 李司翰 single member team  
-**Author and student ID:** 李司翰 2453202  
+**Course:** System Analysis and Design Assignment 1 Part I
+
+**Team:** 李司翰 single member team
+
+**Author and student ID:** 李司翰 2453202
+
 **Version:** 1.0
 
 This specification defines a manageable railway booking prototype with a complete, testable order lifecycle. It incorporates the teaching assistant's feedback by committing to the core booking workflow, scheduling verification explicitly, and deferring waitlisting until the core release passes acceptance.
@@ -219,20 +222,30 @@ All monetary values are decimal CNY with two fractional digits. The demo uses sy
 
 #### UC03 Search services
 
-**Actor and trigger:** Visitor submits origin, destination and departure date.  
-**Preconditions:** Demonstration services exist. Authentication is not required.  
-**Main flow:** 1 The visitor enters search fields. 2 The system validates distinct stations and a date from today through the next 14 days inclusive. 3 It reconciles overdue holds and retrieves matching active services whose departure is still in the future. 4 It displays service code, dated departure and arrival, fare and available capacity, ordered by departure time. 5 The visitor selects a service for review.  
-**Alternatives:** Invalid fields receive inline errors. No matches produce an empty state with editable filters. A sold out service remains visible with booking disabled. A service that sells out after search is handled by UC04.  
-**Postcondition:** Results are informational; no seat or fare is reserved.  
+**Actor and trigger:** Visitor submits origin, destination and departure date.
+
+**Preconditions:** Demonstration services exist. Authentication is not required.
+
+**Main flow:** 1 The visitor enters search fields. 2 The system validates distinct stations and a date from today through the next 14 days inclusive. 3 It reconciles overdue holds and retrieves matching active services whose departure is still in the future. 4 It displays service code, dated departure and arrival, fare and available capacity, ordered by departure time. 5 The visitor selects a service for review.
+
+**Alternatives:** Invalid fields receive inline errors. No matches produce an empty state with editable filters. A sold out service remains visible with booking disabled. A service that sells out after search is handled by UC04.
+
+**Postcondition:** Results are informational; no seat or fare is reserved.
+
 **Rules and checks:** FR03, BR02 and BR03; AC03. UI01.
 
 #### UC04 Reserve a seat
 
-**Actor and trigger:** Signed in traveller selects Reserve on the review page.  
-**Preconditions:** Selected passenger belongs to the traveller; the service is active and has not departed. The review shows the applicable fare and project rules.  
-**Main flow:** 1 The owner reviews journey and passenger. 2 The browser sends a reservation key and reviewed fare. 3 The server checks key reuse, reconciles expired holds and validates ownership, active booking uniqueness, current fare, time and inventory together. 4 It atomically records one pending order, one hold, captured snapshots, expiry and event. 5 It returns the order and payment deadline.  
-**Alternatives:** Zero availability produces a sold out message without an order. A changed fare returns the new fare for renewed review without reserving. Invalid or foreign passenger input is rejected. A repeated identical key returns the existing result; a different key for an existing active booking points to that order. An uncertain response is recovered by the same key or order list.  
-**Postcondition:** Success reduces available inventory by one. Failure creates no partial order or hold.  
+**Actor and trigger:** Signed in traveller selects Reserve on the review page.
+
+**Preconditions:** Selected passenger belongs to the traveller; the service is active and has not departed. The review shows the applicable fare and project rules.
+
+**Main flow:** 1 The owner reviews journey and passenger. 2 The browser sends a reservation key and reviewed fare. 3 The server checks key reuse, reconciles expired holds and validates ownership, active booking uniqueness, current fare, time and inventory together. 4 It atomically records one pending order, one hold, captured snapshots, expiry and event. 5 It returns the order and payment deadline.
+
+**Alternatives:** Zero availability produces a sold out message without an order. A changed fare returns the new fare for renewed review without reserving. Invalid or foreign passenger input is rejected. A repeated identical key returns the existing result; a different key for an existing active booking points to that order. An uncertain response is recovered by the same key or order list.
+
+**Postcondition:** Success reduces available inventory by one. Failure creates no partial order or hold.
+
 **Rules and checks:** FR04, BR01 to BR04, BR06 and BR07; AC04. UI02 and UI03.
 
 <!-- pagebreak -->
@@ -241,20 +254,30 @@ All monetary values are decimal CNY with two fractional digits. The demo uses sy
 
 #### UC05 Simulate payment
 
-**Actor and trigger:** Order owner selects a success or failure scenario on the payment page and submits.  
-**Preconditions:** The request is authenticated; the order is owned and pending, subject to an existing idempotent result. No card or bank information is collected.  
-**Main flow:** 1 The page shows amount, absolute expiry and advisory countdown. 2 The server validates request key and payload, locks the relevant state, and checks current server time. 3 A local successful result records one payment for the captured fare, changes PENDING to CONFIRMED, converts held capacity to sold capacity and appends the event in one commit. 4 The page displays confirmed status and history.  
-**Alternatives:** A simulated failure records the attempt and preserves PENDING and its original deadline. Another attempt uses a new key. At or after expiry, the system expires and releases the order instead of accepting payment. A cancelled order cannot be paid. A duplicate completed request returns its original outcome; a lost response prompts a refresh.  
-**Postcondition:** One successful payment exists at most; failure never extends the hold or creates another charge.  
+**Actor and trigger:** Order owner selects a success or failure scenario on the payment page and submits.
+
+**Preconditions:** The request is authenticated; the order is owned and pending, subject to an existing idempotent result. No card or bank information is collected.
+
+**Main flow:** 1 The page shows amount, absolute expiry and advisory countdown. 2 The server validates request key and payload, locks the relevant state, and checks current server time. 3 A local successful result records one payment for the captured fare, changes PENDING to CONFIRMED, converts held capacity to sold capacity and appends the event in one commit. 4 The page displays confirmed status and history.
+
+**Alternatives:** A simulated failure records the attempt and preserves PENDING and its original deadline. Another attempt uses a new key. At or after expiry, the system expires and releases the order instead of accepting payment. A cancelled order cannot be paid. A duplicate completed request returns its original outcome; a lost response prompts a refresh.
+
+**Postcondition:** One successful payment exists at most; failure never extends the hold or creates another charge.
+
 **Rules and checks:** FR05, BR02 to BR04, BR06 and BR07; AC05. UI03 and UI04.
 
 #### UC07 Cancel unpaid order
 
-**Actor and trigger:** The owner selects Cancel unpaid order and confirms.  
-**Preconditions:** An authenticated owner can access the order. Cancellation is offered only for a valid pending order.  
-**Main flow:** 1 The system explains that the hold will be released with no payment taken. 2 On confirmation it checks current status and deadline atomically. 3 If still pending before expiry, it changes the state to CANCELLED, releases the hold and appends an event. 4 The page offers a new search and displays the terminal state.  
-**Alternatives:** At or after expiry, UC11 produces EXPIRED rather than CANCELLED. If payment won the race, show CONFIRMED and the refund option when eligible. Repeating a completed cancellation shows CANCELLED with no second release. Database failure preserves the previous committed state.  
-**Postcondition:** The cancelled order has no hold or payment; inventory is released once.  
+**Actor and trigger:** The owner selects Cancel unpaid order and confirms.
+
+**Preconditions:** An authenticated owner can access the order. Cancellation is offered only for a valid pending order.
+
+**Main flow:** 1 The system explains that the hold will be released with no payment taken. 2 On confirmation it checks current status and deadline atomically. 3 If still pending before expiry, it changes the state to CANCELLED, releases the hold and appends an event. 4 The page offers a new search and displays the terminal state.
+
+**Alternatives:** At or after expiry, UC11 produces EXPIRED rather than CANCELLED. If payment won the race, show CONFIRMED and the refund option when eligible. Repeating a completed cancellation shows CANCELLED with no second release. Database failure preserves the previous committed state.
+
+**Postcondition:** The cancelled order has no hold or payment; inventory is released once.
+
 **Rules and checks:** FR07 and FR11, BR02 to BR04 and BR07; AC07 and AC11. UI03 and UI04.
 
 <!-- pagebreak -->
@@ -263,20 +286,30 @@ All monetary values are decimal CNY with two fractional digits. The demo uses sy
 
 #### UC08 Refund confirmed order
 
-**Actor and trigger:** The owner selects Refund, reviews the preview and confirms.  
-**Preconditions:** The order is owned and confirmed; first time confirmation must occur strictly before departure minus 30 minutes.  
-**Main flow:** 1 The server returns captured fare, 10 percent fee, net amount and cutoff. 2 The owner confirms with a refund key. 3 The server checks key reuse, status, time and amount. 4 The successful local simulator result, REFUNDED transition, capacity release and event commit atomically. 5 The page displays refunded status, fee, net amount and history.  
-**Alternatives:** A failed simulation records the failed attempt while retaining CONFIRMED and its sold unit. A new key can retry while eligible. A preview that crosses the cutoff is rejected on confirmation. A duplicate successful key returns its recorded refund, even after the cutoff. A second distinct request after success shows already refunded without another effect.  
-**Postcondition:** Success releases one sold unit and records one net simulated refund. Failure leaves the booking confirmed.  
+**Actor and trigger:** The owner selects Refund, reviews the preview and confirms.
+
+**Preconditions:** The order is owned and confirmed; first time confirmation must occur strictly before departure minus 30 minutes.
+
+**Main flow:** 1 The server returns captured fare, 10 percent fee, net amount and cutoff. 2 The owner confirms with a refund key. 3 The server checks key reuse, status, time and amount. 4 The successful local simulator result, REFUNDED transition, capacity release and event commit atomically. 5 The page displays refunded status, fee, net amount and history.
+
+**Alternatives:** A failed simulation records the failed attempt while retaining CONFIRMED and its sold unit. A new key can retry while eligible. A preview that crosses the cutoff is rejected on confirmation. A duplicate successful key returns its recorded refund, even after the cutoff. A second distinct request after success shows already refunded without another effect.
+
+**Postcondition:** Success releases one sold unit and records one net simulated refund. Failure leaves the booking confirmed.
+
 **Rules and checks:** FR08, BR03 to BR07; AC08. UI05 and UI04.
 
 #### UC09 Maintain services
 
-**Actor and trigger:** Staff opens service administration and saves a service or sales activation change.  
-**Preconditions:** The account has staff permission.  
-**Main flow:** 1 Staff enters code, stations, dated times, fare and integer capacity. 2 The system validates all fields and uniqueness. 3 Before any order exists it permits structural changes. After an order exists it permits only sale activation changes. 4 It commits the change and audit event and shows the resulting service and inventory.  
-**Alternatives:** Traveller access is denied. Invalid arrival times, identical stations, nonpositive fare or capacity, and duplicate dated services show errors. A structural edit racing with the first reservation is serialised so either the edit commits before the order snapshot or the edit is rejected. Deactivation never rewrites existing orders.  
-**Postcondition:** Valid changes are traceable; captured order history and inventory invariants remain consistent.  
+**Actor and trigger:** Staff opens service administration and saves a service or sales activation change.
+
+**Preconditions:** The account has staff permission.
+
+**Main flow:** 1 Staff enters code, stations, dated times, fare and integer capacity. 2 The system validates all fields and uniqueness. 3 Before any order exists it permits structural changes. After an order exists it permits only sale activation changes. 4 It commits the change and audit event and shows the resulting service and inventory.
+
+**Alternatives:** Traveller access is denied. Invalid arrival times, identical stations, nonpositive fare or capacity, and duplicate dated services show errors. A structural edit racing with the first reservation is serialised so either the edit commits before the order snapshot or the edit is rejected. Deactivation never rewrites existing orders.
+
+**Postcondition:** Valid changes are traceable; captured order history and inventory invariants remain consistent.
+
 **Rules and checks:** FR09 and FR10, BR03, BR07 and BR08; AC09 and AC10. UI06.
 
 <!-- pagebreak -->

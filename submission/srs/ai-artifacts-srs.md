@@ -1,8 +1,11 @@
 # SRS AI use and artifact record
 
-**Project:** Railway Ticket Booking and Order Management  
-**Student:** 李司翰 2453202  
-**Stage:** SRS preparation  
+**Project:** Railway Ticket Booking and Order Management
+
+**Student:** 李司翰 2453202
+
+**Stage:** SRS preparation
+
 **AI assistant:** The current Codex conversation
 
 ## Actual user input
