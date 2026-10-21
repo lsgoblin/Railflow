@@ -1,0 +1,177 @@
+<section class="slide hero dark accent" data-layout="SWISS-COVER-ASCII" data-animate="hero" aria-label="Title slide">
+  <div class="canvas-card">
+    <canvas class="ascii-bg" aria-hidden="true"></canvas>
+    <div class="chrome-min"><div class="l">SAD ASSIGNMENT 1 · IDEA SUBMISSION</div><div class="r">01 / 12</div></div>
+    <div style="flex:1;display:grid;grid-template-rows:auto 1fr auto;gap:2.5vh">
+      <div data-anim="kicker" class="t-meta" style="color:rgba(255,255,255,.78)">12306 AS A REAL-WORLD DOMAIN REFERENCE</div>
+      <h1 data-anim="title" style="align-self:center;font-size:min(7vw,12.2vh);font-weight:200;line-height:.99;letter-spacing:-.04em;color:#fff;max-width:90vw">Railway Ticket<br>Booking &amp; Order<br><span style="font-style:italic;font-weight:300">Management</span></h1>
+      <div data-anim="bottom" style="border-top:1px solid rgba(255,255,255,.35);padding-top:2.2vh;display:flex;justify-content:space-between;align-items:end;gap:3vw">
+        <p class="lead" style="max-width:45ch;color:#fff">A focused booking lifecycle with clear order states, deadlines and next actions.</p>
+        <div class="t-meta" style="color:rgba(255,255,255,.8);white-space:nowrap;text-align:right">TEAM: 李司翰 (SOLO)<br>MEMBER: LI SIHAN · 2453202</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide split hero dark" data-layout="S03" data-animate="split-statement" aria-label="Problem and motivation">
+  <div class="canvas-card"><div class="split-half">
+    <div class="half b-ink" style="justify-content:space-between">
+      <div class="chrome-min"><div class="l">THE PROBLEM</div><div class="r">02 / 12</div></div>
+      <div data-anim="manifesto"><div class="t-cat on-dark" style="margin-bottom:2vh">A BOOKING IS A CHANGING STATE</div><h2 style="font-size:min(6.1vw,10.5vh);font-weight:200;line-height:1.02;letter-spacing:-.035em;color:#fff">A seat is<br>only part of<br>the story.</h2></div>
+      <div class="t-meta" style="color:rgba(255,255,255,.65)">SEARCH → RESERVE → PAY → CHANGE</div>
+    </div>
+    <div class="half b-grey" style="justify-content:space-between">
+      <div class="chrome-min"><div class="l">DESIGN QUESTION</div><div class="r">REAL RULES · TESTABLE MODEL</div></div>
+      <p data-anim="rules" style="font-size:min(3.1vw,5.4vh);font-weight:300;line-height:1.26;letter-spacing:-.02em;max-width:18ch">Can a traveller tell <em style="font-style:normal;color:var(--accent)">what state the order is in</em>, when a deadline applies, and what action comes next?</p>
+      <p class="t-body-sm" style="max-width:42ch">12306’s public search, waitlist and refund rules provide a real operational basis. User confusion remains a hypothesis to test through interviews and prototype tasks.</p>
+    </div>
+  </div></div>
+</section>
+
+<section class="slide light" data-layout="S08" data-animate="duo-mirror" aria-label="Intended users">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">PROJECT IDEA · USERS</div><div class="r">03 / 12</div></div>
+    <div data-anim="head"><div class="t-cat" style="margin-bottom:1vh">TWO HUMAN ROLES</div><h2 class="h-xl" style="font-size:min(5.2vw,9vh)">Who uses the system?</h2></div>
+    <div class="duo-compare" style="margin-top:7vh">
+      <div class="col"><div class="col-tag"><span class="num">01</span> CUSTOMER</div><h3 class="col-ttl">Traveller</h3><p class="col-desc">Find a service, choose a test passenger, reserve a seat and manage an order.</p><ul class="col-list"><li>See status and payment deadline</li><li>Cancel or request an eligible refund</li><li>Understand the next available action</li></ul></div>
+      <span class="vrule" aria-hidden="true"></span>
+      <div class="col accent"><div class="col-tag"><span class="num">02</span> OPERATIONS</div><h3 class="col-ttl">Administrator</h3><p class="col-desc">Maintain demonstration services, fares and inventory, then inspect order events.</p><ul class="col-list"><li>Set up repeatable scenarios</li><li>Review the history of each state change</li><li>Protect confirmed bookings from silent edits</li></ul></div>
+    </div>
+    <p class="t-body-sm" style="margin-top:2vh">A simulated payment service returns controlled success, failure and duplicate responses.</p>
+  </div>
+</section>
+
+<section class="slide light" data-layout="S11" data-animate="timeline-walk" aria-label="Core booking journey">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">CORE JOURNEY</div><div class="r">04 / 12</div></div>
+    <div data-anim="head"><div class="t-cat" style="margin-bottom:1vh">FROM SEARCH TO AN EXPLAINABLE ORDER</div><h2 class="h-xl" style="font-size:min(5.7vw,10vh)">One complete journey.</h2></div>
+    <div class="timeline-h" style="min-height:35vh;max-height:43vh">
+      <div class="tl-row">
+        <div class="th-node up"><div class="label"><span class="yr">01</span><span class="name">Search</span></div><span class="dot"></span></div>
+        <div class="th-node down"><div class="label"><span class="yr">02</span><span class="name">Review journey<br>&amp; passenger</span></div><span class="dot"></span></div>
+        <div class="th-node up"><div class="label"><span class="yr">03</span><span class="name">Reserve seat</span></div><span class="dot"></span></div>
+        <div class="th-node down"><div class="label"><span class="yr">04</span><span class="name">Simulated<br>payment</span></div><span class="dot"></span></div>
+        <div class="th-node up accent"><div class="label"><span class="yr">05</span><span class="name">Manage order<br>&amp; refund</span></div><span class="dot"></span></div>
+      </div>
+    </div>
+    <div class="t-body" style="border-top:1px solid var(--grey-2);padding-top:2vh;max-width:63ch">At every step, the order view makes the current status, deadline and permitted next action visible.</div>
+  </div>
+</section>
+
+<section class="slide dark" data-layout="S04" data-animate="grid-reveal" aria-label="Minimum viable product capabilities">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">FIRST RELEASE · SIX CAPABILITIES</div><div class="r">05 / 12</div></div>
+    <div data-anim="head"><div class="t-cat on-dark" style="margin-bottom:1vh">THE MVP</div><h2 class="h-xl" style="font-size:min(5.3vw,9vh)">Small enough to build.<br>Rich enough to analyse.</h2></div>
+    <div class="sub-grid-3-2" style="margin-top:4vh;max-height:52vh">
+      <article class="sub-card"><span class="nb-corner">01</span><i data-lucide="users" aria-hidden="true"></i><h3 class="ttl">Accounts &amp; passengers</h3><p class="desc">Synthetic adult profiles and role-controlled access.</p></article>
+      <article class="sub-card"><span class="nb-corner">02</span><i data-lucide="search" aria-hidden="true"></i><h3 class="ttl">Service search</h3><p class="desc">Origin, destination, date, fare and seat availability.</p></article>
+      <article class="sub-card"><span class="nb-corner">03</span><i data-lucide="ticket" aria-hidden="true"></i><h3 class="ttl">Seat reservation</h3><p class="desc">Create an unpaid order only when a seat is held.</p></article>
+      <article class="sub-card"><span class="nb-corner">04</span><i data-lucide="credit-card" aria-hidden="true"></i><h3 class="ttl">Simulated payment</h3><p class="desc">Success, failure, retry and reservation expiry.</p></article>
+      <article class="sub-card"><span class="nb-corner">05</span><i data-lucide="receipt-text" aria-hidden="true"></i><h3 class="ttl">Orders &amp; refunds</h3><p class="desc">State history, cancellation and eligible refund.</p></article>
+      <article class="sub-card"><span class="nb-corner">06</span><i data-lucide="settings-2" aria-hidden="true"></i><h3 class="ttl">Administration</h3><p class="desc">Maintain test services and inspect order events.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="slide light" data-layout="S08" data-animate="duo-mirror" aria-label="Project scope and extension">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">BOUNDARIES</div><div class="r">06 / 12</div></div>
+    <div data-anim="head"><div class="t-cat" style="margin-bottom:1vh">12306-INSPIRED, CONTROLLED FOR COURSEWORK</div><h2 class="h-xl" style="font-size:min(5.2vw,9vh)">A deliberate boundary.</h2></div>
+    <div class="duo-compare" style="margin-top:7vh">
+      <div class="col accent"><div class="col-tag"><span class="num">01</span> FIRST RELEASE</div><h3 class="col-ttl">Direct journeys</h3><p class="col-desc">A repeatable dataset: about ten services per day, one seat class and one adult passenger per order.</p><ul class="col-list"><li>Test identities and simulated transactions</li><li>Configurable reservation and refund rules</li><li>No live inventory, banking or identity provider</li></ul></div>
+      <span class="vrule" aria-hidden="true"></span>
+      <div class="col"><div class="col-tag"><span class="num">02</span> CONDITIONAL EXTENSION</div><h3 class="col-ttl">Waitlisting</h3><p class="col-desc">A simplified queue for one service and passenger, inspired by published 12306 rules.</p><ul class="col-list"><li>Simulated advance payment</li><li>Fulfilment deadline and explicit outcome</li><li>Attempted after core booking tests pass</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide dark" data-layout="S13" data-animate="three-forces" aria-label="Market context and distinction">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">MARKET CONTEXT · DOCUMENTED PRODUCTS</div><div class="r">07 / 12</div></div>
+    <div class="three-forces" style="flex:1;min-height:0">
+      <div class="hero-ink-col" data-anim="head"><div class="t-cat on-dark">THREE REFERENCES</div><h2 style="font-size:min(3.8vw,6.8vh);font-weight:200;line-height:1.04;letter-spacing:-.03em">A real market.<br>A focused<br><span style="color:var(--accent-bright)">question.</span></h2><p class="t-body-sm" style="color:rgba(255,255,255,.76)">Our distinction: explain deadline, order state and next action together. The value of that presentation will be tested.</p></div>
+      <div class="force-stack">
+        <article class="force-card"><span class="force-num">01</span><div><h3>China Railway 12306</h3><p>Primary domain reference for search, waitlist and refund rules. Its full scope is beyond this release.</p><a href="https://kyfw.12306.cn/otn/leftTicket/init" target="_blank" rel="noopener">Search ↗</a> · <a href="https://mobile.12306.cn/otsmobile/h5/otsbussiness/houbuRules/houbuRules.html" target="_blank" rel="noopener">Waitlist ↗</a> · <a href="https://mobile.12306.cn/otsmobile/h5/otsbussiness/info/orderWarmTips.html?hiddenNav=true&amp;tabIndex=6" target="_blank" rel="noopener">Refund ↗</a></div></article>
+        <article class="force-card"><span class="force-num">02</span><div><h3>Trip.com China Trains</h3><p>Booking, changes, cancellation and sold-out alternatives. A wider travel platform than this prototype.</p><a href="https://www.trip.com/trains/china/" target="_blank" rel="noopener">Product guide ↗</a></div></article>
+        <article class="force-card"><span class="force-num">03</span><div><h3>Trainline</h3><p>Ticket management and refund guidance. Useful interaction reference; its market rules do not transfer directly.</p><a href="https://www.thetrainline.com/information/how-to-manage-your-booking" target="_blank" rel="noopener">Booking help ↗</a></div></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide light" data-layout="S05" data-animate="stack-build" aria-label="Proposed technology">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">PROPOSED TECHNOLOGY</div><div class="r">08 / 12</div></div>
+    <div data-anim="head"><div class="t-cat" style="margin-bottom:1vh">A SIMPLE, TESTABLE ARCHITECTURE</div><h2 class="h-xl" style="font-size:min(5.6vw,9.5vh)">One application.<br>One source of truth.</h2></div>
+    <div class="stack-row" style="max-height:45vh;margin-top:5vh">
+      <div class="stack-block b-grey"><span class="layer-nb">01 / INTERFACE</span><i data-lucide="monitor" aria-hidden="true"></i><h3 class="layer-ttl">Browser UI</h3><p class="layer-desc">Django templates and Bootstrap for responsive search, booking and order views.</p><span class="layer-tag">HTML · CSS · LIGHT JS</span></div>
+      <div class="stack-block b-accent"><span class="layer-nb">02 / APPLICATION</span><i data-lucide="workflow" aria-hidden="true"></i><h3 class="layer-ttl">Django</h3><p class="layer-desc">Accounts, business rules, state transitions, administration and simulated payment responses.</p><span class="layer-tag">PYTHON · SERVER CONTROL</span></div>
+      <div class="stack-block b-ink"><span class="layer-nb">03 / DATA</span><i data-lucide="database" aria-hidden="true"></i><h3 class="layer-ttl">PostgreSQL</h3><p class="layer-desc">Transactions and contested-seat locking keep inventory and orders consistent.</p><span class="layer-tag">ATOMIC RESERVATIONS</span></div>
+    </div>
+    <p class="t-body-sm" style="margin-top:2vh">The application itself does not need an LLM to allocate seats or process payments.</p>
+  </div>
+</section>
+
+<section class="slide light" data-layout="S11" data-animate="timeline-walk" aria-label="Preliminary plan">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">ONE-PERSON DELIVERY PLAN</div><div class="r">09 / 12</div></div>
+    <div data-anim="head"><div class="t-cat" style="margin-bottom:1vh">SHORT BACKLOG · WEEKLY REVIEW</div><h2 class="h-xl" style="font-size:min(5.4vw,9.5vh)">From idea to evidence.</h2></div>
+    <div class="timeline-h" style="min-height:35vh;max-height:43vh">
+      <div class="tl-row">
+        <div class="th-node up"><div class="label"><span class="yr">12 OCT</span><span class="name">Idea<br>submission</span></div><span class="dot"></span></div>
+        <div class="th-node down"><div class="label"><span class="yr">13–22 OCT</span><span class="name">Interviews<br>&amp; SRS</span></div><span class="dot"></span></div>
+        <div class="th-node up accent"><div class="label"><span class="yr">23 OCT</span><span class="name">Requirements<br>submission</span></div><span class="dot"></span></div>
+        <div class="th-node down"><div class="label"><span class="yr">LATER BRIEFS</span><span class="name">Design<br>&amp; implementation</span></div><span class="dot"></span></div>
+        <div class="th-node up"><div class="label"><span class="yr">IF CORE PASSES</span><span class="name">Waitlist<br>extension</span></div><span class="dot"></span></div>
+      </div>
+    </div>
+    <div class="t-body" style="border-top:1px solid var(--grey-2);padding-top:2vh;max-width:65ch">Git and GitHub track changes and the backlog; diagrams.net holds process and use-case models. Instructor feedback will shape the SRS.</div>
+  </div>
+</section>
+
+<section class="slide dark" data-layout="S19" data-animate="four-cards" aria-label="Challenges and professional growth">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">CHALLENGES · RESPONSE</div><div class="r">10 / 12</div></div>
+    <div data-anim="head"><div class="t-cat on-dark" style="margin-bottom:1vh">WHAT COULD GO WRONG</div><h2 class="h-xl" style="font-size:min(5.4vw,9.2vh)">Make the edge cases visible.</h2></div>
+    <div class="four-cards" style="margin-top:7vh;flex:1;max-height:42vh">
+      <article class="fc-col"><div class="t-meta">— 01 / INVENTORY</div><h3>Last seat</h3><p>Use atomic reservation and test two users competing for the final seat.</p></article>
+      <article class="fc-col"><div class="t-meta">— 02 / RETRIES</div><h3>Duplicate result</h3><p>Make payment and refund results idempotent, then test repeated calls.</p></article>
+      <article class="fc-col"><div class="t-meta">— 03 / LIFECYCLE</div><h3>Expiry</h3><p>Define one order state model and verify cancellation and refund boundaries.</p></article>
+      <article class="fc-col"><div class="t-meta">— 04 / CAPACITY</div><h3>Solo scope</h3><p>Prioritise direct journeys; add the waitlist only after the core is reliable.</p></article>
+    </div>
+    <p class="t-body-sm" style="color:rgba(255,255,255,.8);border-top:1px solid rgba(255,255,255,.25);padding-top:2vh">Professional growth: translate public railway rules into traceable requirements and improve transaction modelling and usability evaluation.</p>
+  </div>
+</section>
+
+<section class="slide hero light" data-layout="S09" data-animate="statement" aria-label="AI use and verification">
+  <div class="canvas-card">
+    <div class="chrome-min"><div class="l">AI TOOLS REFLECTION</div><div class="r">11 / 12</div></div>
+    <div class="dot-mat" aria-hidden="true" style="position:absolute;right:5vw;top:20vh;width:25vw;height:32vh;color:var(--accent);opacity:.3"></div>
+    <div data-anim="head" style="position:relative;z-index:1;display:flex;flex-direction:column;justify-content:center;flex:1;gap:3vh">
+      <div class="t-cat">ONE CODEX CONVERSATION</div>
+      <h2 style="font-size:min(8.2vw,14vh);font-weight:200;line-height:.99;letter-spacing:-.05em;max-width:13ch">AI assisted.<br><span style="color:var(--accent)">I verified.</span></h2>
+      <p class="t-body" style="max-width:68ch">Codex and guizang-ppt-skill helped interpret the brief, compare public sources, prepare the Word idea and build this HTML deck. They accelerated drafting and layout, but could not establish user findings or guarantee current railway rules. I checked the sources, narrowed the scope and reviewed the generated material. Prompts and scripts are documented in the companion submission materials.</p>
+    </div>
+    <div class="t-meta" style="border-top:1px solid var(--grey-2);padding-top:2vh">2.5 HOURS HUMAN WORK · ONE 5-HOUR PLUS USAGE WINDOW · TASK-SPECIFIC COST NOT CALCULABLE</div>
+  </div>
+</section>
+
+<section class="slide split hero dark" data-layout="SWISS-CLOSING-ASCII" data-animate="split-statement" aria-label="Closing slide">
+  <div class="canvas-card"><div class="split-half">
+    <div class="half b-accent" style="justify-content:space-between;position:relative;overflow:hidden">
+      <canvas class="ascii-bg" aria-hidden="true"></canvas>
+      <div class="chrome-min" style="position:relative;z-index:1"><div class="l">12 / 12</div><div class="r">PROJECT IDEA</div></div>
+      <div data-anim="manifesto" style="position:relative;z-index:1"><div class="t-cat on-dark" style="margin-bottom:2vh">THE PROPOSAL</div><h2 style="font-size:min(5.7vw,10vh);font-weight:200;line-height:1.04;letter-spacing:-.04em;color:#fff">Model the rules.<br>Explain the<br><span style="font-style:italic;font-weight:300">state.</span></h2></div>
+      <div class="t-meta" style="position:relative;z-index:1;color:rgba(255,255,255,.8);border-top:1px solid rgba(255,255,255,.35);padding-top:2vh">LI SIHAN · 2453202</div>
+    </div>
+    <div class="half" style="justify-content:space-between">
+      <div class="chrome-min"><div class="l">THREE TAKEAWAYS</div><div class="r">Q&amp;A</div></div>
+      <div data-anim="rules" class="closing-rules">
+        <div><span>01</span><p><strong>Real domain</strong><br>12306 public rules ground the problem.</p></div>
+        <div><span>02</span><p><strong>Bounded release</strong><br>Direct journeys and simulated transactions make it feasible.</p></div>
+        <div><span>03</span><p><strong>Verifiable behavior</strong><br>Order states, deadlines and retries can be tested.</p></div>
+      </div>
+      <div class="t-meta" style="text-align:right">THANK YOU →</div>
+    </div>
+  </div></div>
+</section>
