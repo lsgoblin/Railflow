@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI05 Refund preview — static prototype</title>
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<div class="screen">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div>
+        <strong>RAIL</strong>
+        <small>BOOKING / DEMO</small>
+      </div>
+    </div>
+    <nav class="nav">
+      <span>Search</span>
+      <span class="active">My orders</span>
+      <span class="quiet">Demo account</span>
+    </nav>
+    <div class="top-meta">Asia / Shanghai<br>CNY · demo data</div>
+  </header>
+
+  <div class="subbar">
+    <div class="crumbs">
+      <span>My orders</span><span class="slash">/</span><span>DEMO 0001</span><span class="slash">/</span><span class="current">Refund preview</span>
+    </div>
+  </div>
+
+  <div class="titlebar">
+    <div>
+      <div class="kicker">Record / refund</div>
+      <h1>Preview refund</h1>
+      <p class="sub">See the exact net amount and cutoff before ending this confirmed booking.</p>
+    </div>
+    <div class="title-side">
+      <div class="side-label">Project policy</div>
+      <div class="side-value">10% FEE · 30 MIN CUTOFF</div>
+    </div>
+  </div>
+
+  <main class="content">
+
+    <div class="refund-grid">
+      <section>
+        <div class="refund-booking">
+          <div class="booking-head">
+            <div>
+              <div class="label">Booking to refund</div>
+              <div class="booking-id">DEMO 0001</div>
+            </div>
+            <span class="status green">Confirmed</span>
+          </div>
+
+          <div class="route">
+            <div>
+              <span class="station-time num">09:00</span>
+              <span class="station">Shanghai Hongqiao</span>
+            </div>
+            <div class="between">
+              <span class="duration">1H 30M · DIRECT</span>
+            </div>
+            <div>
+              <span class="station-time num">10:30</span>
+              <span class="station right">Nanjing South</span>
+            </div>
+          </div>
+
+          <div class="passenger-compact">
+            <span>Demo Traveller A · one adult · one seat</span>
+            <span class="num">Thu 22 Oct 2026</span>
+          </div>
+        </div>
+
+        <div class="consequences">
+          <div class="label">What confirmation does</div>
+          <div class="consequence">
+            <span class="n">01</span>
+            <div>
+              <div class="c-title">Ends this booking</div>
+              <div class="c-copy">The order becomes REFUNDED and no further action is offered.</div>
+            </div>
+          </div>
+          <div class="consequence">
+            <span class="n">02</span>
+            <div>
+              <div class="c-title">Releases one seat</div>
+              <div class="c-copy">The confirmed seat returns to this service once.</div>
+            </div>
+          </div>
+          <div class="consequence">
+            <span class="n">03</span>
+            <div>
+              <div class="c-title">Records a simulated refund</div>
+              <div class="c-copy">CNY 90.00 net is recorded locally; no real funds move.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="failure-note"><strong>If the simulation fails:</strong> the order stays confirmed and the seat stays sold. You may try again while the cutoff has not passed.</div>
+      </section>
+
+      <section class="receipt-panel">
+        <div class="receipt-head">
+          <div>
+            <div class="label">Refund calculation</div>
+            <div class="receipt-title">Original fare and project fee</div>
+          </div>
+          <span class="status gray">Local simulator</span>
+        </div>
+
+        <div class="receipt-rows">
+          <div class="receipt-row">
+            <span class="name">Captured fare</span>
+            <span class="fill"></span>
+            <span class="amt">CNY 100.00</span>
+          </div>
+          <div class="receipt-row">
+            <span class="name">Fee · 10%</span>
+            <span class="fill"></span>
+            <span class="amt neg">− CNY 10.00</span>
+          </div>
+        </div>
+
+        <div class="receipt-total">
+          <div>
+            <div class="label">Net refund · simulated</div>
+            <div class="money">
+              <span class="ccy">CNY</span>
+              <span class="value num">90.00</span>
+            </div>
+          </div>
+          <div class="receipt-total-note">Credited to the<br>local demo record</div>
+        </div>
+
+        <div class="deadline">
+          <div class="label label-red">Confirm strictly before</div>
+          <div class="stamp">22 OCT 2026 · 08:30:00</div>
+          <div class="basis">At or after this time the refund is refused. Times in Asia/Shanghai; eligibility is rechecked on confirmation.</div>
+        </div>
+
+        <div class="refund-facts">
+          <div>
+            <span class="k">Eligibility</span>
+            <span class="v">Owner · confirmed</span>
+          </div>
+          <div>
+            <span class="k">Fee rule</span>
+            <span class="v">10% · half up</span>
+          </div>
+          <div>
+            <span class="k">After success</span>
+            <span class="v">REFUNDED · terminal</span>
+          </div>
+        </div>
+
+        <div class="action-stack">
+          <div class="action-block primary">
+            <button class="btn wide" type="button">Confirm refund · CNY 90.00</button>
+            <div class="consequence-line">Ends this booking and releases the one seat.</div>
+          </div>
+          <div class="action-block">
+            <button class="btn secondary wide" type="button">Keep my booking</button>
+            <div class="consequence-line">No change. The order stays confirmed.</div>
+          </div>
+          <div class="refund-disclaimer">A failed simulation leaves the order confirmed. A retry needs a new request key while eligible.</div>
+        </div>
+      </section>
+    </div>
+
+  </main>
+
+  <footer class="footer">
+    <span>Static design prototype · synthetic data</span>
+    <span>All times Asia/Shanghai · CNY</span>
+  </footer>
+</div>
+</body>
+</html>

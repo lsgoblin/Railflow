@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI02 Review journey and passenger — static prototype</title>
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<div class="screen">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div>
+        <strong>RAIL</strong>
+        <small>BOOKING / DEMO</small>
+      </div>
+    </div>
+    <nav class="nav">
+      <span class="active">Search</span>
+      <span>My orders</span>
+      <span class="quiet">Demo account</span>
+    </nav>
+    <div class="top-meta">Asia / Shanghai<br>CNY · demo data</div>
+  </header>
+
+  <div class="subbar">
+    <div class="steps">
+      <div class="step is-done"><span class="step-num">01</span><span>Search</span></div>
+      <div class="step is-active"><span class="step-num">02</span><span>Review</span></div>
+      <div class="step"><span class="step-num">03</span><span>Pay</span></div>
+    </div>
+    <div class="submeta">One adult · one class · direct</div>
+  </div>
+
+  <div class="titlebar">
+    <div>
+      <div class="kicker">02 / Review before reserving</div>
+      <h1>Review and reserve</h1>
+      <p class="sub">Confirm the journey and the passenger. No seat is held until reservation succeeds.</p>
+    </div>
+    <div class="title-side">
+      <div class="side-label">Hold rule</div>
+      <div class="side-value">10 MIN OR DEPARTURE</div>
+    </div>
+  </div>
+
+  <main class="content review-content">
+
+    <div class="review-grid">
+      <section>
+        <div class="journey-ticket">
+          <div class="ticket-head">
+            <div>
+              <div class="label">Selected journey</div>
+              <div class="ticket-code">G DEMO 01</div>
+            </div>
+            <div class="ticket-date">Thu 22 Oct 2026</div>
+          </div>
+
+          <div class="route">
+            <div>
+              <span class="station-time num">09:00</span>
+              <span class="station">Shanghai Hongqiao</span>
+            </div>
+            <div class="between">
+              <span class="duration">1H 30M · DIRECT</span>
+            </div>
+            <div>
+              <span class="station-time num">10:30</span>
+              <span class="station right">Nanjing South</span>
+            </div>
+          </div>
+
+          <div class="ticket-facts">
+            <div>
+              <span class="k">Date</span>
+              <span class="v">Thu 22 Oct 2026</span>
+            </div>
+            <div>
+              <span class="k">Class</span>
+              <span class="v">One class</span>
+            </div>
+            <div>
+              <span class="k">Journey</span>
+              <span class="v">Direct · full route</span>
+            </div>
+            <div>
+              <span class="k">Fare</span>
+              <span class="v num">CNY 100.00 / adult</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <div class="label">Passenger</div>
+          <span class="text-link">Manage passengers</span>
+        </div>
+
+        <div class="passenger-row">
+          <span class="radio-mark is-on" aria-hidden="true"></span>
+          <div class="passenger-main">
+            <div class="passenger-name">Demo Traveller A</div>
+            <div class="passenger-sub">Adult · TEST **** 0001 · synthetic profile</div>
+          </div>
+          <div class="passenger-side">Owned profile</div>
+        </div>
+
+        <div class="review-note">Only a passenger owned by this account can be selected. The order keeps this passenger snapshot.</div>
+      </section>
+
+      <aside class="summary-panel">
+        <div class="label">Order summary</div>
+
+        <div class="summary-line">
+          <span>One adult × one seat</span>
+          <span class="amount num">100.00</span>
+        </div>
+        <div class="summary-line">
+          <span>Direct journey · one class</span>
+          <span class="amount">Included</span>
+        </div>
+
+        <div class="total-block">
+          <div class="label">Total due after reservation</div>
+          <div class="money">
+            <span class="ccy">CNY</span>
+            <span class="value num">100.00</span>
+          </div>
+        </div>
+
+        <div class="hold-box">
+          <div class="hold-title">No seat held yet</div>
+          <div class="hold-copy">Reserving starts a hold of 10 minutes, or until departure if earlier. Payment is not collected here.</div>
+        </div>
+
+        <button class="btn wide" type="button">Reserve one seat <span class="arrow">→</span></button>
+        <div class="no-payment">Next: pay for the held seat</div>
+      </aside>
+    </div>
+
+    <div class="review-bottom">
+      <div class="review-bottom-item">
+        <span class="pk">Hold starts</span>
+        <span class="pv">Only after reservation succeeds</span>
+      </div>
+      <div class="review-bottom-item">
+        <span class="pk">Payment window</span>
+        <span class="pv">10 minutes, capped by departure</span>
+      </div>
+      <div class="review-bottom-item">
+        <span class="pk">This booking</span>
+        <span class="pv">One adult · one seat · one class</span>
+      </div>
+    </div>
+
+  </main>
+
+  <footer class="footer">
+    <span>Static design prototype · synthetic data</span>
+    <span>All times Asia/Shanghai · CNY</span>
+  </footer>
+</div>
+</body>
+</html>

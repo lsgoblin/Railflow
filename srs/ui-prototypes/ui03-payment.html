@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI03 Pending order and simulated payment — static prototype</title>
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<div class="screen">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div>
+        <strong>RAIL</strong>
+        <small>BOOKING / DEMO</small>
+      </div>
+    </div>
+    <nav class="nav">
+      <span class="active">Search</span>
+      <span>My orders</span>
+      <span class="quiet">Demo account</span>
+    </nav>
+    <div class="top-meta">Asia / Shanghai<br>CNY · demo data</div>
+  </header>
+
+  <div class="subbar">
+    <div class="steps">
+      <div class="step is-done"><span class="step-num">01</span><span>Search</span></div>
+      <div class="step is-done"><span class="step-num">02</span><span>Review</span></div>
+      <div class="step is-active"><span class="step-num">03</span><span>Pay</span></div>
+    </div>
+    <div class="submeta">Seat held · payment required</div>
+  </div>
+
+  <div class="titlebar">
+    <div>
+      <div class="kicker">03 / Complete your reservation</div>
+      <h1>Pay for your seat</h1>
+      <p class="sub">The seat is held for this order. The booking is confirmed only after successful simulated payment.</p>
+    </div>
+    <div class="title-side">
+      <div class="side-label">Order</div>
+      <div class="side-value">DEMO 0001</div>
+    </div>
+  </div>
+
+  <main class="content">
+
+    <div class="pay-grid">
+      <section class="order-panel">
+        <div class="order-head">
+          <div>
+            <div class="label">Pending order</div>
+            <div class="order-id">DEMO 0001</div>
+            <div class="order-statusline">One seat held · awaiting payment</div>
+          </div>
+          <span class="status red">Pending</span>
+        </div>
+
+        <div class="route">
+          <div>
+            <span class="station-time num">09:00</span>
+            <span class="station">Shanghai Hongqiao</span>
+          </div>
+          <div class="between">
+            <span class="duration">1H 30M · DIRECT</span>
+          </div>
+          <div>
+            <span class="station-time num">10:30</span>
+            <span class="station right">Nanjing South</span>
+          </div>
+        </div>
+
+        <div class="passenger-compact">
+          <span class="radio-mark is-on" aria-hidden="true"></span>
+          <div>
+            <div class="passenger-name">Demo Traveller A</div>
+            <div class="passenger-sub">Adult · TEST **** 0001 · one seat</div>
+          </div>
+          <div class="passenger-side">Thu 22 Oct 2026</div>
+        </div>
+
+        <div class="hold-detail">
+          <div>
+            <span class="k">Held since</span>
+            <span class="v num">08:00</span>
+          </div>
+          <div>
+            <span class="k">Hold expires</span>
+            <span class="v num">08:10</span>
+          </div>
+          <div>
+            <span class="k">On expiry</span>
+            <span class="v">Seat released</span>
+          </div>
+        </div>
+
+        <div class="next-note">
+          <div class="next-title">Expiry takes precedence</div>
+          <div class="next-copy">At or after 08:10:00 the payment is refused and the order is expired. Payment failure keeps PENDING and this deadline unchanged.</div>
+        </div>
+
+        <div class="hold-meter">
+          <div class="hm-point">
+            <span class="hm-time">08:00</span>
+            <span class="hm-label">Seat held</span>
+          </div>
+          <div class="hm-track"></div>
+          <div class="hm-point end">
+            <span class="hm-time">08:10</span>
+            <span class="hm-label">Hold ends</span>
+          </div>
+        </div>
+
+        <div class="cancel-zone">
+          <span class="text-danger">Cancel unpaid order</span>
+          <div class="cancel-copy">Cancellation requires confirmation and releases the held seat. No payment has been taken.</div>
+        </div>
+      </section>
+
+      <section class="pay-panel">
+        <div class="deadline">
+          <div class="label label-red">Pay before</div>
+          <div class="stamp">22 OCT 2026 · 08:10:00</div>
+          <div class="remaining">09:42 remaining · reference countdown</div>
+          <div class="basis">Server time is authoritative. Times shown in Asia/Shanghai.</div>
+        </div>
+
+        <div class="pay-amount">
+          <div class="label">Amount due</div>
+          <div class="money">
+            <span class="ccy">CNY</span>
+            <span class="value num">100.00</span>
+          </div>
+        </div>
+
+        <div class="effect-grid">
+          <div class="effect success">
+            <span class="ek">If payment succeeds</span>
+            <span class="ev">Confirmed · one sale</span>
+          </div>
+          <div class="effect failure">
+            <span class="ek">If payment fails</span>
+            <span class="ev">Pending · same deadline</span>
+          </div>
+        </div>
+
+        <fieldset class="demo-fieldset">
+          <legend class="legend">Simulated result</legend>
+          <div class="demo-options">
+            <label class="demo-option"><span class="radio-mark is-on"></span>Success</label>
+            <label class="demo-option"><span class="radio-mark"></span>Failure</label>
+          </div>
+          <div class="demo-note">Local demo only. No card or banking details are collected.</div>
+        </fieldset>
+
+        <button class="btn wide" type="button">Pay CNY 100.00 <span class="arrow">→</span></button>
+        <div class="pay-disclaimer">Simulated payment · the seat becomes confirmed only after success</div>
+      </section>
+    </div>
+
+  </main>
+
+  <footer class="footer">
+    <span>Static design prototype · synthetic data</span>
+    <span>All times Asia/Shanghai · CNY</span>
+  </footer>
+</div>
+</body>
+</html>
