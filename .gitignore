@@ -1,5 +1,3 @@
-# Historical drafts and generated layout previews stay on disk.
-archive/
 __pycache__/
 *.py[cod]
 ~$*
@@ -11,3 +9,6 @@ Thumbs.db
 .venv/
 node_modules/
 
+# Local runtime and debug output
+log/*.log
+log/*.log.*
