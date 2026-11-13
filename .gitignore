@@ -12,3 +12,6 @@ node_modules/
 # Local runtime and debug output
 log/*.log
 log/*.log.*
+
+# Intermediate and temporary artifacts
+output/

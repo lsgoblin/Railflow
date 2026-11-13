@@ -16,6 +16,14 @@ import {
   combineDateTime,
   round2
 } from './mock.js';
+import {
+  MAP_VIEWBOX,
+  MAP_CHINA_PATH,
+  MAP_CONTEXT_PATH,
+  MAP_STATIONS,
+  MAP_ROUTES,
+  mapProject
+} from './map-data.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -158,6 +166,14 @@ function searchKey(from, to, date) {
 
 function invalidateSearch() {
   state.search = { key: '', loading: false, data: null, error: '' };
+}
+
+function mapStation(code) {
+  return MAP_STATIONS.find((station) => station.code === code) || MAP_STATIONS[0];
+}
+
+function formatCoord(lat, lon) {
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} · ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
 }
 
 function pageTitle() {
@@ -423,6 +439,7 @@ function searchCard(variant = 'home') {
         ? `<div class="search-card-head">
             <strong>车票查询</strong>
             <div class="search-scope"><span>直达</span><span class="dot"></span><span>成人 1 名</span><span class="dot"></span><span>二等座</span></div>
+            <button class="text-btn map-link" data-action="open-map" data-field="from">${icon('map', 'icon-xs')}地图</button>
           </div>`
         : ''
     }
@@ -535,11 +552,14 @@ function renderSearch() {
           <button type="button" data-action="sort-results" data-sort="price" class="${state.sort === 'price' ? 'is-active' : ''}">价格</button>
           <button type="button" data-action="sort-results" data-sort="seats" class="${state.sort === 'seats' ? 'is-active' : ''}">余票</button>
         </div>
-        <label class="toggle-label">
-          <input type="checkbox" data-action="toggle-available" ${state.onlyAvailable ? 'checked' : ''} />
-          <span class="toggle-track" aria-hidden="true"></span>
-          仅看有票
-        </label>
+        <div class="results-tools-right">
+          <label class="toggle-label">
+            <input type="checkbox" data-action="toggle-available" ${state.onlyAvailable ? 'checked' : ''} />
+            <span class="toggle-track" aria-hidden="true"></span>
+            仅看有票
+          </label>
+          <button class="btn btn-ghost btn-sm map-toolbar-btn" data-action="open-map" data-field="to">${icon('map')}地图</button>
+        </div>
       </div>
       ${content}
     </div>
@@ -1454,6 +1474,7 @@ function modalMarkup() {
   if (!modal) return '';
   if (modal.type === 'auth') return authModalMarkup();
   if (modal.type === 'station') return stationModalMarkup();
+  if (modal.type === 'map') return mapModalMarkup();
   if (modal.type === 'passenger') return passengerModalMarkup();
   if (modal.type === 'confirm') return confirmModalMarkup();
   if (modal.type === 'refund') return refundModalMarkup();
@@ -1463,9 +1484,9 @@ function modalMarkup() {
   return '';
 }
 
-function modalShell({ title, subtitle = '', body, footer = '', wide = false, narrow = false }) {
+function modalShell({ title, subtitle = '', body, footer = '', wide = false, narrow = false, className = '' }) {
   return `<div class="modal-backdrop" data-action="modal-backdrop">
-    <section class="modal ${wide ? 'wide' : ''} ${narrow ? 'narrow' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <section class="modal ${wide ? 'wide' : ''} ${narrow ? 'narrow' : ''} ${className}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <header class="modal-head">
         <div><h2 id="modal-title">${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>
         <button class="icon-btn modal-close" data-action="close-modal" aria-label="关闭">${icon('x')}</button>
@@ -1489,13 +1510,13 @@ function authModalMarkup() {
     ${
       isLogin
         ? `<form data-form="login">
-            <div class="field"><label for="auth-email">邮箱</label><input class="input" id="auth-email" name="email" type="email" autocomplete="email" value="${esc(auth.draft.email)}" autofocus /></div>
+            <div class="field"><label for="auth-email">邮箱</label><input class="input" id="auth-email" name="email" type="email" autocomplete="email" value="${esc(auth.draft.email)}" /></div>
             <div class="field"><label for="auth-password">密码</label><input class="input" id="auth-password" name="password" type="password" autocomplete="current-password" value="${esc(auth.draft.password)}" /></div>
             <button class="btn btn-primary btn-block btn-lg" type="submit" ${auth.loading ? 'disabled' : ''}>${auth.loading ? '<span class="spinner"></span>登录中' : '登录'}</button>
           </form>
           <div class="auth-switch">还没有账户？<button class="text-btn" data-action="auth-mode" data-mode="register">注册</button></div>`
         : `<form data-form="register">
-            <div class="field"><label for="auth-name">姓名</label><input class="input" id="auth-name" name="name" type="text" autocomplete="name" value="${esc(auth.draft.name)}" autofocus /></div>
+            <div class="field"><label for="auth-name">姓名</label><input class="input" id="auth-name" name="name" type="text" autocomplete="name" value="${esc(auth.draft.name)}" /></div>
             <div class="field"><label for="auth-email">邮箱</label><input class="input" id="auth-email" name="email" type="email" autocomplete="email" value="${esc(auth.draft.email)}" /></div>
             <div class="field"><label for="auth-password">密码</label><input class="input" id="auth-password" name="password" type="password" autocomplete="new-password" value="${esc(auth.draft.password)}" /></div>
             <p class="form-hint" style="margin-bottom:14px">密码至少 6 个字符。</p>
@@ -1517,7 +1538,10 @@ function stationModalMarkup() {
   const current = field === 'from' ? state.searchDraft.from : state.searchDraft.to;
   return modalShell({
     title: field === 'from' ? '选择出发站' : '选择到达站',
-    body: `<div class="station-search">${icon('search')}<input class="input" data-input="station-search" value="${esc(modal.query)}" placeholder="搜索车站或拼音" aria-label="搜索车站" autofocus /></div>
+    body: `<div class="station-search-row">
+        <div class="station-search">${icon('search')}<input class="input" data-input="station-search" value="${esc(modal.query)}" placeholder="搜索车站或拼音" aria-label="搜索车站" /></div>
+        <button class="btn btn-ghost btn-sm" data-action="open-map" data-field="${field}">${icon('map')}地图</button>
+      </div>
       <div class="station-list" id="station-list">${stationOptionsMarkup(modal.query, current)}</div>`,
     narrow: true
   });
@@ -1540,13 +1564,132 @@ function stationOptionsMarkup(query, selected) {
     .join('');
 }
 
+function mapRoutePath(a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+  const curve = Math.min(38, length * 0.09);
+  const controlX = midX - (dy / length) * curve;
+  const controlY = midY + (dx / length) * curve;
+  return `M${a.x} ${a.y}Q${controlX.toFixed(1)} ${controlY.toFixed(1)} ${b.x} ${b.y}`;
+}
+
+function renderMapSvg(focusCode) {
+  const from = mapStation(state.searchDraft.from);
+  const to = mapStation(state.searchDraft.to);
+  const activeKey = [from.code, to.code].sort().join('-');
+  const grid = [];
+
+  for (let lon = 80; lon <= 130; lon += 10) {
+    const [x] = mapProject(lon, 30);
+    grid.push(`<line x1="${x.toFixed(1)}" y1="40" x2="${x.toFixed(1)}" y2="580"></line>`);
+  }
+  for (let lat = 20; lat <= 50; lat += 10) {
+    const [, y] = mapProject(100, lat);
+    grid.push(`<line x1="60" y1="${y.toFixed(1)}" x2="940" y2="${y.toFixed(1)}"></line>`);
+  }
+
+  const pairs = [...MAP_ROUTES];
+  const currentPair = [from.code, to.code].sort().join('-');
+  if (!pairs.some(([a, b]) => [a, b].sort().join('-') === currentPair)) {
+    pairs.push([from.code, to.code]);
+  }
+  const routes = pairs
+    .map(([aCode, bCode]) => {
+      const a = mapStation(aCode);
+      const b = mapStation(bCode);
+      const active = [aCode, bCode].sort().join('-') === activeKey;
+      return `<path class="${active ? 'is-active' : ''}" d="${mapRoutePath(a, b)}"></path>`;
+    })
+    .join('');
+
+  const markers = MAP_STATIONS.map((station) => {
+    const isFrom = station.code === from.code;
+    const isTo = station.code === to.code;
+    const isFocus = station.code === focusCode;
+    const classes = [
+      'map-marker',
+      isFrom ? 'is-from' : '',
+      isTo ? 'is-to' : '',
+      isFocus ? 'is-focus' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return `<g class="${classes}" data-action="map-focus" data-code="${station.code}" role="button" tabindex="0" aria-label="${esc(station.name)}">
+      <title>${esc(station.name)} · ${esc(station.city)}</title>
+      <circle class="map-hit" cx="${station.x}" cy="${station.y}" r="22"></circle>
+      ${isFocus ? `<circle class="map-focus-ring" cx="${station.x}" cy="${station.y}" r="17"></circle>` : ''}
+      <circle class="map-dot" cx="${station.x}" cy="${station.y}" r="8"></circle>
+      <text class="map-code" x="${station.x + station.labelDx}" y="${station.y + station.labelDy}" text-anchor="${station.anchor}">${station.code}</text>
+    </g>`;
+  }).join('');
+
+  return `<svg class="map-svg" viewBox="${MAP_VIEWBOX}" preserveAspectRatio="xMidYMid meet" role="group" aria-label="RailFlow 车站地图">
+    <rect class="map-water" x="0" y="0" width="1000" height="620"></rect>
+    <g class="map-grid">${grid.join('')}</g>
+    <path class="map-context" d="${MAP_CONTEXT_PATH}" fill-rule="evenodd"></path>
+    <path class="map-country" d="${MAP_CHINA_PATH}" fill-rule="evenodd"></path>
+    <g class="map-routes">${routes}</g>
+    <g class="map-stations">${markers}</g>
+  </svg>`;
+}
+
+function mapModalMarkup() {
+  const modal = state.modal;
+  const focus = mapStation(modal.focusCode);
+  const from = mapStation(state.searchDraft.from);
+  const to = mapStation(state.searchDraft.to);
+  const isFrom = focus.code === from.code;
+  const isTo = focus.code === to.code;
+
+  const body = `<div class="map-layout">
+    <div class="map-canvas">
+      ${renderMapSvg(focus.code)}
+      <span class="map-credit">示意地图 · Natural Earth</span>
+    </div>
+    <aside class="map-side">
+      <div class="map-focus-card">
+        <span class="map-focus-code">${focus.code}</span>
+        <h3>${esc(focus.name)}</h3>
+        <p>${esc(focus.city)} · ${formatCoord(focus.lat, focus.lon)}</p>
+        <div class="map-focus-actions">
+          <button class="btn btn-primary btn-sm" data-action="map-set" data-field="from" data-code="${focus.code}" ${isFrom ? 'disabled' : ''}>${isFrom ? '当前出发' : '设为出发'}</button>
+          <button class="btn btn-ghost btn-sm" data-action="map-set" data-field="to" data-code="${focus.code}" ${isTo ? 'disabled' : ''}>${isTo ? '当前到达' : '设为到达'}</button>
+        </div>
+      </div>
+      <div class="map-side-head"><span>车站</span><span>${MAP_STATIONS.length} 个</span></div>
+      <div class="map-station-list">
+        ${MAP_STATIONS.map((station) => {
+          const active = station.code === focus.code;
+          const stationFrom = station.code === from.code;
+          const stationTo = station.code === to.code;
+          return `<button class="map-station-item ${active ? 'is-active' : ''}" data-action="map-focus" data-code="${station.code}" aria-pressed="${active}">
+            <span class="map-station-code">${station.code}</span>
+            <span class="map-station-main"><strong>${esc(station.name)}</strong><small>${esc(station.city)}</small></span>
+            ${stationFrom ? '<span class="tag">出发</span>' : stationTo ? '<span class="tag">到达</span>' : ''}
+          </button>`;
+        }).join('')}
+      </div>
+    </aside>
+  </div>`;
+
+  return modalShell({
+    title: '地图选站',
+    subtitle: `当前 ${from.name} → ${to.name}`,
+    body,
+    className: 'map-modal'
+  });
+}
+
 function passengerModalMarkup() {
   const modal = state.modal;
   const draft = modal.draft;
   const editing = modal.mode === 'edit';
   const body = `${modal.error ? `<div class="form-error" id="modal-error" tabindex="-1">${icon('alert')}<span>${esc(modal.error)}</span></div>` : ''}
     <form id="passenger-form" data-form="passenger">
-      <div class="field"><label for="passenger-name">姓名</label><input class="input" id="passenger-name" name="name" value="${esc(draft.name)}" autocomplete="name" autofocus /></div>
+      <div class="field"><label for="passenger-name">姓名</label><input class="input" id="passenger-name" name="name" value="${esc(draft.name)}" autocomplete="name" /></div>
       <div class="field"><label for="passenger-id">证件号码</label><input class="input" id="passenger-id" name="idNo" value="${esc(draft.idNo)}" inputmode="text" autocomplete="off" /><span class="form-hint">仅支持 18 位居民身份证。</span></div>
       <div class="field"><label for="passenger-phone">手机号</label><input class="input" id="passenger-phone" name="phone" type="tel" value="${esc(draft.phone)}" autocomplete="tel" /></div>
     </form>`;
@@ -1591,7 +1734,7 @@ function trainModalMarkup() {
     STATIONS.map((station) => `<option value="${station.code}" ${selected === station.code ? 'selected' : ''}>${esc(station.name)}</option>`).join('');
   const body = `${modal.error ? `<div class="form-error" id="modal-error" tabindex="-1">${icon('alert')}<span>${esc(modal.error)}</span></div>` : ''}
     <form id="train-form" data-form="train">
-      <div class="field"><label for="train-no">车次号</label><input class="input" id="train-no" name="no" value="${esc(draft.no)}" placeholder="例如 G1234" ${editing ? 'readonly' : ''} autofocus /></div>
+      <div class="field"><label for="train-no">车次号</label><input class="input" id="train-no" name="no" value="${esc(draft.no)}" placeholder="例如 G1234" ${editing ? 'readonly' : ''} /></div>
       <div class="form-row">
         <div class="field"><label for="train-from">出发站</label><select class="select" id="train-from" name="from">${stationOptions(draft.from)}</select></div>
         <div class="field"><label for="train-to">到达站</label><select class="select" id="train-to" name="to">${stationOptions(draft.to)}</select></div>
@@ -1660,6 +1803,17 @@ function openAuth(intent = null) {
 function openStationPicker(field) {
   state.lastFocus = document.activeElement;
   state.modal = { type: 'station', field, query: '' };
+  renderOverlay();
+  focusOverlay();
+}
+
+function openMap(field = 'from') {
+  state.lastFocus = document.activeElement;
+  state.modal = {
+    type: 'map',
+    field,
+    focusCode: field === 'to' ? state.searchDraft.to : state.searchDraft.from
+  };
   renderOverlay();
   focusOverlay();
 }
@@ -1838,7 +1992,11 @@ function focusOverlay() {
   requestAnimationFrame(() => {
     const root = state.modal ? $('#modal-root') : state.drawer ? $('#drawer-root') : null;
     if (!root) return;
-    const preferred = root.querySelector('[autofocus], input:not([type="hidden"]), select, textarea, button');
+    const body = root.querySelector('.modal-body, .drawer-body');
+    const preferred =
+      body?.querySelector('input:not([type="hidden"]), select, textarea, [role="button"], button, a[href]') ||
+      root.querySelector('.modal-foot button') ||
+      root.querySelector('button');
     if (preferred) preferred.focus();
   });
 }
@@ -2302,6 +2460,33 @@ function handleClick(event) {
     case 'pick-station':
       openStationPicker(actionEl.dataset.field);
       break;
+    case 'open-map':
+      openMap(actionEl.dataset.field || 'from');
+      break;
+    case 'map-focus': {
+      if (state.modal?.type !== 'map') break;
+      const code = actionEl.dataset.code;
+      state.modal.focusCode = code;
+      state.focusAfterRender = `.map-station-item[data-code="${code}"]`;
+      renderOverlay();
+      break;
+    }
+    case 'map-set': {
+      if (state.modal?.type !== 'map') break;
+      const field = actionEl.dataset.field === 'to' ? 'to' : 'from';
+      const code = actionEl.dataset.code;
+      const other = field === 'from' ? 'to' : 'from';
+      const previous = state.searchDraft[field];
+      state.searchDraft[field] = code;
+      if (state.searchDraft[other] === code) state.searchDraft[other] = previous;
+      state.modal = null;
+      const wasSearch = state.route.path === '/search';
+      state.focusAfterRender = `.station-field[data-field="${field}"]`;
+      if (wasSearch) submitSearch();
+      else render();
+      toast(field === 'from' ? '出发站已更新' : '到达站已更新');
+      break;
+    }
     case 'choose-station': {
       const field = state.modal?.field;
       if (!field) break;
@@ -2311,14 +2496,18 @@ function handleClick(event) {
       state.searchDraft[field] = code;
       if (state.searchDraft[other] === code) state.searchDraft[other] = old;
       state.modal = null;
-      render();
+      const wasSearch = state.route.path === '/search';
+      state.focusAfterRender = `.station-field[data-field="${field}"]`;
+      if (wasSearch) submitSearch();
+      else render();
       break;
     }
     case 'swap-stations': {
       const from = state.searchDraft.from;
       state.searchDraft.from = state.searchDraft.to;
       state.searchDraft.to = from;
-      render();
+      if (state.route.path === '/search') submitSearch();
+      else render();
       break;
     }
     case 'set-date': {
