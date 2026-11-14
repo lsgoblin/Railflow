@@ -1,75 +1,12 @@
 # 设计模型
 
-本文档用 UML 类图、状态图与顺序图刻画 RailFlow 的领域结构与关键用例实现。模型与 [requirements.md](requirements.md) 的业务规则一一对应，规则编号在图中以 R1–R10 标注。
+本文档用实体关系图、状态图与顺序图刻画 RailFlow 的领域结构与关键用例实现。模型与 [requirements.md](requirements.md) 的业务规则一一对应，规则编号在图中以 R1–R10 标注。
 
-## 1. 领域模型（类图）
+## 1. 领域模型（实体关系图）
 
-```mermaid
-classDiagram
-    class Account {
-        +Long id
-        +String email
-        +String passwordHash
-        +Role role
-    }
-    class Passenger {
-        +Long id
-        +Long accountId
-        +String name
-        +String idCardMasked
-    }
-    class Train {
-        +Long id
-        +String code
-        +String fromStation
-        +String toStation
-        +LocalTime departTime
-        +LocalTime arriveTime
-        +BigDecimal price
-    }
-    class TrainRun {
-        +Long id
-        +Long trainId
-        +LocalDate runDate
-        +boolean salesOpen
-    }
-    class SeatInventory {
-        +Long runId
-        +int capacity
-        +int lockedSeats
-        +int confirmedSeats
-        +available() int
-    }
-    class Order {
-        +Long id
-        +Long accountId
-        +Long runId
-        +Long passengerId
-        +OrderStatus status
-        +LocalDateTime expireAt
-        +BigDecimal price
-        +BigDecimal refundFee
-        +int version
-    }
-    class OperationLog {
-        +Long id
-        +Long orderId
-        +String actor
-        +String action
-        +String fromStatus
-        +String toStatus
-        +String reason
-        +LocalDateTime at
-    }
+![领域数据关系](diagrams/svg/04-领域数据关系.svg)
 
-    Account "1" --> "*" Passenger : 拥有
-    Account "1" --> "*" Order : 下单
-    Train "1" --> "*" TrainRun : 按日开行
-    TrainRun "1" --> "1" SeatInventory : 对应
-    Order "*" --> "1" TrainRun : 引用
-    Order "*" --> "1" Passenger : 引用
-    Order "1" --> "*" OperationLog : 产生
-```
+*图 04　领域数据关系*
 
 设计要点：
 
@@ -97,86 +34,33 @@ classDiagram
 
 ### 3.1 下单锁座（含多人争抢最后一张票）
 
-```mermaid
-sequenceDiagram
-    actor U as 用户
-    participant FE as 前端
-    participant API as OrderController
-    participant Svc as OrderService
-    participant DB as MySQL
+![下单锁座成功时序](diagrams/svg/06-下单锁座成功时序.svg)
 
-    U->>FE: 确认车次与乘车人
-    FE->>API: POST /api/orders {runId, passengerId}
-    API->>Svc: 下单（会话用户）
-    Svc->>DB: 查活跃订单（重复校验 R2）
-    alt 已存在同类活跃订单
-        Svc-->>FE: 409 重复预订
-    else 无重复
-        Svc->>DB: UPDATE seat_inventory SET locked+1<br/>WHERE run_id=? AND 余票>0
-        alt 影响行数 = 0（无余票，含并发争抢失败方）
-            Svc-->>FE: 409 无余票
-        else 影响行数 = 1
-            Svc->>DB: INSERT order(PENDING, expireAt=min(下单+10min, 发车))
-            Svc->>DB: INSERT operation_log
-            Note over Svc,DB: 同一事务提交
-            Svc-->>FE: 201 订单详情
-        end
-    end
-```
+*图 06　下单锁座成功时序*
+
+异常分支不在图中：已有同组合活跃订单、或库存条件更新影响零行（含并发争抢最后一张票的失败方）时返回 409，锁座与订单写入整体回滚。
 
 ### 3.2 模拟支付 + 超时兜底
 
-```mermaid
-sequenceDiagram
-    actor U as 用户
-    participant FE as 前端
-    participant Svc as PaymentService / OrderTimeoutJob
-    participant DB as MySQL
+![模拟支付成功时序](diagrams/svg/07-模拟支付成功时序.svg)
 
-    U->>FE: 点击确认支付
-    FE->>Svc: POST /api/orders/{id}/pay
-    Svc->>DB: UPDATE orders SET status=CONFIRMED<br/>WHERE id=? AND status=PENDING AND expire_at>now
-    alt 影响行数 = 0（已过期/已取消/重复支付）
-        Svc-->>FE: 409 不允许支付（R4、R8）
-    else 影响行数 = 1
-        Svc->>DB: UPDATE seat_inventory<br/>SET locked-1, confirmed+1
-        Svc->>DB: INSERT operation_log
-        Svc-->>FE: 支付成功
-    end
-    note over Svc: 模拟支付失败（Alt+点击）→ 不改任何状态，可原期限内重试
-    ---
-    loop 每 30 秒 @Scheduled
-        Svc->>DB: UPDATE orders SET status=EXPIRED<br/>WHERE status=PENDING AND expire_at<=now
-        Svc->>DB: UPDATE seat_inventory<br/>SET locked-1（对应行，幂等释放 R6）
-        Svc->>DB: INSERT operation_log(timeout)
-    end
-```
+*图 07　模拟支付成功时序（截止前成功路径）*
+
+模拟支付失败不改任何状态，也不延长原锁座期限，可在期限内重试；影响零行（已过期、已取消、重复支付）返回 409。
+
+超时兜底由定时扫描独立完成：
+
+![超时扫描与幂等释放](diagrams/svg/08-超时扫描与幂等释放.svg)
+
+*图 08　超时扫描与幂等释放*
 
 ### 3.3 一句话查票（AI 只预填，不越权）
 
-```mermaid
-sequenceDiagram
-    actor U as 用户
-    participant FE as 前端
-    participant AI as AiQueryService
-    participant LLM as 外部 LLM API
-    participant Qry as TrainQueryService
+![AI 查票成功时序](<diagrams/svg/09-AI 查票成功时序.svg>)
 
-    U->>FE: 输入"明天下午去杭州"
-    FE->>AI: POST /api/ai/parse {text}
-    AI->>LLM: 结构化抽取 from/to/date（带站点字典与日期上下文）
-    alt LLM 超时或返回不合法
-        AI-->>FE: 422 解析失败
-        FE-->>U: toast"没听懂，请手动填写"，聚焦表单
-    else 通过 Schema 校验 + 站名白名单
-        AI-->>FE: {fromStation, toStation, date}
-        FE-->>U: 三个框自动填好（高亮 1.5s，可修改）
-        U->>FE: 确认查询（可先修改）
-        FE->>Qry: GET /api/trains?from&to&date
-        Qry-->>FE: 车次列表
-    end
-    note over AI,LLM: 日期以服务端时间解析（R4），票价/余票始终以数据库为准
-```
+*图 09　AI 查票成功时序*
+
+LLM 超时或返回不合法时返回 422 并回退手动表单；日期以服务端时间解析（R4），票价与余票始终以数据库为准。
 
 ## 4. 用例—组件映射
 

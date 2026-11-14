@@ -2,29 +2,11 @@
 
 RailFlow 从「无后端原型」演进为「前端 SPA + Java 后端 + MySQL + 外部 LLM」的真实三层系统。本文档给出逻辑、部署、技术三个架构视图、关键决策记录（ADR）、质量属性与架构风险，并针对系统的 AI 能力说明智能体设计关注点。
 
-## 1. 系统概览（C4 容器视图）
+## 1. 系统概览（容器视图）
 
-```mermaid
-graph TB
-    subgraph 用户
-        U1[购票用户]
-        U2[管理员]
-    end
-    subgraph RailFlow 系统
-        FE[Web 前端 SPA<br/>原生 ES Modules<br/>src/]
-        BE[后端服务 railflow-server<br/>Java 17 + Spring Boot 3<br/>REST API]
-        SCH[定时任务<br/>订单超时扫描]
-        DB[(MySQL 8<br/>业务数据)]
-    end
-    LLM[外部 LLM API<br/>OpenAI 兼容接口]
+![系统总体架构](diagrams/svg/01-系统总体架构.svg)
 
-    U1 --> FE
-    U2 --> FE
-    FE -->|HTTPS REST / JSON| BE
-    BE --> DB
-    SCH -.属于.-> BE
-    BE -->|查询意图解析| LLM
-```
+*图 01　系统总体架构（容器视图）*
 
 系统由一个部署单元内的前端、后端、数据库加上外部 LLM 服务组成。除 LLM 外没有任何外部依赖，LLM 不可用时主购票流程不受影响（见 §7 护栏）。
 
@@ -42,30 +24,17 @@ graph TB
 
 订单状态机（对应需求「订单状态」一节）：
 
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING: 下单锁座
-    PENDING --> CONFIRMED: 模拟支付成功
-    PENDING --> CANCELLED: 用户取消
-    PENDING --> EXPIRED: 超时/惰性失效
-    CONFIRMED --> REFUNDED: 退票成功
-    CONFIRMED --> CONFIRMED: 退款失败，保持原状
-```
+![订单状态机](diagrams/svg/05-订单状态机.svg)
+
+*图 05　订单状态机*
 
 所有状态迁移都用条件更新实现（`UPDATE ... WHERE status = <期望前置状态>`），重复操作天然幂等（规则 6、8）。
 
 ## 3. 部署架构
 
-```mermaid
-graph LR
-    B[浏览器] -->|HTTP :80| N[Nginx<br/>静态托管 + /api 反向代理]
-    N --> A[railflow-server<br/>JVM 进程]
-    A --> M[(MySQL 8)]
-    A -.HTTPS.-> L[LLM API<br/>外部服务]
-    subgraph A内部
-        T[@Scheduled<br/>订单超时扫描，每 30 秒]
-    end
-```
+![部署架构](diagrams/svg/03-部署架构.svg)
+
+*图 03　部署架构*
 
 - 常规部署：Nginx 托管 `src/` 静态文件并反向代理 `/api`，后端独立 JVM 进程，MySQL 独立进程——三个部件可同机部署。
 - 最简兜底部署（课程演示机受限时）：Spring Boot 直接托管静态资源，`java -jar railflow-server.jar` 单进程 + MySQL；数据库可切 H2 兼容模式（见 ADR-002 后果）。
@@ -82,7 +51,7 @@ graph LR
 | 前端 | 原生 ES Modules（保持原型） | Vue、React 重写 | 原型已覆盖全部页面，无重写收益（ADR-006） |
 | 鉴权 | Servlet Session + Cookie | JWT | 同源部署，无跨端需求（ADR-007） |
 | AI | 外部 LLM API（OpenAI 兼容，JSON Schema 结构化输出） | 本地小模型、开源 NLU 规则库 | 一句话查票只需槽位抽取，结构化输出最简（ADR-005） |
-| 设计图 | Mermaid | draw.io | 与 Markdown 一体维护、随 Git 版本化 |
+| 设计图 | FigJam 图集 + SVG/PNG 原生导出 | draw.io、Mermaid | 可拖动节点与连线编辑，矢量导出清晰，文档直接嵌入 SVG |
 
 ## 5. 关键决策记录（ADR）
 
@@ -148,7 +117,7 @@ UPDATE seat_inventory SET locked_seats = locked_seats + 1
 | 可用性 | 高 | 除 LLM 外零外部依赖；AI 失败静默降级，核心流程不受影响 |
 | 幂等性 | 高 | 重复支付/取消/退款被状态前置条件挡住，操作记录可追溯（规则 8、10） |
 | 性能 | 中 | 车次查询按（出发站、到达站、日期）建索引；演示规模无需缓存 |
-| 可维护性 | 中高 | 分层依赖单向、业务规则集中在服务层、Mermaid 文档随代码版本化 |
+| 可维护性 | 中高 | 分层依赖单向、业务规则集中在服务层、设计图以 SVG 随代码版本化 |
 | 安全（演示级） | 中 | BCrypt 密码哈希、资源属主校验（用户仅见本人数据）、管理员接口角色校验 |
 
 ## 7. 智能体（Agentic）设计关注点
