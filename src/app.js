@@ -37,6 +37,7 @@ const state = {
     date: addDays(toDateStr(), 1)
   },
   search: { key: '', loading: false, data: null, error: '' },
+  ai: { text: '', loading: false, hint: '', error: false, requestSeq: 0 },
   sort: 'depart',
   onlyAvailable: false,
   drawer: null,
@@ -422,6 +423,21 @@ function tripStrip(order) {
   </div>`;
 }
 
+function aiQueryMarkup() {
+  const ai = state.ai;
+  return `<form class="ai-query" data-form="ai-query">
+    <div class="ai-query-head">
+      <span class="ai-badge" aria-hidden="true">AI</span>
+      <label for="ai-query-input">试试一句话查票</label>
+    </div>
+    <div class="ai-query-row">
+      <input class="input ai-input ${ai.error ? 'is-error' : ''}" id="ai-query-input" name="q" type="text" value="${esc(ai.text)}" placeholder="例：明天下午去杭州" autocomplete="off" aria-invalid="${ai.error}" ${ai.hint ? 'aria-describedby="ai-query-hint"' : ''} ${ai.loading ? 'disabled' : ''} />
+      <button class="btn btn-dark ai-submit" type="submit" ${ai.loading ? 'disabled' : ''}>${ai.loading ? '<span class="spinner"></span>解析中' : '帮我填'}</button>
+    </div>
+    ${ai.hint ? `<p class="ai-hint" id="ai-query-hint" role="status">${icon('check-circle', 'icon-xs')}${esc(ai.hint)}</p>` : ''}
+  </form>`;
+}
+
 function searchCard(variant = 'home') {
   const draft = state.searchDraft;
   const from = stationByCode(draft.from) || STATIONS[0];
@@ -443,6 +459,8 @@ function searchCard(variant = 'home') {
           </div>`
         : ''
     }
+    ${variant === 'home' ? aiQueryMarkup() : ''}
+    ${variant === 'home' ? '<div class="search-divider"><span>或手动选择</span></div>' : ''}
     <form class="search-form" data-form="search" novalidate>
       <div class="search-route">
         <button type="button" class="station-field" data-action="pick-station" data-field="from" aria-haspopup="dialog">
@@ -2283,6 +2301,100 @@ async function toggleSales(trainId) {
   }
 }
 
+function focusFromStation() {
+  const field = $('.station-field[data-field="from"]');
+  if (!field) return;
+  field.classList.add('is-ai-error-focus');
+  field.focus();
+  setTimeout(() => field.classList.remove('is-ai-error-focus'), 1800);
+}
+
+function highlightAiFields() {
+  const fields = [
+    $('.station-field[data-field="from"]'),
+    $('.station-field[data-field="to"]'),
+    $('#search-date')
+  ].filter(Boolean);
+  fields.forEach((field) => field.classList.add('is-ai-filled'));
+  setTimeout(() => {
+    fields.forEach((field) => field.classList.remove('is-ai-filled'));
+  }, 1500);
+}
+
+function clearAiHint() {
+  if (!state.ai.hint && !state.ai.error) return;
+  state.ai.hint = '';
+  state.ai.error = false;
+  const hint = $('.ai-hint');
+  if (hint) hint.remove();
+  const input = $('#ai-query-input');
+  if (input) {
+    input.classList.remove('is-error');
+    input.removeAttribute('aria-describedby');
+    input.setAttribute('aria-invalid', 'false');
+  }
+}
+
+async function submitAiQuery(form) {
+  if (state.ai.loading) return;
+  const input = form.querySelector('#ai-query-input');
+  const text = String(input?.value || state.ai.text || '').trim();
+  state.ai.text = text;
+  state.ai.error = false;
+  state.ai.hint = '';
+
+  if (!text) {
+    state.ai.error = true;
+    render();
+    toast('没听懂，请手动选择站点和日期', 'error');
+    focusFromStation();
+    return;
+  }
+
+  const seq = ++state.ai.requestSeq;
+  state.ai.loading = true;
+  render();
+
+  let timeoutId;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('TIMEOUT')), 5000);
+    });
+    const result = await Promise.race([
+      api.parseQuery(text, { defaultFrom: state.searchDraft.from }),
+      timeout
+    ]);
+    if (seq !== state.ai.requestSeq) return;
+    clearTimeout(timeoutId);
+
+    const fromStation = STATIONS.find((station) => station.name === result.fromStation);
+    const toStation = STATIONS.find((station) => station.name === result.toStation);
+    if (!fromStation || !toStation) throw new Error('INVALID_RESULT');
+
+    state.searchDraft = {
+      from: fromStation.code,
+      to: toStation.code,
+      date: result.date
+    };
+    state.ai.loading = false;
+    state.ai.hint = '已为你填好，可修改后查询';
+    state.ai.error = false;
+    render();
+    highlightAiFields();
+    const aiInput = $('#ai-query-input');
+    if (aiInput) aiInput.focus();
+  } catch {
+    if (seq !== state.ai.requestSeq) return;
+    clearTimeout(timeoutId);
+    state.ai.loading = false;
+    state.ai.hint = '';
+    state.ai.error = true;
+    render();
+    toast('没听懂，请手动选择站点和日期', 'error');
+    focusFromStation();
+  }
+}
+
 function submitSearch() {
   const { from, to, date } = state.searchDraft;
   if (from === to) {
@@ -2319,6 +2431,15 @@ function handleRoute() {
   const next = parseRoute();
   state.route = next;
   state.menuOpen = false;
+
+  if (next.path !== '/') {
+    if (state.ai.loading) {
+      state.ai.requestSeq += 1;
+      state.ai.loading = false;
+    }
+    state.ai.hint = '';
+    state.ai.error = false;
+  }
 
   if (previous && (previous.path !== next.path || previous.raw !== next.raw)) {
     state.modal = null;
@@ -2480,6 +2601,7 @@ function handleClick(event) {
       state.searchDraft[field] = code;
       if (state.searchDraft[other] === code) state.searchDraft[other] = previous;
       state.modal = null;
+      clearAiHint();
       const wasSearch = state.route.path === '/search';
       state.focusAfterRender = `.station-field[data-field="${field}"]`;
       if (wasSearch) submitSearch();
@@ -2496,6 +2618,7 @@ function handleClick(event) {
       state.searchDraft[field] = code;
       if (state.searchDraft[other] === code) state.searchDraft[other] = old;
       state.modal = null;
+      clearAiHint();
       const wasSearch = state.route.path === '/search';
       state.focusAfterRender = `.station-field[data-field="${field}"]`;
       if (wasSearch) submitSearch();
@@ -2506,12 +2629,14 @@ function handleClick(event) {
       const from = state.searchDraft.from;
       state.searchDraft.from = state.searchDraft.to;
       state.searchDraft.to = from;
+      clearAiHint();
       if (state.route.path === '/search') submitSearch();
       else render();
       break;
     }
     case 'set-date': {
       state.searchDraft.date = actionEl.dataset.date;
+      clearAiHint();
       if (state.route.path === '/search') {
         submitSearch();
       } else {
@@ -2632,6 +2757,10 @@ function handleSubmit(event) {
   event.preventDefault();
   const type = form.dataset.form;
 
+  if (type === 'ai-query') {
+    submitAiQuery(form);
+    return;
+  }
   if (type === 'search') {
     const data = new FormData(form);
     const date = data.get('date');
@@ -2684,6 +2813,7 @@ function handleChange(event) {
   }
   if (target.matches('.date-input')) {
     state.searchDraft.date = target.value;
+    clearAiHint();
     if (state.route.path === '/search') {
       submitSearch();
     } else {
@@ -2715,6 +2845,11 @@ function handleChange(event) {
 
 function handleInput(event) {
   const target = event.target;
+  if (target.matches('#ai-query-input')) {
+    state.ai.text = target.value;
+    if (state.ai.hint || state.ai.error) clearAiHint();
+    return;
+  }
   if (target.matches('[data-input="station-search"]')) {
     state.modal.query = target.value;
     const list = $('#station-list');
@@ -2726,6 +2861,12 @@ function handleInput(event) {
 }
 
 function handleKeydown(event) {
+  if (event.key === 'Enter' && event.target.matches('#ai-query-input')) {
+    event.preventDefault();
+    event.target.closest('form')?.requestSubmit();
+    return;
+  }
+
   if (event.key === 'Escape') {
     if (state.modal) {
       event.preventDefault();

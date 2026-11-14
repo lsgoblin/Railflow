@@ -16,6 +16,31 @@ export const STATIONS = [
   { code: 'WHN', name: '武汉', city: '武汉', pinyin: 'wuhan' }
 ];
 
+const STATION_EXTRA_ALIASES = {
+  SHH: ['沪', '虹桥'],
+  BJP: ['京'],
+  HGH: ['杭'],
+  GZQ: ['穗'],
+  IOQ: ['深'],
+  TXP: ['津'],
+  ICW: ['蓉'],
+  CUW: ['渝'],
+  NKH: ['宁'],
+  WHN: ['汉']
+};
+
+const STATION_ALIAS_INDEX = STATIONS.flatMap((station) => {
+  const aliases = new Set([
+    station.name,
+    `${station.name}站`,
+    station.city,
+    ...(STATION_EXTRA_ALIASES[station.code] || [])
+  ]);
+  return [...aliases].map((alias) => ({ alias, code: station.code }));
+}).sort((a, b) => b.alias.length - a.alias.length);
+
+const WEEKDAY_INDEX = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+
 const TRAIN_ROWS = [
   ['G2', 'SHH', 'BJP', '07:00', '11:36', 662, 96],
   ['G4', 'SHH', 'BJP', '09:00', '13:28', 662, 96],
@@ -257,6 +282,160 @@ export function validatePhone(phone) {
 
 export function stationByCode(code) {
   return STATIONS.find((s) => s.code === code) || null;
+}
+
+function parseFailed() {
+  throw new ApiError('没听懂，请手动选择站点和日期', 'PARSE_FAILED');
+}
+
+function normalizeQueryText(text) {
+  return String(text || '')
+    .replace(/\s+/g, '')
+    .replace(/[，,。.!！?？、；;：:]/g, '');
+}
+
+function findStationMentions(text) {
+  const mentions = [];
+  let index = 0;
+  while (index < text.length) {
+    const hit = STATION_ALIAS_INDEX.find((item) => text.startsWith(item.alias, index));
+    if (hit) {
+      mentions.push({
+        code: hit.code,
+        alias: hit.alias,
+        start: index,
+        end: index + hit.alias.length
+      });
+      index += hit.alias.length;
+    } else {
+      index += 1;
+    }
+  }
+  return mentions;
+}
+
+function detectStationRole(text, mention) {
+  const before = text.slice(Math.max(0, mention.start - 4), mention.start);
+  const after = text.slice(mention.end, mention.end + 4);
+  if (/从|由|自/.test(before)) return 'from';
+  if (/去|到|往|回|飞|赴/.test(before)) return 'to';
+  if (/出发|始发/.test(after)) return 'from';
+  if (/到达|抵达/.test(after)) return 'to';
+  return null;
+}
+
+function parseQueryDate(text) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayStr = toDateStr(today);
+
+  const makeDate = (year, month, day) => {
+    const date = new Date(year, month - 1, day);
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return null;
+    }
+    const str = toDateStr(date);
+    return str >= todayStr ? str : null;
+  };
+
+  let match = text.match(/(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})[日号]?/);
+  if (match) return makeDate(Number(match[1]), Number(match[2]), Number(match[3]));
+
+  match = text.match(/(\d{1,2})[月\-/.](\d{1,2})[日号]?/);
+  if (match) return makeDate(today.getFullYear(), Number(match[1]), Number(match[2]));
+
+  if (/大后天/.test(text)) return addDays(todayStr, 3);
+  if (/后天/.test(text)) return addDays(todayStr, 2);
+  if (/明天|明日/.test(text)) return addDays(todayStr, 1);
+  if (/今天|今日/.test(text)) return todayStr;
+
+  const nextWeekMatch = text.match(/(下周|下星期|下礼拜)([一二三四五六日天])/);
+  if (nextWeekMatch) {
+    const target = WEEKDAY_INDEX[nextWeekMatch[2]];
+    const current = today.getDay();
+    const daysToNextMonday = ((8 - current) % 7) || 7;
+    const nextMonday = addDays(todayStr, daysToNextMonday);
+    return addDays(nextMonday, target === 0 ? 6 : target - 1);
+  }
+
+  const thisWeekMatch = text.match(/(本周|这周|本星期|这星期|本礼拜|这礼拜)([一二三四五六日天])/);
+  if (thisWeekMatch) {
+    const target = WEEKDAY_INDEX[thisWeekMatch[2]];
+    const current = today.getDay();
+    const mondayOffset = (current + 6) % 7;
+    const monday = new Date(today);
+    monday.setDate(today.getDate() - mondayOffset);
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + (target === 0 ? 6 : target - 1));
+    const str = toDateStr(date);
+    return str >= todayStr ? str : null;
+  }
+
+  const weekdayMatch = text.match(/(?:周|星期|礼拜)([一二三四五六日天])/);
+  if (weekdayMatch) {
+    const target = WEEKDAY_INDEX[weekdayMatch[1]];
+    const current = today.getDay();
+    return addDays(todayStr, (target - current + 7) % 7);
+  }
+
+  const dayOnlyMatch = text.match(/(\d{1,2})[日号]/);
+  if (dayOnlyMatch) {
+    return makeDate(today.getFullYear(), today.getMonth() + 1, Number(dayOnlyMatch[1]));
+  }
+
+  return null;
+}
+
+function parseQueryText(text, options = {}) {
+  const normalized = normalizeQueryText(text);
+  if (!normalized) parseFailed();
+
+  const date = parseQueryDate(normalized);
+  if (!date) parseFailed();
+
+  const mentions = findStationMentions(normalized);
+  if (!mentions.length || mentions.length > 2) parseFailed();
+
+  const roles = mentions.map((mention) => ({
+    ...mention,
+    role: detectStationRole(normalized, mention)
+  }));
+
+  if (roles.filter((item) => item.role === 'from').length > 1) parseFailed();
+  if (roles.filter((item) => item.role === 'to').length > 1) parseFailed();
+
+  let from = roles.find((item) => item.role === 'from');
+  let to = roles.find((item) => item.role === 'to');
+  const unassigned = roles.filter((item) => !item.role);
+
+  if (!from && !to && roles.length === 2) {
+    from = roles[0];
+    to = roles[1];
+  } else {
+    if (!from && to && unassigned.length === 1) from = unassigned[0];
+    if (!to && from && unassigned.length === 1) to = unassigned[0];
+  }
+
+  // Destination-only phrases reuse the origin currently shown in the form;
+  // the parser never invents a station when no context is available.
+  if (!from && to && options.defaultFrom) {
+    const fallback =
+      stationByCode(options.defaultFrom) ||
+      STATIONS.find((station) => station.name === options.defaultFrom || station.city === options.defaultFrom);
+    if (fallback) from = { code: fallback.code };
+  }
+
+  if (!from || !to || from.code === to.code) parseFailed();
+
+  return {
+    fromStation: stationByCode(from.code).name,
+    toStation: stationByCode(to.code).name,
+    date
+  };
 }
 
 function hashString(value) {
@@ -778,6 +957,15 @@ export const api = {
       }
     }
     return [...pairs.values()].sort((a, b) => b.dailyCount - a.dailyCount);
+  },
+
+  async parseQuery(text, options = {}) {
+    await wait(600);
+    const forceFail =
+      typeof location !== 'undefined' &&
+      new URLSearchParams(location.search).get('parsefail') === '1';
+    if (forceFail) throw new ApiError('没听懂，请手动选择站点和日期', 'PARSE_FAILED');
+    return parseQueryText(text, options);
   },
 
   async searchTrains(from, to, date) {
