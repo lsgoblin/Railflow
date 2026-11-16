@@ -109,11 +109,27 @@ UPDATE seat_inventory SET locked_seats = locked_seats + 1
 - 理由：同源部署、无移动端，Session 最简且登出即失效；角色用 Account.role 区分（用户/管理员），管理员接口统一校验。
 - 后果：若未来跨端再演进为 JWT，属低关键决策，留出演进空间。
 
+### ADR-008 订单活跃唯一性：数据库唯一约束兜底
+
+R2 要求同一账户、乘车人、车次不能同时存在多笔 PENDING/CONFIRMED 订单。只在服务层「先查后插」是 check-then-act，并发下两个请求可以同时通过检查。
+
+```sql
+ALTER TABLE orders
+  ADD COLUMN active_flag TINYINT
+    GENERATED ALWAYS AS (IF(status IN ('PENDING','CONFIRMED'), 1, NULL)) STORED,
+  ADD UNIQUE KEY uk_active_order (account_id, passenger_id, run_id, active_flag);
+```
+
+- 备选：事务内 `SELECT ... FOR UPDATE` 串行化、Redis 分布式锁、仅应用层校验。
+- 决策：数据库唯一索引兜底，插入冲突由服务层转成 409 `DUPLICATE_ACTIVE_ORDER`。
+- 理由：并发正确性交给数据库，不引入额外组件、不需要锁顺序推理，与 ADR-003「单库原子操作优先」一致。
+- 后果：状态一变生成列自动变值；已取消/已超时/已退款订单 `active_flag` 为 NULL，MySQL 唯一索引允许多个 NULL，历史订单不受约束。H2 兜底部署需确认生成列语法，Part III 的并发 PoC 增加一条「同乘车人同车次并发下单，仅 1 笔成功」。
+
 ## 6. 质量属性与架构支撑
 
 | 质量属性 | 优先级 | 架构如何支撑 |
 | --- | --- | --- |
-| 一致性（不超卖、不重复扣退） | 最高 | 服务层事务 + 库存原子 UPDATE + 状态机条件转移（规则 5、6、8） |
+| 一致性（不超卖、不重复下单、不重复扣退） | 最高 | 服务层事务 + 库存原子 UPDATE + 状态机条件转移 + 订单活跃唯一索引（规则 2、5、6、8） |
 | 可用性 | 高 | 除 LLM 外零外部依赖；AI 失败静默降级，核心流程不受影响 |
 | 幂等性 | 高 | 重复支付/取消/退款被状态前置条件挡住，操作记录可追溯（规则 8、10） |
 | 性能 | 中 | 车次查询按（出发站、到达站、日期）建索引；演示规模无需缓存 |

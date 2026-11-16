@@ -20,7 +20,7 @@
 
 - [设计图集与导出文件](diagrams/index.md) — 11 张设计图（10 张 FigJam 图 + 1 张领域类图），正文直接嵌入 SVG，另附 PNG 与可编辑图源
 - [设计摘要](design-summary.md) — ① 进展、变化与当前状态
-- [架构与关键决策](architecture.md) — ② 三视图、ADR-001~007、质量属性、智能体护栏
+- [架构与关键决策](architecture.md) — ② 三视图、ADR-001~008、质量属性、智能体护栏
 - [设计模型](design-models.md) — ③ 领域类图与数据关系、状态机、核心用例顺序图
 - [REST 接口设计](api.md) — ③ 的实现契约：端点、鉴权、错误码、幂等与规则对应
 - [更新后的需求](requirements-update.md) — ④ 变更日志 C1–C5、FR-AI-1 与新增非功能需求
