@@ -25,9 +25,9 @@ RailFlow 铁路车票预订与订单管理系统，覆盖车次查询、下单�
 │  └─ environment.md        # 环境检查和初始化说明
 ├─ src/                     # 后续应用源码
 ├─ log/                     # 初始化、运行和调试日志
-├─ .python-version          # 项目 Python 版本
-├─ pyproject.toml           # 项目元数据与依赖声明
-├─ uv.lock                  # 环境锁文件
+├─ .python-version          # 原型静态服务器用的 Python 版本
+├─ pyproject.toml           # 原型静态服务器环境元数据
+├─ uv.lock                  # 原型静态服务器环境锁文件
 └─ README.md
 ```
 
@@ -40,16 +40,11 @@ RailFlow 铁路车票预订与订单管理系统，覆盖车次查询、下单�
 - [环境检查](docs/environment.md)
 - [日志说明](log/README.md)
 
-## 环境初始化
+## 开发环境
 
-本机已检查 Python 3.12.4 和 uv。进入项目根目录执行：
+设计已定后端为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8。本机 JDK 17.0.10 与 MySQL 8.4.13 已具备，Maven 与 MySQL 实例尚待配置，详见[环境说明](docs/environment.md)。
 
-```powershell
-uv sync --locked
-uv run --locked python --version
-```
-
-项目使用独立的 `.venv/`。当前未添加业务依赖，业务框架和数据库方案留待后续设计确定。
+前端原型不依赖后端，用一个静态服务器即可运行（见下节）；`.venv/` 仅为此保留，未安装业务依赖。
 
 ## 运行原型
 

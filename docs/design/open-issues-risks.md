@@ -11,7 +11,7 @@
 | Q3 | 相对日期解析的时区口径确认（统一按服务端时间，需写进验收样例） | FR-AI-1 验收 | PoC 样本集制作时 |
 | Q4 | 站名同义词字典的初始内容（「杭」「沪」等简称） | FR-AI-1 解析准确率 | 实现期 |
 | Q5 | 候选 AI 功能（P1/P2/P3）的最终取舍 | 迭代排期 | 团队评审后修订 ai-features.md |
-| Q6 | `docs/environment.md` 与根 README 仍描述 Python/uv 环境 | 文档一致性 | Part III 环境准备时一并更新 |
+| Q6 | ~~`docs/environment.md` 与根 README 仍描述 Python/uv 环境~~ | 文档一致性 | ✅ 2026-11-16 已改写为 Java 17 + Spring Boot 3 + MySQL 8 口径 |
 | Q7 | 超时扫描频率 30 秒是否满足课堂演示节奏（演示价时间敏感时改 10 秒） | ADR-004 | 演示彩排时 |
 
 ## 2. 风险清单（含缓解）

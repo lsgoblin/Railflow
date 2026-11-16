@@ -39,5 +39,5 @@
 
 ## 后续
 
-- 汇报 PPT 产物统一放入仓库根目录 `PPT/`。
+- 汇报 PPT 成品放 `PPT-final/`（`PPT/` 是 ppt-master 的构建工作区，已 gitignore，不入版本库）。
 - 按 [敏捷开发方式](../management/README.md)，Part III 以智能体化开发构建原型与 PoC，验证 [open-issues-risks.md](open-issues-risks.md) §3 列出的四项设计决策。

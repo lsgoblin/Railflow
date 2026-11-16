@@ -1,31 +1,47 @@
 # RailFlow 开发环境
 
-## 本次检查
+检查与更新日期：2026 年 11 月 16 日，运行环境为 Windows + PowerShell。设计已定后端为 **Java 17 + Spring Boot 3 + MyBatis + MySQL 8**（[ADR-001](design/architecture.md)、[ADR-002](design/architecture.md)），本文件记录本机当前具备的条件与待补项。
 
-检查日期：2026 年 11 月 13 日，运行环境为 Windows PowerShell。
+## 1. 选型与本机状态
 
-| 项目 | 检查结果 | 当前用途 |
-| --- | --- | --- |
-| Python | 3.12.4，通过 `py -3.12` 调用 | 项目隔离环境的基础解释器。 |
-| uv | 0.11.30 | 管理虚拟环境与依赖锁文件。 |
-| Git | 2.51.1.windows.1 | 使用已有仓库保存变更。 |
-| SQLite | Python 标准库可用，版本 3.45.3 | 仅检查可用性，尚未确定或创建业务数据库。 |
-| TLS / venv | Python 标准库可导入 | 环境基本能力检查。 |
-| Node.js / npm | v24.10.0 / 11.6.1 | 本次不初始化前端工程。 |
-| Docker CLI | 29.5.3 | 仅核对 CLI 版本，未检查或启动容器引擎。 |
-| PostgreSQL CLI | `psql` 未在 PATH 中发现 | 当前不依赖 PostgreSQL 服务。 |
+| 项目 | 设计选型 | 本机检查结果 | 状态 |
+| --- | --- | --- | --- |
+| JDK | Java 17 LTS | 已装 17.0.10（`C:\Program Files\Java\jdk-17`），另有 21.0.10 | ✅ 满足 |
+| `java` 命令 | 须指向 JDK 17 | PATH 上的 `java` 走 Oracle `javapath`，`javac` 为 21.0.10，`JAVA_HOME` 未设置 | ⚠️ 须显式配置 |
+| 构建 | Maven 3.9+ | 未安装 | ⬜ 待装 |
+| 数据库 | MySQL 8.x | 8.4.13 已解压至 `D:\tools\mysql-8.4.13-winx64`，未注册服务、3306 未监听 | ⚠️ 待初始化 |
+| 容器 | Docker（起库备选方案） | CLI 29.5.3，未验证容器引擎 | 备选 |
+| Git | — | 2.51.1 | ✅ |
+| Python | 仅用于启动前端原型静态服务器 | 全局 3.13.5；项目 `.venv/` 为 3.12.4 | ✅ |
+| Node.js | 不引入（前端保持原生 ES Modules，ADR-006） | v24.10.0 | 本阶段不用 |
 
-系统默认 `python` 指向 Anaconda 的 Python 3.13.5。项目通过 `.python-version` 和独立 `.venv/` 使用 Python 3.12，避免混用全局环境。
+## 2. 配置步骤
 
-## 初始化与检查
-
-在项目根目录执行：
+**JDK 17**：设 `JAVA_HOME` 指向 JDK 17，并把其 `bin` 前置到 PATH，确认版本：
 
 ```powershell
-uv sync --locked
-uv run --locked python --version
+java -version
+# 期望：java version "17.0.10"
 ```
 
-`.venv/` 为本机虚拟环境，不提交 Git。`pyproject.toml` 保存项目元数据与依赖声明，`uv.lock` 保存环境锁定信息。目前依赖列表为空，尚未安装业务框架。
+**Maven（待装）**：解压 apache-maven-3.9.x 后把 `bin` 加入 PATH，用 `mvn -v` 确认其使用 JDK 17。
 
-初始化记录保存在 `log/initialization.log`。尚无应用服务，因此目前没有启动应用的命令。
+**MySQL**：按 MySQL 8.4 官方 Windows 步骤初始化 data 目录并注册服务，建库 `railflow`（`utf8mb4`）；连接串、账号与 LLM API Key 一律走环境变量，不入库、不入 Git（NFR-5）。数据库未就绪时可用 Docker 起同版本实例（ADR-002 的最简兜底部署）。
+
+**前端原型**（无需 Java，本地静态服务器即可）：
+
+```powershell
+.\.venv\Scripts\python.exe -m http.server 8123 --directory src
+```
+
+打开 `http://127.0.0.1:8123/`。
+
+## 3. 与设计文档的对应
+
+- 已装 JDK 17.0.10、MySQL 8.4.13 均落在 ADR-001 / ADR-002 的选型范围内（MySQL 8.4 属 8.x LTS）。
+- 待补：Maven 安装、MySQL 实例初始化与建库。原 [Q2](design/open-issues-risks.md)「JDK 版本与 MySQL 可用性」中的版本问题已确认可解，仅剩环境搭建动作。
+- 演示兜底：若课程机只有 JDK 17 而无 MySQL，按 ADR-002 的 H2 兼容模式单进程运行。
+
+## 4. 历史记录
+
+2026-11-13 首次检查记录的是前端原型阶段的环境（Python 3.12.4 + uv，尚无业务框架）；设计定稿改 Java 后，本文于 2026-11-16 按 Java 技术栈重写。`.venv/`、`uv.lock` 与 `.python-version` 只保留用于启动原型静态服务器。
