@@ -2,9 +2,9 @@
 
 本图集对应 Part II 目标设计，不表示 Java 后端已经实现。依据 `architecture.md`、`design-models.md`、`requirements.md`、`requirements-update.md` 与 `ui-ux.md` 整理。
 
-已使用 Figma 插件的 `figma-generate-diagram` 技能生成全部 10 张可编辑设计图，统一保存在 [RailFlow FigJam 图集](https://www.figma.com/board/H6iQuZDMjtkllAfGDTAkHj)。每张图有独立章节，可单独查看、修改与导出。
+已使用 Figma 插件的 `figma-generate-diagram` 技能生成 10 张可编辑设计图（01–10），统一保存在 [RailFlow FigJam 图集](https://www.figma.com/board/H6iQuZDMjtkllAfGDTAkHj)。每张图有独立章节，可单独查看、修改与导出。图 11 领域类图不在 FigJam 中，为本地矢量绘制，用于补齐「关键抽象的职责与方法」。
 
-最终文件：`svg/` 为从 FigJam 原生导出的 10 张 SVG，本文档与各设计文档均直接嵌入 SVG；`png/` 为对应的 10 张 PNG；`editable/` 保存 10 份可编辑图源。FigJam 是可拖动节点与连线的原生可编辑版，`editable/` 便于版本管理与重新生成。
+最终文件：`svg/` 为 11 张 SVG（01–10 从 FigJam 原生导出，11 本地绘制），本文档与各设计文档均直接嵌入 SVG；`png/` 为对应的 11 张 PNG；`editable/` 保存 10 份可编辑图源。FigJam 是可拖动节点与连线的原生可编辑版，`editable/` 便于版本管理与重新生成。
 
 工具不支持 UML 类图与原生 C4 语法；图 01 用架构流程图表达系统边界，图 04 用 ER 图表达数据关系，不将 ER 图称为 UML 类图。时序图不保留 alt/loop，因此成功路径分别绘制，异常分支由状态图、流程图和下方说明表达。
 
@@ -20,6 +20,7 @@
 | 08 | 超时扫描与幂等释放流程 | flowchart |
 | 09 | AI 查票成功时序 | sequenceDiagram |
 | 10 | AI 查票与手动降级用户流程 | flowchart |
+| 11 | 领域类图 | UML 类图；本地绘制，非 FigJam |
 
 ## 01 系统总体架构
 
@@ -81,9 +82,15 @@ LLM 超时上限 5 秒；超时、非法响应、站名不合法或缺槽位均�
 
 成功预填后仍须用户确认。手动表单始终保留；AI 不可用不会阻断查询和购票。缺失出发站等信息时不猜测补全；“明天下午去杭州”这类缺槽位示例须按此规则回退或由用户补齐。
 
+## 11 领域类图
+
+![11 领域类图](svg/11-领域类图.svg)
+
+八个关键抽象：Account、Passenger、Train、TrainRun、SeatInventory、Order、OperationLog，以及枚举 OrderStatus。属性只保留设计决策用得上的字段，方法只列承担业务规则的那几个——`SeatInventory.tryLock` 对应 R5 的原子扣减，`Order.pay/cancel/expire/refund` 对应 R4/R6/R3/R7 的条件迁移。关联的基数与引用关系见图 04，此处不重复标注，避免两张图信息打架。
+
 ## 生成及验收说明
 
-- FigJam：全部 10 张图已生成并整理成独立章节；SVG 与 PNG 使用同一 FigJam 章节原生导出。
+- FigJam：10 张图（01–10）已生成并整理成独立章节；SVG 与 PNG 使用同一 FigJam 章节原生导出。图 11 为本地矢量绘制，SVG 为源文件，PNG 由浏览器渲染。
 - 总体架构、部署图传入 `useArchitectureLayoutCode: FIGMA_DIAGRAM_2026`；内部组件依赖图使用标准布局，避免将逻辑模块误画成独立服务。
 - 每次调用前加载指定技能；首次成功后复用文件 key，并创建 Figma 文件会话，其余图使用同一会话与文件。
 - 图源无 HTML 标签、转义换行或表情；时序图不使用会被丢弃的别名、分支框和注释。

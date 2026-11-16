@@ -11,4 +11,4 @@ RailFlow 在 Part I 完成了需求规格（[基本功能需求](requirements.md
 
 ## 当前状态
 
-设计文档已完成：逻辑/部署/技术三视图与关键决策（[architecture.md](architecture.md)）、领域模型与核心时序（[design-models.md](design-models.md)）、需求变更日志（[requirements-update.md](requirements-update.md)）、UI/UX 设计（[ui-ux.md](ui-ux.md)）、未决问题与风险（[open-issues-risks.md](open-issues-risks.md)）。参考文献与成员贡献为草稿待团队补齐。实现将在 Part III 以智能体化开发方式构建原型与 PoC，重点验证并发扣减与 AI 降级两条设计决策。
+设计文档已完成：逻辑/部署/技术三视图与关键决策（[architecture.md](architecture.md)）、领域模型与核心时序（[design-models.md](design-models.md)）、需求变更日志（[requirements-update.md](requirements-update.md)）、UI/UX 设计（[ui-ux.md](ui-ux.md)）、未决问题与风险（[open-issues-risks.md](open-issues-risks.md)）。参考文献与成员贡献见对应文档。实现将在 Part III 以智能体化开发方式构建原型与 PoC，重点验证并发扣减与 AI 降级两条设计决策。
