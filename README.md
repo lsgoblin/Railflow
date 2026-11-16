@@ -10,7 +10,7 @@ Part I 已完成可运行的前端原型：车次查询、地图选站、登录�
 
 Part II 已完成系统设计：三视图架构与 ADR-001~008、领域模型与核心时序、REST 接口契约、UI/UX 与 9 张界面截图、11 张设计图、未决问题与风险、AI 功能设计，以及参考文献与成员贡献（[设计文档索引](docs/design/README.md)）。汇报 PPT 已上传 Canvas 并完成彩排，成品在 `PPT-final/`。
 
-Part III 将实现 Java 后端，并把前端从本地 Mock 切到真实接口；重点验证并发扣减、锁座超时、幂等与 AI 降级，验证项见[未决问题与风险](docs/design/open-issues-risks.md) §3。
+Part III 已启动：Java 后端骨架与数据库基线已落地（`server/`），后续按 [tasks/](tasks/README.md) 工单实现业务接口，并把前端从本地 Mock 切到真实接口；重点验证并发扣减、锁座超时、幂等与 AI 降级，验证项见[未决问题与风险](docs/design/open-issues-risks.md) §3。
 
 ## 开发方式
 
