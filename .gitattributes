@@ -5,6 +5,7 @@
 *.drawio text eol=lf
 *.svg text eol=lf
 *.docx binary
+*.pptx binary
 *.pdf binary
 *.png binary
 *.zip binary
