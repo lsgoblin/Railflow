@@ -25,7 +25,7 @@
 - [更新后的需求](requirements-update.md) — ④ 变更日志 C1–C5、FR-AI-1 与新增非功能需求
 - [UI 与 UX 设计](ui-ux.md) — ⑤ 界面改动、界面截图与一句话查票用户流程
 - [未决问题与风险](open-issues-risks.md) — ⑥ 未决问题 Q1–Q7、风险清单与 PoC 验证计划
-- [AI 工具使用反思](ai-tools-reflection.md) — ⑦ 草稿，定稿前复核
+- [AI 工具使用反思](ai-tools-reflection.md) — ⑦ 使用环节、架构评估实例、贡献与局限
 - [带批注的参考文献](references.md) — ⑧ 六个来源及其对设计的影响
 - [团队成员贡献](team-contributions.md) — ⑨ 单人项目的分工与决策评审记录
 
