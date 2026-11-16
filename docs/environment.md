@@ -31,7 +31,7 @@ java -version
 **前端原型**（无需后端，JDK 18+ 自带静态服务器即可）：
 
 ```powershell
-java -m jdk.httpserver -p 8123 -d "$PWD\src"
+java -m jdk.httpserver -p 8123 -d "$PWD\src\frontend"
 ```
 
 打开 `http://127.0.0.1:8123/`。该服务器仅用于本地预览，不进入应用技术栈。

@@ -9,4 +9,4 @@
 | 汇报材料 | [../PPT-final/](../PPT-final/) | 汇报 PPT、讲稿 PDF 与讲稿 Markdown（成品）。 |
 | 环境说明 | [environment.md](environment.md) | 本机环境检查结果和项目初始化方式。 |
 
-应用源码统一放在根目录的 `src/`，日志放在根目录的 `log/`，任务台账放在根目录的 `tasks/`。智能体协作约束见根目录 [AGENTS.md](../AGENTS.md)。
+前端源码在 `src/frontend/`，后端源码在 `src/backend/`，日志放在根目录的 `log/`，任务台账放在根目录的 `tasks/`。智能体协作约束见根目录 [AGENTS.md](../AGENTS.md)。

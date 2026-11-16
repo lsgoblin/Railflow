@@ -1,6 +1,6 @@
 # AGENTS.md — RailFlow 智能体协作约束
 
-最后更新：2026-11-16 16:55（Asia/Shanghai）
+最后更新：2026-11-16 18:12（Asia/Shanghai）
 
 本文件是仓库级通用协作准则，不记录当前阶段、进度或具体功能边界；项目状态见 `README.md` 与 `docs/design/`，任务进展见 `tasks/`。内容保持稳定，不随阶段更新。
 
@@ -115,7 +115,7 @@
 ## 4. 技术栈
 
 - 后端：Java 17 + Spring Boot 3 + MyBatis + MySQL 8（ADR-001、ADR-002）。
-- 前端：保持 `src/` 的原生 ES Modules，不引入 Vue/React，不加构建步骤（ADR-006）。
+- 前端：保持 `src/frontend/` 的原生 ES Modules，不引入 Vue/React，不加构建步骤（ADR-006）。
 - 鉴权：Servlet Session + Cookie（ADR-007）。
 - 库存扣减：单条条件 UPDATE 原子操作（ADR-003）；订单超时：定时扫描 + 惰性校验（ADR-004）；订单活跃唯一性：数据库生成列 + 唯一索引（ADR-008）。
 - AI：外部 LLM（OpenAI 兼容接口）结构化输出（ADR-005）。

@@ -1,11 +1,11 @@
 # 界面截图（UI mockup）
 
-本目录存放 [ui-ux.md](../ui-ux.md) 引用的 9 张界面截图，取自原型（`src/`）的真实运行画面：01–03 为首页与一句话查票，04–09 为 Part I 已有页面。
+本目录存放 [ui-ux.md](../ui-ux.md) 引用的 9 张界面截图，取自原型（`src/frontend/`）的真实运行画面：01–03 为首页与一句话查票，04–09 为 Part I 已有页面。
 
 ## 运行原型
 
 ```powershell
-java -m jdk.httpserver -p 8123 -d "$PWD\src"
+java -m jdk.httpserver -p 8123 -d "$PWD\src\frontend"
 ```
 
 打开 `http://127.0.0.1:8123/`。演示账户：

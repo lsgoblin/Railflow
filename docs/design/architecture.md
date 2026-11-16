@@ -14,7 +14,7 @@ RailFlow 从「无后端原型」演进为「前端 SPA + Java 后端 + MySQL + 
 
 | 组件 | 职责 | 说明 |
 | --- | --- | --- |
-| Web 前端（src/） | 车次查询、一句话查票入口、下单、支付、订单、乘车人、管理员页面 | 复用 Part I 原型，替换 mock.js 为真实 API 调用 |
+| Web 前端（src/frontend/） | 车次查询、一句话查票入口、下单、支付、订单、乘车人、管理员页面 | 复用 Part I 原型，替换 mock.js 为真实 API 调用 |
 | 接入层 Controllers | REST 接口：认证、车次、AI 解析、订单、乘车人、管理 | 参数校验、会话鉴权、统一异常转 HTTP 状态码 |
 | 应用服务层 | AuthService、TrainQueryService、OrderService、PaymentService、RefundService、InventoryService、AdminService、AuditLogService、AiQueryService | 业务规则集中地；事务边界在服务层方法上 |
 | 领域层 | Account、Passenger、Train、TrainRun、SeatInventory、Order、OperationLog | 订单状态机与规则实现（需求规则 1–10 的落点） |
@@ -42,7 +42,7 @@ RailFlow 从「无后端原型」演进为「前端 SPA + Java 后端 + MySQL + 
 
 *图 03　部署架构*
 
-- 常规部署：Nginx 托管 `src/` 静态文件并反向代理 `/api`，后端独立 JVM 进程，MySQL 独立进程——三个部件可同机部署。
+- 常规部署：Nginx 托管 `src/frontend/` 静态文件并反向代理 `/api`，后端独立 JVM 进程，MySQL 独立进程——三个部件可同机部署。
 - 最简兜底部署（课程演示机受限时）：Spring Boot 直接托管静态资源，`java -jar railflow-server.jar` 单进程 + MySQL；数据库可切 H2 兼容模式（见 ADR-002 后果）。
 
 ## 4. 技术架构与选型

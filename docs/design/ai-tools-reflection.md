@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 关键决策的架构评估 | 把两套候选架构交给 AI 做对照，先要对比维度，再要反方意见 | ADR-001~004 的备选栏与否决理由 |
 | 需求提出与追问 | 让 AI 逐条质询 Part I 的业务规则、补边界条件；让它列候选 AI 功能 | [requirements-update.md](requirements-update.md) 的 C1–C5、FR-AI-1；[ai-features.md](ai-features.md) 的分级表 |
-| 起草最初的 demo | 由 AI 起草原生 ES Modules 原型的页面骨架、mock 服务与种子数据 | `src/` 可运行原型（查询—锁座—支付—订单闭环） |
+| 起草最初的 demo | 由 AI 起草原生 ES Modules 原型的页面骨架、mock 服务与种子数据 | `src/frontend/` 可运行原型（查询—锁座—支付—订单闭环） |
 | 设计图与汇报材料 | 用 AI 设计工具生成 11 张设计图与 12 页汇报 PPT 的初稿，再逐张校对 | `diagrams/` 图集、`PPT-final/` 成品 |
 | 低风险、规则明确的任务 | 规则写死后交 AI 执行：状态迁移表、种子数据、图源、文档结构 | [design-models.md](design-models.md) §2 迁移表、`diagrams/` 图源、文档骨架 |
 | 方案对比 | AI 出技术选型与风险清单初表，我裁剪定稿 | [architecture.md](architecture.md) §4 选型表、§8 风险表 |

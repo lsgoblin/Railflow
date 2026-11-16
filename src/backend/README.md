@@ -1,6 +1,6 @@
-# RailFlow 后端（server/）
+# RailFlow 后端（src/backend/）
 
-RailFlow 的 Spring Boot 后端工程，目标技术栈为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8（ADR-001、ADR-002）。当前为 Part III 代码初始化骨架：健康检查、统一错误体、H2/MySQL 双 profile、数据库基线、演示数据初始化；业务接口按 [`docs/design/api.md`](../docs/design/api.md) 逐步实现。
+RailFlow 的 Spring Boot 后端工程，目标技术栈为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8（ADR-001、ADR-002）。当前为 Part III 代码初始化骨架：健康检查、统一错误体、H2/MySQL 双 profile、数据库基线、演示数据初始化；业务接口按 [`docs/design/api.md`](../../docs/design/api.md) 逐步实现。
 
 ## 环境
 
@@ -13,7 +13,7 @@ RailFlow 的 Spring Boot 后端工程，目标技术栈为 Java 17 + Spring Boot
 默认 profile 为 `h2`，启动时自动建表、写入站点，并初始化演示账户/乘车人/未来两天的车次：
 
 ```powershell
-cd server
+cd src/backend
 mvn spring-boot:run
 ```
 
@@ -37,7 +37,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=mysql
 ## 测试
 
 ```powershell
-cd server
+cd src/backend
 mvn test
 ```
 
@@ -46,7 +46,7 @@ mvn test
 ## 目录
 
 ```text
-server/
+src/backend/
 ├─ pom.xml
 └─ src/
    ├─ main/
@@ -75,4 +75,4 @@ server/
 
 ## 尚未实现
 
-认证/乘车人、车次查询、下单锁座、支付/取消/退票/超时、管理员接口、一句话查票与前端联调，按 [`tasks/20261116-tasks.md`](../tasks/20261116-tasks.md) 的后续工单推进。
+认证/乘车人、车次查询、下单锁座、支付/取消/退票/超时、管理员接口、一句话查票与前端联调，按 [`tasks/20261116-tasks.md`](../../tasks/20261116-tasks.md) 的后续工单推进。
