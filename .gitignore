@@ -18,3 +18,6 @@ output/
 
 # PPT build workspace (project sources, renders, review screenshots)
 /PPT/
+
+# Local working notes
+/Notes/
