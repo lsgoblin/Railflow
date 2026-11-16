@@ -20,7 +20,7 @@ RailFlow 从「无后端原型」演进为「前端 SPA + Java 后端 + MySQL + 
 | 领域层 | Account、Passenger、Train、TrainRun、SeatInventory、Order、OperationLog | 订单状态机与规则实现（需求规则 1–10 的落点） |
 | 基础设施层 | MyBatis Mapper、LLM 客户端、@Scheduled 超时任务 | 依赖指向领域层，不反向 |
 
-分层依据 Martin Fowler 的表现层–领域层–数据层分层模式：依赖只能由外向内，业务规则不依赖数据库与 AI 细节，保证 Part III 换实现时可只动外层。
+分层依据 Martin Fowler 的表现层–领域层–数据层分层模式：依赖只能由外向内，业务规则不依赖数据库与 AI 细节，保证 Part III 换实现时可只动外层。接入层的端点、鉴权、错误码与幂等约定见 [api.md](api.md)。
 
 订单状态机（对应需求「订单状态」一节）：
 
