@@ -1,6 +1,6 @@
 # RailFlow 源码
 
-RailFlow 前端原型，覆盖车次查询、地图选站、登录与注册、乘车人管理、下单锁座、模拟支付、订单查询、取消、超时、退票，以及管理员车次管理、订单查询和操作记录。
+RailFlow 前端原型（Part I），覆盖车次查询、地图选站、登录与注册、乘车人管理、下单锁座、模拟支付、订单查询、取消、超时、退票，以及管理员车次管理、订单查询和操作记录。
 
 ## 运行
 
@@ -26,6 +26,10 @@ RailFlow 前端原型，覆盖车次查询、地图选站、登录与注册、�
 
 地图轮廓来自 Natural Earth 1:110m 公共领域数据，转换脚本与原始数据放在项目根目录 `output/`（不纳入版本控制）。
 
+## 与 Part III 的关系
+
+本目录是 Part I 的前端原型，`mock.js` 在浏览器本地模拟数据与业务状态。Part III 将按 [REST 接口设计](../docs/design/api.md)新增 Java 后端，并把 `mock.js` 的调用替换为真实接口；页面结构与交互保持不变（ADR-006：不引入前端框架、不增加构建步骤）。
+
 ## 演示账户
 
 - 购票用户：`chen.yu@railflow.cn` / `railflow123`
@@ -33,4 +37,4 @@ RailFlow 前端原型，覆盖车次查询、地图选站、登录与注册、�
 
 登录弹窗提供“快速进入”入口。演示数据保存在 `localStorage`，访问 `http://127.0.0.1:8123/?reset=1` 可恢复初始数据。按住 Alt 点击“确认支付”或“确认退票”可查看失败状态。
 
-需求依据见 [基本功能需求](../docs/design/requirements.md)，开发方式见 [项目管理](../docs/management/README.md)。
+需求依据见 [基本功能需求](../docs/design/requirements.md)，开发方式见 [项目管理](../docs/management/README.md)，智能体约束见 [AGENTS.md](../AGENTS.md)。
