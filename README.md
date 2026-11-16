@@ -28,6 +28,7 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 │  ├─ management/           # 开发方式与迭代记录
 │  └─ environment.md        # 环境检查和初始化说明
 ├─ src/                     # 前端原型源码（原生 ES Modules）
+├─ server/                  # Spring Boot 后端（Part III）
 ├─ tasks/                   # 任务规划与每日台账（过程记录）
 ├─ PPT-final/               # 汇报 PPT 成品与讲稿
 ├─ PPT/                     # PPT 构建工作区（不纳入版本控制）
@@ -48,12 +49,13 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 - [任务规划与每日台账](tasks/README.md)
 - [环境检查](docs/environment.md)
 - [智能体协作约束](AGENTS.md)
+- [后端说明](server/README.md)
 - [汇报 PPT 与讲稿](PPT-final/)
 - [日志说明](log/README.md)
 
 ## 开发环境
 
-设计已定后端为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8。本机 JDK 17.0.10 与 MySQL 8.4.13 已具备，Maven 与 MySQL 实例尚待配置，详见[环境说明](docs/environment.md)。
+设计已定后端为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8。本机 JDK 17.0.10 与 MySQL 8.4.13 已具备，Maven 与 MySQL 实例尚待配置，详见[环境说明](docs/environment.md)。后端代码在 `server/`，默认使用 H2 内存库，可直接启动骨架；MySQL 配置见 [server/README.md](server/README.md)。
 
 前端原型不依赖后端，用一个静态服务器即可运行（见下节）；仓库不包含 Python/uv 工程文件，预览用 JDK 18+ 自带的 `jdk.httpserver`。
 
@@ -73,6 +75,17 @@ java -m jdk.httpserver -p 8123 -d "$PWD\src"
 - 管理员：`admin@railflow.cn` / `admin123`
 
 登录弹窗也提供“快速进入”入口。演示数据保存在浏览器 `localStorage`；访问 `http://127.0.0.1:8123/?reset=1` 可恢复初始数据。按住 Alt 点击“确认支付”或“确认退票”可查看失败状态。
+
+## 运行后端骨架
+
+后端在 `server/`，默认使用 H2 内存库，无需 MySQL：
+
+```powershell
+cd server
+mvn spring-boot:run
+```
+
+打开 `http://127.0.0.1:8080/api/health`。需要 Maven 3.9+；MySQL profile、数据库脚本与目录说明见 [server/README.md](server/README.md)。
 
 ## 中间产物
 

@@ -13,6 +13,10 @@ log/*.log.*
 # Intermediate and temporary artifacts
 output/
 
+# Java build output
+target/
+*.class
+
 # PPT build workspace (project sources, renders, review screenshots)
 /PPT/
 
