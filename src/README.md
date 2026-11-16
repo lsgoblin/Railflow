@@ -7,10 +7,10 @@ RailFlow 前端原型（Part I），覆盖车次查询、地图选站、登录�
 在项目根目录执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m http.server 8123 --directory src
+java -m jdk.httpserver -p 8123 -d "$PWD\src"
 ```
 
-打开 `http://127.0.0.1:8123/`。页面使用原生 ES Modules，需通过 HTTP 访问。
+打开 `http://127.0.0.1:8123/`。页面使用原生 ES Modules，需通过 HTTP 访问；该静态服务器由 JDK 18+ 自带（本机默认 `java` 为 21.0.10），仅用于本地预览。
 
 ## 文件
 
@@ -24,7 +24,7 @@ RailFlow 前端原型（Part I），覆盖车次查询、地图选站、登录�
 
 `mock.js` 对外暴露 `api`，页面只通过该接口读写数据。后续接入真实后端时，可保持方法签名并替换内部实现。
 
-地图轮廓来自 Natural Earth 1:110m 公共领域数据，转换脚本与原始数据放在项目根目录 `output/`（不纳入版本控制）。
+地图轮廓来自 Natural Earth 1:110m 公共领域数据，已预生成为 `map-data.js`。
 
 ## 与 Part III 的关系
 

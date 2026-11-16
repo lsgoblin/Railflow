@@ -5,7 +5,7 @@
 ## 运行原型
 
 ```powershell
-.\.venv\Scripts\python.exe -m http.server 8123 --directory src
+java -m jdk.httpserver -p 8123 -d "$PWD\src"
 ```
 
 打开 `http://127.0.0.1:8123/`。演示账户：

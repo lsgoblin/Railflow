@@ -10,7 +10,7 @@ Part I 已完成可运行的前端原型：车次查询、地图选站、登录�
 
 Part II 已完成系统设计：三视图架构与 ADR-001~008、领域模型与核心时序、REST 接口契约、UI/UX 与 9 张界面截图、11 张设计图、未决问题与风险、AI 功能设计，以及参考文献与成员贡献（[设计文档索引](docs/design/README.md)）。汇报 PPT 已上传 Canvas 并完成彩排，成品在 `PPT-final/`。
 
-Part III 将以智能体化开发实现 Java 后端，并把前端从本地 Mock 切到真实接口；重点验证并发扣减、锁座超时、幂等与 AI 降级，验证项见[未决问题与风险](docs/design/open-issues-risks.md) §3。
+Part III 将实现 Java 后端，并把前端从本地 Mock 切到真实接口；重点验证并发扣减、锁座超时、幂等与 AI 降级，验证项见[未决问题与风险](docs/design/open-issues-risks.md) §3。
 
 ## 开发方式
 
@@ -34,9 +34,6 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 ├─ output/                  # 中间产物与临时文件（不纳入版本控制）
 ├─ .agents/skills/          # 智能体技能（Part III 开发用）
 ├─ AGENTS.md                # 智能体协作约束
-├─ .python-version          # 原型静态服务器用的 Python 版本
-├─ pyproject.toml           # 原型静态服务器环境元数据
-├─ uv.lock                  # 原型静态服务器环境锁文件
 └─ README.md
 ```
 
@@ -56,17 +53,17 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 
 设计已定后端为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8。本机 JDK 17.0.10 与 MySQL 8.4.13 已具备，Maven 与 MySQL 实例尚待配置，详见[环境说明](docs/environment.md)。
 
-前端原型不依赖后端，用一个静态服务器即可运行（见下节）；`.venv/` 仅为此保留，未安装业务依赖。
+前端原型不依赖后端，用一个静态服务器即可运行（见下节）；仓库不包含 Python/uv 工程文件，预览用 JDK 18+ 自带的 `jdk.httpserver`。
 
 ## 运行原型
 
 在项目根目录执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m http.server 8123 --directory src
+java -m jdk.httpserver -p 8123 -d "$PWD\src"
 ```
 
-打开 `http://127.0.0.1:8123/`。页面使用原生 ES Modules，必须通过 HTTP 访问，不能直接双击 `index.html`。
+打开 `http://127.0.0.1:8123/`。页面使用原生 ES Modules，必须通过 HTTP 访问，不能直接双击 `index.html`。该静态服务器由 JDK 18+ 自带（本机默认 `java` 为 21.0.10），仅用于本地预览。
 
 体验账户：
 
@@ -77,7 +74,7 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 
 ## 中间产物
 
-项目根目录的 `output/` 用于存放地图数据转换、导出、构建等中间产物和临时文件，不纳入版本控制；`PPT/` 是 PPT 构建工作区，同样不纳入版本控制。
+项目根目录的 `output/` 用于存放导出、构建等中间产物和临时文件，不纳入版本控制；`PPT/` 是 PPT 构建工作区，同样不纳入版本控制。
 
 ## 功能范围
 

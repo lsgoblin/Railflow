@@ -1,5 +1,5 @@
 // Generated from Natural Earth 1:110m country outlines.
-// Raw source and conversion script live in output/ and are not shipped.
+// Outline data is public domain; generated path data is checked in.
 export const MAP_VIEWBOX = '0 0 1000 620';
 
 export function mapProject(lon, lat) {

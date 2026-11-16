@@ -1,4 +1,4 @@
-﻿# AGENTS.md — RailFlow 智能体协作约束
+# AGENTS.md — RailFlow 智能体协作约束
 
 本文件约束所有在本仓库工作的 AI 编码代理（Codex、Claude Code、DSH 等）。开始任务前先读完；与用户当次指令冲突时以用户指令为准，并在回复中说明偏离了哪条约束。
 
@@ -17,7 +17,7 @@
 - 鉴权：Servlet Session + Cookie（ADR-007）。
 - 库存扣减：单条条件 UPDATE 原子操作（ADR-003）；订单超时：定时扫描 + 惰性校验（ADR-004）；订单活跃唯一性：数据库生成列 + 唯一索引（ADR-008）。
 - AI：外部 LLM（OpenAI 兼容接口）结构化输出，只做查询槽位抽取（ADR-005）。
-- 不引入 Node.js、npm、前端打包器或新的基础设施。确需新依赖时先说明理由并取得用户同意。
+- 不引入 Node.js、npm、Python/uv、前端打包器或新的基础设施。确需新依赖时先说明理由并取得用户同意。
 - 需要安装系统级依赖（Maven、MySQL 服务等）时先告知用户，不要静默安装。
 
 ## 3. 工作区与目录
@@ -28,7 +28,7 @@
 - PPT 工程与渲染中间产物放 `PPT/`（已 gitignore）；成品只放 `PPT-final/`。
 - 本地笔记放 `Notes/`（已 gitignore），不要提交。
 - 智能体技能安装在 `.agents/skills/`，来源记录在 `skills-lock.json`；新增或更新技能需说明来源并同步锁文件。
-- `.venv/` 只用于启动前端原型静态服务器，不安装业务依赖。
+- 原型预览不依赖 Python/Node 运行时；本机默认 `java` 为 21.0.10，可用 JDK 18+ 自带的 `jdk.httpserver`。
 
 ## 4. 代码与接口
 
@@ -58,7 +58,7 @@
 ## 7. 验证要求
 
 - 前端改动后必须通过 HTTP 启动并实际操作验证，不能只看代码：
-  `.\.venv\Scripts\python.exe -m http.server 8123 --directory src`，打开 `http://127.0.0.1:8123/`。
+  `java -m jdk.httpserver -p 8123 -d "$PWD\src"`，打开 `http://127.0.0.1:8123/`。
 - 演示账户：`chen.yu@railflow.cn` / `railflow123`（购票用户），`admin@railflow.cn` / `admin123`（管理员）；`?reset=1` 重置数据；Alt+点击「确认支付/退票」查看失败态。
 - 后端实现后补自动化测试，至少覆盖：并发抢最后一张票仅 1 成功、同乘车人同车次并发下单仅 1 笔、锁座超时释放、重复支付/退票无副作用、AI 三类故障降级（断网/超时/非法返回）。
 - 收尾自查：`git status` 只包含预期改动，未误提交日志、笔记或中间产物。
@@ -67,7 +67,7 @@
 
 - 提交信息用 `docs:`、`feat:`、`fix:`、`chore:` 前缀，一句话说明改了什么。
 - 不要 `git add -A`：仓库可能有外部进程改写文件，逐项核对后再暂存。
-- 不提交 `log/*.log`、`Notes/`、`output/`、`PPT/`、`.venv/`；`PPT-final/` 的二进制成品按 `.gitattributes` 处理。
+- 不提交 `log/*.log`、`Notes/`、`output/`、`PPT/`；`PPT-final/` 的二进制成品按 `.gitattributes` 处理。
 - 不执行 `git push`、改远端或改历史，除非用户明确要求。
 
 ## 9. 禁止事项

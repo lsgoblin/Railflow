@@ -67,7 +67,7 @@ RailFlow 从「无后端原型」演进为「前端 SPA + Java 后端 + MySQL + 
 - 备选：Python FastAPI、Django、Node.js Express。
 - 决策：采用 Java 17 + Spring Boot 3。
 - 理由：团队技术栈于 2026-11 决定改为 Java；Spring 对声明式事务（@Transactional）、定时任务（@Scheduled）、密码哈希等本项目必须能力支持成熟；课程环境 Java 生态通用。
-- 后果：`docs/environment.md` 与根 README 的 Python/uv 内容已改写为 Java 17 + Spring Boot 3 + MySQL 8 口径（2026-11-16）；原型 mock.js 中模拟的业务规则要在服务端按接口重新实现。
+- 后果：`docs/environment.md` 与根 README 的 Python/uv 内容已改写为 Java 17 + Spring Boot 3 + MySQL 8 口径（2026-11-16），并移除 Python/uv 工程文件（`.python-version`、`pyproject.toml`、`uv.lock`、`.venv/`）；原型 mock.js 中模拟的业务规则要在服务端按接口重新实现。
 
 ### ADR-002 持久化：MySQL 8 + MyBatis
 
