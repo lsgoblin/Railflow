@@ -16,7 +16,7 @@ Part III 将实现 Java 后端，并把前端从本地 Mock 切到真实接口�
 
 项目采用敏捷开发，通过短迭代尽快形成可演示的最小功能闭环，再根据验证和反馈逐步优化。项目构想、需求设计和实现随迭代同步更新。
 
-Part III 按课程要求采用智能体化开发，编码代理在仓库内完成实现与验证；代理必须遵守根目录 [AGENTS.md](AGENTS.md) 的约束（技术栈、AI 边界、文档同步、交付物与提交规范）。
+Part III 按课程要求采用智能体化开发，编码代理在仓库内完成实现与验证；代理必须遵守根目录 [AGENTS.md](AGENTS.md) 的约束（技术栈、AI 边界、文档同步、交付物与提交规范）。实现按决策与讨论、开发、review 三类角色分工，任务在 [tasks/](tasks/README.md) 中登记与流转。
 
 ## 目录
 
@@ -25,9 +25,10 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 ├─ docs/
 │  ├─ initial/              # 原始任务书、项目构想
 │  ├─ design/               # 需求、架构、模型、接口、UI/UX 与设计图
-│  ├─ management/           # 开发方式、迭代记录与任务分配
+│  ├─ management/           # 开发方式与迭代记录
 │  └─ environment.md        # 环境检查和初始化说明
 ├─ src/                     # 前端原型源码（原生 ES Modules）
+├─ tasks/                   # 任务规划与每日台账（过程记录）
 ├─ PPT-final/               # 汇报 PPT 成品与讲稿
 ├─ PPT/                     # PPT 构建工作区（不纳入版本控制）
 ├─ log/                     # 初始化、运行和调试日志
@@ -44,6 +45,7 @@ Part III 按课程要求采用智能体化开发，编码代理在仓库内完�
 - [基本功能需求](docs/design/requirements.md)
 - [设计文档索引](docs/design/README.md) — Part II 全部设计产物
 - [敏捷开发与项目管理](docs/management/README.md)
+- [任务规划与每日台账](tasks/README.md)
 - [环境检查](docs/environment.md)
 - [智能体协作约束](AGENTS.md)
 - [汇报 PPT 与讲稿](PPT-final/)
