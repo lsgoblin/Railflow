@@ -102,6 +102,7 @@ public class ImportService {
                     "expected-sha256 必须是固定包哈希，不能用参数绕过");
         }
         requireSchema(connection);
+        KnownSourceAnomalies knownSourceAnomalies = KnownSourceAnomalies.loadFromClasspath();
 
         String zipSha;
         try {
@@ -119,16 +120,8 @@ public class ImportService {
                     "同名版本已存在但哈希不同，拒绝覆盖");
         }
         if (existing != null && "ACTIVE".equals(existing.status())) {
-            long elapsed = System.currentTimeMillis() - startedAtMs;
-            Map<String, Object> report = new LinkedHashMap<>();
-            report.put("result", "NOOP");
-            report.put("datasetVersion", versionName);
-            report.put("sha256", FixedPackage.SHA256);
-            long runId = insertRun(connection, existing.id(), versionName, "NOOP", startedAt, Instant.now(),
-                    elapsed, null, toJson(report));
-            Map<String, Long> tables = tableCounts(connection, existing.id());
-            log.info("import NOOP: version {} already active with the same hash", versionName);
-            return ImportSummary.noop(runId, existing.id(), versionName, FixedPackage.SHA256, elapsed, tables);
+            return noopWithAudit(connection, zipPath, existing.id(), versionName, knownSourceAnomalies, startedAt,
+                    startedAtMs);
         }
 
         PackageManifest manifest = scanner.scan(zipPath);
@@ -150,29 +143,24 @@ public class ImportService {
 
             List<ImportSummary.FileCount> fileCounts = new ArrayList<>();
             List<String> warnings = new ArrayList<>();
-            importAll(connection, datasetId, zipPath, manifest, fileCounts, warnings);
+            importAll(connection, datasetId, zipPath, manifest, knownSourceAnomalies, fileCounts, warnings);
 
             updateVersionStatus(connection, datasetId, "VALIDATING");
             updateRunStatus(connection, runId, "VALIDATING");
 
-            validateDataset(connection, datasetId, manifest, warnings);
+            validateDataset(connection, datasetId, manifest, knownSourceAnomalies, warnings);
 
             Map<String, Long> tables = tableCounts(connection, datasetId);
-            Map<String, Object> report = new LinkedHashMap<>();
-            report.put("result", "SUCCEEDED");
-            report.put("datasetVersion", versionName);
-            report.put("sha256", FixedPackage.SHA256);
-            report.put("files", fileCountMap(fileCounts));
-            report.put("tables", tables);
-            report.put("warnings", warnings);
             long elapsed = System.currentTimeMillis() - startedAtMs;
-            report.put("elapsedMs", elapsed);
+            Map<String, Object> report = buildReport("SUCCEEDED", versionName, knownSourceAnomalies, fileCounts,
+                    tables, elapsed, warnings);
             activate(connection, datasetId, runId, elapsed, report);
 
             Map<String, Object> storage = storageStats(connection);
             log.info("import SUCCEEDED: dataset {} version {} in {} ms", datasetId, versionName, elapsed);
             return ImportSummary.success(runId, datasetId, versionName, FixedPackage.SHA256, elapsed,
-                    fileCounts, tables, storage, warnings);
+                    fileCounts, tables, storage, reportWarnings(knownSourceAnomalies, warnings),
+                    knownSourceAnomalies.manifestSha256(), knownSourceAnomalies.records().size());
         } catch (ImportFailure failure) {
             markFailed(connection, runId, datasetId, failure, startedAtMs);
             throw failure;
@@ -205,6 +193,133 @@ public class ImportService {
         } catch (SQLException e) {
             return false;
         }
+    }
+
+    /**
+     * MVP-C1.2 §3.1 NOOP audit: re-importing the same fixed package against an already active
+     * version must re-check the known source-anomaly set from both the ZIP and the active database,
+     * then append a new NOOP run carrying the policy, manifest hash and warnings. The active
+     * pointer and the business rows stay untouched and old runs are not overwritten.
+     */
+    private ImportSummary noopWithAudit(Connection connection, Path zipPath, long datasetId, String versionName,
+                                        KnownSourceAnomalies knownSourceAnomalies, Instant startedAt,
+                                        long startedAtMs) throws SQLException {
+        long runId = insertRun(connection, datasetId, versionName, "CHECKING", startedAt, null, null, null, null);
+        try {
+            List<String> violations = knownSourceAnomalies.audit(scanPackageAnomalies(zipPath));
+            if (!violations.isEmpty()) {
+                throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
+                        "固定包已知源异常集合与清单不一致: " + String.join("；", violations));
+            }
+            violations = knownSourceAnomalies.audit(queryDatabaseAnomalies(connection, datasetId));
+            if (!violations.isEmpty()) {
+                throw new ImportFailure(CliError.IMPORT_FAILED,
+                        "现有 active 数据的已知源异常集合与清单不一致: " + String.join("；", violations));
+            }
+            long elapsed = System.currentTimeMillis() - startedAtMs;
+            Map<String, Long> tables = tableCounts(connection, datasetId);
+            Map<String, Object> report = buildReport("NOOP", versionName, knownSourceAnomalies, List.of(), tables,
+                    elapsed, List.of());
+            updateRun(connection, runId, "NOOP", datasetId, Instant.now(), elapsed, null, toJson(report));
+            log.info("import NOOP: version {} active, C1.2 anomaly audit passed ({} records)",
+                    versionName, knownSourceAnomalies.records().size());
+            return ImportSummary.noop(runId, datasetId, versionName, FixedPackage.SHA256, elapsed, tables,
+                    reportWarnings(knownSourceAnomalies, List.of()), knownSourceAnomalies.manifestSha256(),
+                    knownSourceAnomalies.records().size());
+        } catch (ImportFailure failure) {
+            markFailed(connection, runId, datasetId, failure, startedAtMs);
+            throw failure;
+        }
+    }
+
+    private void requireKnownAnomalySet(Connection connection, long datasetId,
+                                        KnownSourceAnomalies knownSourceAnomalies) throws SQLException {
+        List<KnownSourceAnomalies.Anomaly> observed = queryDatabaseAnomalies(connection, datasetId);
+        List<String> violations = knownSourceAnomalies.audit(observed);
+        if (!violations.isEmpty()) {
+            throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
+                    "固定源时刻异常集合与清单不一致，拒绝激活: " + String.join("；", violations));
+        }
+    }
+
+    private List<KnownSourceAnomalies.Anomaly> queryDatabaseAnomalies(Connection connection, long datasetId)
+            throws SQLException {
+        List<KnownSourceAnomalies.Anomaly> anomalies = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT trip_id, stop_sequence, stop_id, arrival_time, departure_time FROM gtfs_stop_time "
+                        + "WHERE dataset_id = ? AND arrival_seconds > departure_seconds "
+                        + "ORDER BY trip_id ASC, stop_sequence ASC")) {
+            ps.setLong(1, datasetId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    anomalies.add(new KnownSourceAnomalies.Anomaly(rs.getString(1), rs.getInt(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5)));
+                }
+            }
+        }
+        return anomalies;
+    }
+
+    /** Reads the anomaly rows straight from the fixed ZIP's stop_times.txt (used by the NOOP audit). */
+    private List<KnownSourceAnomalies.Anomaly> scanPackageAnomalies(Path zipPath) {
+        try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
+            ZipEntry entry = zip.getEntry("stop_times.txt");
+            if (entry == null) {
+                throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID, "固定包缺少 stop_times.txt");
+            }
+            List<KnownSourceAnomalies.Anomaly> anomalies = new ArrayList<>();
+            try (CsvReader csv = new CsvReader(new BufferedReader(
+                    new InputStreamReader(zip.getInputStream(entry), StandardCharsets.UTF_8), 1 << 20))) {
+                String[] header = csv.nextRecord();
+                if (header == null) {
+                    throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID, "stop_times.txt 为空文件");
+                }
+                long recordNo = 0;
+                String[] row;
+                while ((row = csv.nextRecord()) != null) {
+                    recordNo++;
+                    int arrival = GtfsFields.parseCumulativeSeconds(row[1], "stop_times.txt", recordNo,
+                            "arrival_time");
+                    int departure = GtfsFields.parseCumulativeSeconds(row[2], "stop_times.txt", recordNo,
+                            "departure_time");
+                    if (arrival > departure) {
+                        anomalies.add(new KnownSourceAnomalies.Anomaly(row[0],
+                                GtfsFields.requireNonNegativeInt(row[4], "stop_times.txt", recordNo, "stop_sequence"),
+                                row[3], row[1], row[2]));
+                    }
+                }
+            }
+            return anomalies;
+        } catch (IOException e) {
+            throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
+                    "读取固定包 stop_times.txt 失败: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private Map<String, Object> buildReport(String result, String versionName,
+                                            KnownSourceAnomalies knownSourceAnomalies,
+                                            List<ImportSummary.FileCount> files, Map<String, Long> tables,
+                                            long elapsed, List<String> extraWarnings) {
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("result", result);
+        report.put("datasetVersion", versionName);
+        report.put("sha256", FixedPackage.SHA256);
+        report.put("validationPolicy", KnownSourceAnomalies.POLICY);
+        report.put("sourceAnomalyManifestSha256", knownSourceAnomalies.manifestSha256());
+        report.put("knownSourceAnomalies", knownSourceAnomalies.recordsAsMaps());
+        report.put("warnings", reportWarnings(knownSourceAnomalies, extraWarnings));
+        if (!files.isEmpty()) {
+            report.put("files", fileCountMap(files));
+        }
+        report.put("tables", tables);
+        report.put("elapsedMs", elapsed);
+        return report;
+    }
+
+    private List<String> reportWarnings(KnownSourceAnomalies knownSourceAnomalies, List<String> extraWarnings) {
+        List<String> warnings = new ArrayList<>(knownSourceAnomalies.warnings());
+        warnings.addAll(extraWarnings);
+        return warnings;
     }
 
     // ---------------------------------------------------------------- schema / version state
@@ -422,7 +537,8 @@ public class ImportService {
     // ---------------------------------------------------------------- data writes
 
     private void importAll(Connection connection, long datasetId, Path zipPath, PackageManifest manifest,
-                           List<ImportSummary.FileCount> counts, List<String> warnings) throws SQLException {
+                           KnownSourceAnomalies knownSourceAnomalies, List<ImportSummary.FileCount> counts,
+                           List<String> warnings) throws SQLException {
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
             long rows = importAgency(connection, datasetId, zip);
             recordFile(connection, datasetId, manifest, "agency.txt", rows, counts);
@@ -436,6 +552,8 @@ public class ImportService {
             recordFile(connection, datasetId, manifest, "trips.txt", rows, counts);
             rows = importStopTimes(connection, datasetId, zip);
             recordFile(connection, datasetId, manifest, "stop_times.txt", rows, counts);
+            // MVP-C1.2 §3.1: fail fast before the 4.6M shape rows when the known source-anomaly set differs.
+            requireKnownAnomalySet(connection, datasetId, knownSourceAnomalies);
             rows = importCalendarDates(connection, datasetId, zip);
             recordFile(connection, datasetId, manifest, "calendar_dates.txt", rows, counts);
             rows = importShapePoints(connection, datasetId, zip);
@@ -716,7 +834,8 @@ public class ImportService {
     // ---------------------------------------------------------------- validation
 
     private void validateDataset(Connection connection, long datasetId, PackageManifest manifest,
-                                 List<String> warnings) throws SQLException {
+                                 KnownSourceAnomalies knownSourceAnomalies, List<String> warnings)
+            throws SQLException {
         // 1. per-table row counts against the fixed manifest
         expectCount(connection, "gtfs_agency", datasetId, manifest.file("agency.txt").sourceRows());
         expectCount(connection, "gtfs_calendar_date", datasetId, manifest.file("calendar_dates.txt").sourceRows());
@@ -776,14 +895,12 @@ public class ImportService {
                 "SELECT COUNT(*) FROM gtfs_calendar_date WHERE dataset_id=? AND (service_date < ? OR service_date > ?)",
                 datasetId, Date.valueOf(FixedPackage.COVERAGE_START), Date.valueOf(FixedPackage.COVERAGE_END));
 
-        // 5. time and coordinate sanity
-        long arrivalAfterDeparture = queryCount(connection,
-                "SELECT COUNT(*) FROM gtfs_stop_time WHERE dataset_id=? AND arrival_seconds > departure_seconds",
-                datasetId);
-        if (arrivalAfterDeparture > 0) {
-            warnings.add("stop_times with arrival later than departure at the same stop: "
-                    + arrivalAfterDeparture + " (fixed-package source anomaly, imported verbatim)");
-        }
+        // 5. MVP-C1.2 §3.1: the known source-time anomaly set must match the versioned manifest
+        //    exactly (identity plus both raw times). The exception is limited to that set; every
+        //    other time/coordinate/reference check below stays a hard failure.
+        requireKnownAnomalySet(connection, datasetId, knownSourceAnomalies);
+
+        // 6. time and coordinate sanity
         expectZero(connection, "stop_times 站序时间倒退",
                 "SELECT COUNT(*) FROM (SELECT s.trip_id, s.arrival_seconds, "
                         + "LAG(s.departure_seconds) OVER (PARTITION BY s.trip_id ORDER BY s.stop_sequence) AS prev_dep "
@@ -796,7 +913,7 @@ public class ImportService {
                 "SELECT COUNT(*) FROM gtfs_shape_point WHERE dataset_id=? AND (shape_pt_lat < -90 OR shape_pt_lat > 90 "
                         + "OR shape_pt_lon < -180 OR shape_pt_lon > 180)", datasetId);
 
-        // 6. fixed sample identities (G7179 / G531 / T297)
+        // 7. fixed sample identities (G7179 / G531 / T297)
         long sampleTrips = queryCount(connection,
                 "SELECT COUNT(*) FROM gtfs_trip WHERE dataset_id=? AND ("
                         + "(trip_id='5l000G717920' AND route_id='G7179' AND service_id='S75' AND shape_id='shape-2406') OR "

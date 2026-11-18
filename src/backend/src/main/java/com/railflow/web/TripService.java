@@ -43,9 +43,6 @@ public class TripService {
         String fromStopId = Params.requireText(fromStopIdRaw, "fromStopId", 128);
         String toStopId = Params.requireText(toStopIdRaw, "toStopId", 128);
         LocalDate referenceDate = Params.requireIsoDate(referenceServiceDateRaw, "referenceServiceDate");
-        if (fromStopId.equals(toStopId)) {
-            throw new ApiException(ErrorCode.SAME_STATION);
-        }
         DatasetResolver.Resolved resolved = datasetResolver.resolve(version);
         datasetResolver.requireCoverage(resolved.row(), referenceDate);
         long datasetId = resolved.row().id;
@@ -54,6 +51,11 @@ public class TripService {
         }
         if (stationMapper.countById(datasetId, toStopId) == 0) {
             throw new ApiException(ErrorCode.STATION_NOT_FOUND, "终点站点在该数据版本中不存在");
+        }
+        // SAME_STATION is a business condition of the trip query (contract §5/§8), so it is checked
+        // after version/active, coverage and station identity — not as a format error (task 25).
+        if (fromStopId.equals(toStopId)) {
+            throw new ApiException(ErrorCode.SAME_STATION);
         }
 
         List<TripPairRow> pairs = tripMapper.findSegmentPairs(datasetId, fromStopId, toStopId, referenceDate);

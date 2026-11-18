@@ -84,6 +84,9 @@ stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP
 - 新版本按 `dataset_version_id` 分批写入（每批 1,000 行，每 20 批提交），全部校验通过后在短事务内锁定 `dataset_active` 单例行并原子切换指针、置 ACTIVE。
 - 失败或中断只影响未激活版本；下次导入会先把遗留 `IMPORTING`/`VALIDATING` 流水登记 `INTERRUPTED`、清理其非 active 数据再重试。无 active 版本时接口返回 503 `DATASET_NOT_READY`。
 - 连接仍可用时的普通 SQL 失败会写为 `FAILED` 并记录 `finished_at`/`error_code`（不再留假“导入中”）；真正断连只终止本次 attempt，不换连接续写。
+- **已知源时刻异常门禁（MVP-C1.2 §3.1，任务 15 选 A）**：固定包有 193 条 `arrival_seconds > departure_seconds` 的源记录（192 个车次），原值不改，但只在**完整集合与版本化清单精确匹配**时允许激活——身份 `(tripId, stopSequence, stopId)` 加两项原始时刻字符串逐条比对；少一条、多一条、重复、改键或改原值、清单 SHA-256 不符，一律 `PACKAGE_CONTENT_INVALID` 且不激活、保留旧 active。清单为 classpath 资源 `gtfs/gtfs-20261116-085531-time-anomalies.json`（SHA-256 `2D0EF97E…2BC2B4`，与 `docs/design/fixtures/` 同字节）。三个固定样例均不在该清单内。
+- **完成流水的可追溯报告**：SUCCEEDED 与 NOOP 的 stdout JSON 与 `dataset_import_run.report_json` 都带 `validationPolicy:"MVP-C1.2"`、`sourceAnomalyManifestSha256`、非空 `warnings`（至少含“193 条/192 个车次、原值未修正”摘要）；`report_json` 另存 `knownSourceAnomalies` 完整 193 条（按 tripId 二进制序/stopSequence）。
+- **NOOP 审计**：同包重复导入不再直接返回空警告 NOOP，而是先分别核对固定 ZIP 与当前 active 库的异常集合，再追加一条携带新政策、清单与警告的 NOOP 流水；active 指针与业务行数不变，旧流水不覆写。
 
 `schema` 的结构校验：`CREATE TABLE IF NOT EXISTS` 会静默保留结构不同的既有表，因此迁移 1 只有在 **14 张表及必需列全部匹配** 时才登记 `schema_version`；否则输出 `SCHEMA_NOT_READY` 并列出缺失的表/列，不登记迁移成功、不覆盖未知表（见 §10）。
 
@@ -101,6 +104,8 @@ stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP
 | `GET /datasets/{datasetVersion}/imports` | `offset`、`limit`(1–100，默认 50) | 当前 active 版本的脱敏导入流水 |
 
 错误：422 `VALIDATION_FAILED`/`SAME_STATION`/`DATE_OUTSIDE_COVERAGE`/`SEGMENT_ORDER_INVALID`；404 `DATASET_NOT_FOUND`/`STATION_NOT_FOUND`/`TRIP_NOT_FOUND`；409 `DATASET_NOT_ACTIVE`/`SERVICE_NOT_RUNNING`；503 `DATASET_NOT_READY`/`DATABASE_UNAVAILABLE`；500 `INTERNAL_ERROR`。`/trips` 无结果时 200 且 `emptyReason` 为 `NO_DIRECT_TRIP`（无顺序正确的站对）或 `NO_SERVICE_ON_DATE`（有站对但参考日不开行）。
+
+MVP-C1.2 起 `Dataset` 与 `ImportRun` 各带必有 `warnings:string[]`：`/context.dataset.warnings` 对该固定版本始终给出已知源异常摘要；`/datasets/{v}/imports` 的 `items[].warnings` 取各自 `report_json` 中的警告，历史/无警告流水返回 `[]`——空数组**不能**推断时刻正确。逐车次/停站/几何 DTO 字段与排序不变。
 
 ### 示例
 
@@ -144,13 +149,19 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 | 强杀中断（test 库） | 版本/流水 IMPORTING、active 为空、shapes 部分 1,040,000 行；接口 503/409；重试登记 `INTERRUPTED` 后成功激活 |
 | 同名异哈希 | exit 5 `DATASET_HASH_CONFLICT` |
 | 三样例 | G7179 224 点 61.143/112.702 m；G531 700 点 140.489/42.728 m（止于南京南）；T297 1248 点 17.470/1.002 m（止于哈尔滨，26:06:00→次日 02:06） |
-| 单元测试 | 25 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 4；含短回折必须 AMBIGUOUS、反向序/超容差 UNRESOLVED、70:57 跨两日、坏 schema 反例） |
+| 已知源异常门禁（C1.2） | 首次导入：DB 异常集合 193 条/192 车次与清单一致后激活；SUCCEEDED 报告含 `validationPolicy=MVP-C1.2`、清单哈希、193 条清单与 2 条警告 |
+| NOOP 审计（C1.2） | dev 同包重导：run 8 为 NOOP、policy/清单/193 条/1 条警告齐全，指针=1、`shapes` 4,612,246、旧流水未覆写；历史 NOOP 流水 `warnings=[]` |
+| 两处 HTTP 警告 | `/context.dataset.warnings` 与 `/imports.items[].warnings` 均可见；旧流水返回 `[]` |
+| 单元测试 | 33 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 4、已知源异常 8） |
 
-## 8. 已知源数据异常（待决策）
+## 8. 已知源数据异常（MVP-C1.2 已裁决：原值保留 + 限定激活 + 公开警告）
 
-固定包 `stop_times.txt` 有 **193 条**记录到达时刻晚于发车时刻（源数据把到达多加 24 h），例如 `02000K706610` 第 9 站到达 `47:53:00`、发车 `24:15:00`。契约 §3 把“发车早于到达”列为拒绝激活的条件，与本固定包内容冲突。
+固定包 `stop_times.txt` 有 **193 条**记录到达时刻晚于发车时刻（192 个车次；源数据把到达多加 24 h，例如 `02000K706610` 第 9 站到达 `47:53:00`、发车 `24:15:00`；也有仅逆序 6 分钟的 `95000T957200` seq7 `31:11:00/31:05:00`）。任务 15 由用户拍板采用 **A**：不归一化、不改写源值、不删车次/停站，只在完整集合匹配版本化清单时允许激活并公开警告（契约 [MVP-C1.2 §3.1](../../docs/design/mvp-contract.md)）。
 
-当前处理：**原样导入、不改写数据**，警告写在导入命令 stdout 的 JSON 摘要 `warnings` 与 `dataset_import_run.report_json`（`/imports` 接口只返回 `fileCounts`，不含 warnings）：`stop_times with arrival later than departure at the same stop: 193`；其余硬校验（引用、站序时间倒退、坐标、日期、行数、样例身份）仍失败即拒绝。该冲突已登记为任务 [20261118-15](../../tasks/20261118-tasks.md#20261118-15)，由决策裁决校验口径；三个固定样例车次不含该异常。
+- 清单：`docs/design/fixtures/gtfs-20261116-085531-time-anomalies.json`（193 条/192 车次，SHA-256 `2D0EF97E…2BC2B4`），同字节打包为 classpath 资源；逐条核对身份与两项原始时刻，缺失/增加/重复/改动/哈希不符均拒绝激活。
+- 报告：SUCCEEDED 与 NOOP 的 stdout 与 `report_json` 带 `validationPolicy`、清单哈希与非空 warnings；`report_json` 另存完整 193 条。
+- 公开：`Dataset.warnings` 与 `ImportRun.warnings`；`/context` 与 `/imports` 可见。警告只表示“源时刻含已知异常”，不表示时刻可衔接或当前可售；几何 `READY` 仅表示源关联与区间边界匹配，不证明时刻正确。
+- 三个固定样例（G7179/G531/T297）均不在清单内，预期不变。11/19 界面在版本/来源区域就近显示提示，逐车次展示原始参考值。
 
 ## 9. 未覆盖与 11/19 接入注意
 
@@ -163,8 +174,10 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 
 | 任务 | 修复 | 验证 |
 | --- | --- | --- |
-| 17 | `schema` 迁移后先校验 14 张表的必需列（`SchemaGuard`），不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表 | 单测 4 项；test 库预建坏 `gtfs_trip(unknown_column)` 实测失败、恢复后幂等成功 |
+| 17 | `schema` 迁移后校验 14 张表的结构（`SchemaGuard`）：InnoDB 引擎、必需列的类型/长度/可空性/标识排序规则、主键列序、必需索引/唯一键、状态 CHECK 约束；不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表（允许兼容的额外列） | 单测 8 项；test 库「仅 unknown_column」与「同名列但 INT/MyISAM/无主键」两个反例均实测拒绝，恢复后幂等成功 |
 | 18 | 连接仍可用时的普通 SQL 失败写入 `FAILED`（含 `finished_at`/`error_code`），不再留假“导入中”；真断连只终止 attempt | test 库受控 SQL 故障注入：run/version 均为 FAILED，active 不变；恢复后重导成功 |
-| 19 | 站点/车次/停站/几何/导入记录的格式参数先校验，再解析版本与访问数据库 | 未知版本 + 缺参/坏日期现返回 422 `VALIDATION_FAILED` |
+| 19 | 站点/车次/停站/几何/导入记录的格式参数先校验，再解析版本与访问数据库；同站判断属业务条件，置于版本、覆盖日期与站点身份之后 | 未知版本+缺参/坏日期 422；未知版本+同站 404；超覆盖+同站 422 `DATE_OUTSIDE_COVERAGE`；未知站点+同站 404；有效输入同站 422 `SAME_STATION` |
 | 20 | `/imports` 默认 `limit` 由 20 改为 50，与 `/stations` 一致 | 缺省、1、100、101 边界实测 |
 | 21 | 九文件合计行数更正为 **4,778,140**（原 4,874,335 为文字加总错误，非漏导入）；并更正“warnings 在 `/imports` 可见”的错误说法 | 逐文件求和复算 |
+| C1.2 | 新增 `KnownSourceAnomalies`：classpath 清单（193 条/192 车次，哈希固定）+ 精确集合门禁；SUCCEEDED/NOOP 报告带 `validationPolicy`/清单哈希/完整清单/非空 warnings；NOOP 改为先审计固定 ZIP 与 active 库再追加流水；`Dataset`/`ImportRun` 新增 `warnings` | 单测 8 项；dev NOOP 审计与 test 首次导入实测；两处 HTTP 警告可见 |
+| 24 | `docs/design/fixtures/verify-frontend-fixtures.ps1` 在 PowerShell 7 下 `ConvertFrom-Json` 会把 ISO 时间转成 DateTime 丢失偏移；改为在支持时使用 `-DateKind String`，`Read-Date` 防御性保留 UTC 偏移，断言未放宽 | 5.1 复跑 PASS（`Runtime: PowerShell 5.1.26100.9818; JSON dates: runtime-default.`）；本机未安装 PowerShell 7，PS7 复跑待有该运行时的环境验证 |

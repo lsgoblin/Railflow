@@ -42,7 +42,8 @@ public class ImportHistoryService {
         List<MvpDtos.ImportRun> items = new ArrayList<>(rows.size());
         for (ImportRunRow row : rows) {
             items.add(new MvpDtos.ImportRun(row.id, row.status, utc(row.startedAt), utc(row.finishedAt),
-                    row.elapsedMs, row.errorCode, message(row.status, row.errorCode), fileCounts(row.reportJson)));
+                    row.elapsedMs, row.errorCode, message(row.status, row.errorCode), fileCounts(row.reportJson),
+                    warnings(row.reportJson)));
         }
         return new MvpDtos.ImportPage(resolved.row().versionName, items, total, offset, limit,
                 (long) offset + items.size() < total);
@@ -96,5 +97,31 @@ public class ImportHistoryService {
             log.warn("unparseable import report for API response");
         }
         return counts;
+    }
+
+    /**
+     * MVP-C1.2 §3.1: SUCCEEDED/NOOP runs expose the warnings stored in their report_json. Runs
+     * without a warnings field (historical runs) return an empty array; an empty array must not be
+     * read as "the times are correct".
+     */
+    private List<String> warnings(String reportJson) {
+        if (reportJson == null || reportJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(reportJson);
+            JsonNode warnings = root.get("warnings");
+            if (warnings == null || !warnings.isArray()) {
+                return List.of();
+            }
+            List<String> list = new ArrayList<>(warnings.size());
+            for (JsonNode node : warnings) {
+                list.add(node.asText());
+            }
+            return list;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("unparseable import report warnings for API response");
+            return List.of();
+        }
     }
 }

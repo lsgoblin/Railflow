@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.sql.DataSource;
@@ -30,9 +31,11 @@ import org.springframework.stereotype.Component;
  * Idempotent: existing tables are never altered or dropped, and an existing {@code dataset_active}
  * pointer is preserved.
  *
- * <p>Task 20261118-17: {@code CREATE TABLE IF NOT EXISTS} keeps an incompatible pre-existing table
- * unchanged, so the migration is registered only after every required table/column is verified.
- * Otherwise the command fails with {@code SCHEMA_NOT_READY} and does not record the migration.
+ * <p>Tasks 20261118-17/25: {@code CREATE TABLE IF NOT EXISTS} keeps an incompatible pre-existing
+ * table unchanged, so the migration is registered only after the engine, required columns (type,
+ * length, nullability, identifier collation), primary key, required indexes/unique keys and status
+ * CHECK constraints are verified. Otherwise the command fails with {@code SCHEMA_NOT_READY} and
+ * does not record the migration.
  */
 @Component
 @Profile("schema")
@@ -64,14 +67,13 @@ public class SchemaCommand implements ApplicationRunner {
                 try {
                     ScriptUtils.executeSqlScript(connection,
                             new ClassPathResource("db/migration/V1__mvp_schema.sql"));
-                    Map<String, Set<String>> actual = loadColumns(connection);
-                    List<String> violations = SchemaGuard.check(actual);
+                    List<String> violations = SchemaGuard.check(loadTableInfo(connection));
                     if (!violations.isEmpty()) {
                         log.error("schema structure incompatible with migration 1: {}", violations);
                         summary.put("result", "FAILED");
                         summary.put("errorCode", CliError.SCHEMA_NOT_READY.name());
                         summary.put("message", "既有结构与迁移 1 不兼容，未登记迁移成功；未知表已保留");
-                        summary.put("violations", violations.size() > 20 ? violations.subList(0, 20) : violations);
+                        summary.put("violations", summarize(violations));
                         exitCode = CliError.SCHEMA_NOT_READY.exitCode();
                     } else {
                         registerMigration(connection);
@@ -119,18 +121,89 @@ public class SchemaCommand implements ApplicationRunner {
         }
     }
 
-    private Map<String, Set<String>> loadColumns(Connection connection) throws SQLException {
-        Map<String, Set<String>> columns = new LinkedHashMap<>();
+    private Map<String, SchemaGuard.TableInfo> loadTableInfo(Connection connection) throws SQLException {
+        Set<String> expected = new LinkedHashSet<>();
+        for (SchemaGuard.TableSpec spec : SchemaGuard.expectedTables()) {
+            expected.add(spec.table());
+        }
+        Map<String, String> engines = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT table_name, column_name FROM information_schema.columns "
-                        + "WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position");
+                "SELECT table_name, engine FROM information_schema.tables WHERE table_schema = DATABASE()");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                columns.computeIfAbsent(rs.getString(1).toLowerCase(java.util.Locale.ROOT),
-                        key -> new LinkedHashSet<>()).add(rs.getString(2).toLowerCase(java.util.Locale.ROOT));
+                String table = normalize(rs.getString(1));
+                if (expected.contains(table)) {
+                    engines.put(table, rs.getString(2));
+                }
             }
         }
-        return columns;
+        Map<String, Map<String, SchemaGuard.ColumnInfo>> columns = new LinkedHashMap<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT table_name, column_name, column_type, is_nullable, collation_name "
+                        + "FROM information_schema.columns WHERE table_schema = DATABASE() "
+                        + "ORDER BY table_name, ordinal_position");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String table = normalize(rs.getString(1));
+                if (!expected.contains(table)) {
+                    continue;
+                }
+                SchemaGuard.ColumnInfo column = new SchemaGuard.ColumnInfo(
+                        normalize(rs.getString(2)), rs.getString(3),
+                        "YES".equalsIgnoreCase(rs.getString(4)), rs.getString(5));
+                columns.computeIfAbsent(table, key -> new LinkedHashMap<>()).put(column.name(), column);
+            }
+        }
+        Map<String, Map<String, List<String>>> indexColumns = new LinkedHashMap<>();
+        Map<String, Map<String, Boolean>> indexUnique = new LinkedHashMap<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT table_name, index_name, non_unique, seq_in_index, column_name "
+                        + "FROM information_schema.statistics WHERE table_schema = DATABASE() "
+                        + "ORDER BY table_name, index_name, seq_in_index");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String table = normalize(rs.getString(1));
+                if (!expected.contains(table)) {
+                    continue;
+                }
+                String indexName = rs.getString(2);
+                indexColumns.computeIfAbsent(table, key -> new LinkedHashMap<>())
+                        .computeIfAbsent(indexName, key -> new ArrayList<>())
+                        .add(normalize(rs.getString(5)));
+                indexUnique.computeIfAbsent(table, key -> new LinkedHashMap<>())
+                        .put(indexName, rs.getInt(3) == 0);
+            }
+        }
+        Map<String, Set<String>> checks = new LinkedHashMap<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT table_name, constraint_name FROM information_schema.table_constraints "
+                        + "WHERE table_schema = DATABASE() AND constraint_type = 'CHECK'");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String table = normalize(rs.getString(1));
+                if (expected.contains(table)) {
+                    checks.computeIfAbsent(table, key -> new LinkedHashSet<>()).add(normalize(rs.getString(2)));
+                }
+            }
+        }
+        Map<String, SchemaGuard.TableInfo> result = new LinkedHashMap<>();
+        for (String table : expected) {
+            Map<String, SchemaGuard.ColumnInfo> tableColumns = columns.getOrDefault(table, Map.of());
+            List<SchemaGuard.IndexInfo> indexes = new ArrayList<>();
+            Map<String, List<String>> tableIndexes = indexColumns.getOrDefault(table, Map.of());
+            Map<String, Boolean> tableUnique = indexUnique.getOrDefault(table, Map.of());
+            for (Map.Entry<String, List<String>> entry : tableIndexes.entrySet()) {
+                indexes.add(new SchemaGuard.IndexInfo(entry.getKey(),
+                        tableUnique.getOrDefault(entry.getKey(), false), entry.getValue()));
+            }
+            result.put(table, new SchemaGuard.TableInfo(table, engines.get(table), tableColumns, indexes,
+                    checks.getOrDefault(table, Set.of())));
+        }
+        return result;
+    }
+
+    private static String normalize(String value) {
+        return value == null ? null : value.toLowerCase(Locale.ROOT);
     }
 
     private Long readActivePointer(Connection connection) throws SQLException {

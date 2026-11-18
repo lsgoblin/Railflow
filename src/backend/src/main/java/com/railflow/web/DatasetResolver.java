@@ -72,10 +72,14 @@ public class DatasetResolver {
             files.add(new MvpDtos.DatasetFile(file.fileName, file.sha256, file.sourceRows, file.importedRows,
                     file.uncompressedBytes));
         }
+        // MVP-C1.2 §3.1: the fixed version always exposes the known source-time anomaly warning.
+        List<String> warnings = FixedPackage.RELEASE_NAME.equals(row.versionName)
+                ? com.railflow.importer.KnownSourceAnomalies.loadFromClasspath().warnings()
+                : List.of();
         return new MvpDtos.Dataset(row.versionName, row.sha256, row.sourceUrl, row.feedVersion,
                 row.coverageStart.toString(), row.coverageEnd.toString(),
                 utc(row.activatedAt != null ? row.activatedAt : row.createdAt),
-                "WGS84", FixedPackage.ATTRIBUTION, files);
+                "WGS84", FixedPackage.ATTRIBUTION, files, warnings);
     }
 
     private static String utc(LocalDateTime value) {

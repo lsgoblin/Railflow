@@ -12,7 +12,7 @@ public final class MvpDtos {
 
     public record Dataset(String version, String sha256, String sourceUrl, String feedVersion, String coverageStart,
                           String coverageEnd, String importedAt, String coordinateSystem, String attribution,
-                          List<DatasetFile> files) {
+                          List<DatasetFile> files, List<String> warnings) {
     }
 
     public record DatasetFile(String fileName, String sha256, long sourceRows, long importedRows,
@@ -60,7 +60,8 @@ public final class MvpDtos {
     }
 
     public record ImportRun(long runId, String status, String startedAt, String finishedAt, Long elapsedMs,
-                            String errorCode, String message, Map<String, Object> fileCounts) {
+                            String errorCode, String message, Map<String, Object> fileCounts,
+                            List<String> warnings) {
     }
 
     public record ImportPage(String datasetVersion, List<ImportRun> items, long total, int offset, int limit,

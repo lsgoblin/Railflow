@@ -7,11 +7,32 @@ function Assert-Check([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
 
-function Read-Date([string]$Value) {
-    [DateTimeOffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture)
+function Read-Date([object]$Value) {
+    # Keep the original ISO-8601 offset. A runtime that already materialised the JSON string as a
+    # DateTime must not have its instant reinterpreted in the local zone.
+    if ($Value -is [DateTimeOffset]) { return $Value }
+    if ($Value -is [DateTime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) {
+            return [DateTimeOffset]::new($Value, [TimeSpan]::Zero)
+        }
+        return [DateTimeOffset]::new($Value)
+    }
+    [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture)
 }
 
-$fixture = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $FixturePath).Path) | ConvertFrom-Json
+# Windows PowerShell 5.1 keeps JSON date strings as strings; PowerShell 7 may convert ISO-8601
+# strings to System.DateTime while parsing, which drops the original offset and makes the F15
+# Shanghai-time assertion fail (task 20261118-24). Ask for raw strings when the runtime exposes
+# ConvertFrom-Json -DateKind (PowerShell 7.5+); otherwise fall back to the runtime default and let
+# Read-Date keep the instant offset where it still can.
+$convertFromJsonCommand = Get-Command ConvertFrom-Json
+$jsonOptions = @{}
+if ($convertFromJsonCommand.Parameters.ContainsKey('DateKind')) {
+    $jsonOptions['DateKind'] = 'String'
+}
+$dateKindMode = if ($jsonOptions.ContainsKey('DateKind')) { 'string' } else { 'runtime-default' }
+
+$fixture = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $FixturePath).Path) | ConvertFrom-Json @jsonOptions
 $scenarioIds = @($fixture.scenarios.PSObject.Properties.Name)
 $expectedScenarioIds = @(1..16 | ForEach-Object { 'F{0:D2}' -f $_ })
 Assert-Check ($fixture.metadata.synthetic -and -not $fixture.metadata.isRealRailEvidence) 'Fixtures must be explicitly synthetic.'
@@ -99,4 +120,5 @@ foreach ($token in @('--font-size-body','--space-4','--radius-panel','--shadow-p
     Assert-Check ($spec.Contains($token + ':')) 'Required non-color token missing.'
 }
 Write-Output 'PASS: 16 scenarios; 12 nodes; references; date/price/replay arithmetic; 29 FE mappings; error codes and tokens.'
+Write-Output ('Runtime: PowerShell {0}; JSON dates: {1}.' -f $PSVersionTable.PSVersion, $dateKindMode)
 Write-Output 'Static fixture checks only. Browser, server authorization/concurrency, and real-map validation remain separate.'
