@@ -1,30 +1,46 @@
+# RailFlow MVP backend shared configuration.
+# Connection values come from environment variables exported by the local private
+# loader (output/mysql-mvp/load-env.ps1). They are never written into the repository.
 spring:
   application:
-    name: railflow-server
+    name: railflow-backend
   profiles:
-    default: h2
+    default: web
+  datasource:
+    url: ${DB_URL:}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: railflow-pool
+      maximum-pool-size: 6
+      minimum-idle: 1
+      connection-timeout: 5000
+      # Do not fail startup when the database is unreachable: the read-only API must be
+      # able to answer 503 DATABASE_UNAVAILABLE instead of refusing to boot.
+      initialization-fail-timeout: -1
   jackson:
-    time-zone: Asia/Shanghai
-    date-format: yyyy-MM-dd'T'HH:mm:ssXXX
-  sql:
-    init:
-      mode: never
+    default-property-inclusion: always
+  mvc:
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      add-mappings: false
 
 server:
   port: ${SERVER_PORT:8080}
-  servlet:
-    session:
-      timeout: 30m
-      cookie:
-        http-only: true
-        same-site: lax
+  error:
+    whitelabel:
+      enabled: false
 
 mybatis:
-  mapper-locations: classpath:mapper/**/*.xml
-  type-aliases-package: com.railflow
   configuration:
     map-underscore-to-camel-case: true
+    default-statement-timeout: 30
 
 logging:
   level:
+    root: INFO
     com.railflow: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level %logger{36} - %msg%n"

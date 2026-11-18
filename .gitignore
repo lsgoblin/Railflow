@@ -10,6 +10,9 @@ node_modules/
 log/*.log
 log/*.log.*
 
+# Local frontend secrets (AMap JS API key / security code)
+src/frontend/config.local.js
+
 # Intermediate and temporary artifacts
 output/
 

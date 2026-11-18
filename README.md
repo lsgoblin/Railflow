@@ -1,100 +1,48 @@
 # RailFlow
 
-RailFlow: A Railway Ticket Booking and Order Management System
+RailFlow 当前聚焦 **AI 铁路行程助手与实际铁路路线规划**：用户可在地图点选城市，也可通过 AI 对话表达“慢摇到哈尔滨”等偏好。系统使用有来源的历史铁路车次、时刻与区间票价组织参考方案，在主页沿实际铁路走向点亮路线，并支持多轮补充与保存个性化输出。
 
-RailFlow 铁路车票预订与订单管理系统，覆盖车次查询、下单锁座、模拟支付、订单管理、取消与退票。
+当前需求入口是 [design-spec.md](docs/design/design-spec.md)。不设产品层面的换乘次数上限；每个选定停留节点默认一天，按到达后的下一自然日可出发计算，用户可调整。例如点选“北京 → 南京 → 上海 → 南宁”后匹配历史铁路方案；站点、车次与衔接以所选数据版本为依据。因预算限制，当前不接入真实票务 API，暂不查询、模拟或按余票筛选；历史票价注明来源/版本，缺失显示未知，不自动填模拟价格，也不承诺当前可售。模拟预订保持最简，景点、住宿和市内交通不在当前范围。
+
+AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改预览；继续说“途经郑州”时保留已有条件，更新当前行程、地图和保存结果。必要信息缺失时针对性回复或追问。真实铁路几何是核心验收，直线、道路路线或站点折线不能替代。
+
+默认优先**换乘列车次数最少**的参考可行方案，同站换车也计一次；有可行零换乘方案时沿用默认实际铁路路线。该排序须满足用户明确途经、停留与历史时刻衔接条件，不限制用户可安排的总换乘次数。
+
+地点数据采用“本地城市/铁路车站 + 高德其他地点查询”：城市与所属火车站/高铁站保存在本地，普通地点按需通过高德 API 查询，不建立全量本地地点库。高德结果用于搜索和定位，不直接充当铁路站码、车次或实际铁路轨迹。
+
+铁路数据采用 `wensimehrp/chinese-railway-gtfs` 预生成包及经车次关联的 `shapes.txt`，初测固定 `gtfs-20261116-085531` 多日版本，先测直达、区间裁剪、多城市自然日停留，再追加跨日。行程日期与参考服务日按固定锚点统一偏移，不强制取去年同月同日；每趟车仍核对参考开行日历。历史票价和城市归属需另补，轨迹准确性须实际核验，详见需求 §6.1–6.3、§8.2。
 
 ## 当前状态
 
-Part I 已完成可运行的前端原型：车次查询、地图选站、登录、乘车人管理、下单锁座、模拟支付、订单管理、取消、超时、退票，以及管理员车次与操作记录页面。原型用浏览器本地存储模拟数据与业务状态，无需后端即可独立运行。
+- 本轮 MVP 聚焦固定 GTFS 整包导入、站点对直达车次查询与实际铁路区间轨迹，16 项必做功能见 [功能清单](docs/design/feature-list.md#mvp)，接口与验收口径见 [MVP 实施契约](docs/design/mvp-contract.md)。AI、换乘、票价、账号与保存等完整产品功能后置。
+- 旧 `docs/design/`、`src/frontend/` 与后端初始化工程 `src/backend/` 已原样归档到 [archive/20261116/](archive/20261116/README.md)，不再作为新版默认实现依据。
+- 前端原型使用合成夹具和本机草稿；新版后端提供 schema/import/web 入口及导入、查询和几何服务。各项自测、审核缺陷与剩余范围以 [11/18 台账](tasks/20261118-tasks.md)和 [11/19 联调计划](tasks/20261119-tasks.md)为准，现有代码不代表 MVP 已通过审核。
+- 历史 Part II 汇报材料保留在 `PPT-final/`，尚未按新定位更新。
 
-Part II 已完成系统设计：三视图架构与 ADR-001~008、领域模型与核心时序、REST 接口契约、UI/UX 与 9 张界面截图、11 张设计图、未决问题与风险、AI 功能设计，以及参考文献与成员贡献（[设计文档索引](docs/design/README.md)）。汇报 PPT 已上传 Canvas 并完成彩排，成品在 `PPT-final/`。
+## 目录与入口
 
-Part III 已启动：Java 后端骨架与数据库基线已落地（`src/backend/`），后续按 [tasks/](tasks/README.md) 工单实现业务接口，并把前端从本地 Mock 切到真实接口；重点验证并发扣减、锁座超时、幂等与 AI 降级，验证项见[未决问题与风险](docs/design/open-issues-risks.md) §3。
+| 位置 | 内容 |
+| --- | --- |
+| [design-spec.md](docs/design/design-spec.md) | AI 多轮个性化/保存、实际铁路点亮、地图组线、历史时刻/票价规划与余票后置 |
+| [frontend-spec.md](docs/design/frontend-spec.md) | 地图参考图对应的前端设计规则、布局、视觉令牌、交互状态与验收 |
+| [mvp-contract.md](docs/design/mvp-contract.md) | 当前 MVP 的数据包、导入规则、HTTP/DTO、错误码与几何验收约定 |
+| [前端历史交接](handoff/20261116-22-frontend.md) | 模块/store、错误/SDK 契约、设备矩阵与合成夹具引用；后续实现范围以台账为准 |
+| [archive/20261116/](archive/20261116/README.md) | 旧设计、图集、截图、前端与后端初始化工程；含历史运行说明 |
+| [docs/](docs/README.md) | 初始材料、当前设计与历史材料入口 |
+| [src/](src/README.md) | 当前源码入口；前端运行见其目录 README |
+| [tasks/](tasks/README.md) | 唯一任务规划入口与每日台账 |
+| [handoff/](handoff/README.md) | 决策、检索、开发、审核的历史交接与原管理记录快照 |
+| [AGENTS.md](AGENTS.md) | 智能体协作准则 |
+| [PPT-final/](PPT-final/) | 旧版汇报成品 |
 
-## 开发方式
+## 开发约束
 
-项目采用敏捷开发，通过短迭代尽快形成可演示的最小功能闭环，再根据验证和反馈逐步优化。项目构想、需求设计和实现随迭代同步更新。
+现有 Java 17 + Spring Boot 3 + MyBatis + MySQL 8、原生 ES Modules、无前端构建步骤的技术约束保留。其他地点查询已指定高德 API；底图 SDK、具体接口及账号配额待细化，本轮未安装依赖或开通服务。
 
-Part III 按课程要求采用智能体化开发，编码代理在仓库内完成实现与验证；代理必须遵守根目录 [AGENTS.md](AGENTS.md) 的协作准则（角色分工、任务台账、技术栈、代码与 Git 规范）。实现按决策与讨论、开发、review 三类角色分工，任务在 [tasks/](tasks/README.md) 中登记与流转。
+按决策、search（检索）、开发、review 四类职责协作；后续开发须按确认后的需求和契约推进，旧购票任务不直接沿用。任务与状态见 [tasks/](tasks/README.md)，接续材料见 [handoff/](handoff/README.md)。
 
-## 目录
+## 历史工程运行
 
-```text
-.
-├─ docs/
-│  ├─ initial/              # 原始任务书、项目构想
-│  ├─ design/               # 需求、架构、模型、接口、UI/UX 与设计图
-│  ├─ management/           # 开发方式与迭代记录
-│  └─ environment.md        # 环境检查和初始化说明
-├─ src/
-│  ├─ frontend/             # 前端原型源码（原生 ES Modules）
-│  └─ backend/              # Spring Boot 后端（Part III）
-├─ tasks/                   # 任务规划与每日台账（过程记录）
-├─ PPT-final/               # 汇报 PPT 成品与讲稿
-├─ PPT/                     # PPT 构建工作区（不纳入版本控制）
-├─ log/                     # 初始化、运行和调试日志
-├─ output/                  # 中间产物与临时文件（不纳入版本控制）
-├─ .agents/skills/          # 智能体技能（Part III 开发用）
-├─ AGENTS.md                # 智能体协作约束
-└─ README.md
-```
+旧前端预览与旧后端启动均见 [归档说明](archive/20261116/README.md)。旧后端的 Maven 工作目录已迁至 `archive/20261116/src/backend/`；当前 `src/backend/` 是新版 MVP 后端，启动与导入步骤见 [后端说明](src/backend/README.md)。
 
-## 文档入口
-
-- [文档分类](docs/README.md)
-- [项目构想](docs/initial/idea.md)
-- [基本功能需求](docs/design/requirements.md)
-- [设计文档索引](docs/design/README.md) — Part II 全部设计产物
-- [源码索引](src/README.md) — 前端与后端源码入口
-- [敏捷开发与项目管理](docs/management/README.md)
-- [任务规划与每日台账](tasks/README.md)
-- [环境检查](docs/environment.md)
-- [智能体协作约束](AGENTS.md)
-- [后端说明](src/backend/README.md)
-- [汇报 PPT 与讲稿](PPT-final/)
-- [日志说明](log/README.md)
-
-## 开发环境
-
-设计已定后端为 Java 17 + Spring Boot 3 + MyBatis + MySQL 8。本机 JDK 17.0.10 与 MySQL 8.4.13 已具备，Maven 与 MySQL 实例尚待配置，详见[环境说明](docs/environment.md)。后端代码在 `src/backend/`，默认使用 H2 内存库，可直接启动骨架；MySQL 配置见 [src/backend/README.md](src/backend/README.md)。
-
-前端原型不依赖后端，用一个静态服务器即可运行（见下节）；仓库不包含 Python/uv 工程文件，预览用 JDK 18+ 自带的 `jdk.httpserver`。
-
-## 运行原型
-
-在项目根目录执行：
-
-```powershell
-java -m jdk.httpserver -p 8123 -d "$PWD\src\frontend"
-```
-
-打开 `http://127.0.0.1:8123/`。页面使用原生 ES Modules，必须通过 HTTP 访问，不能直接双击 `index.html`。该静态服务器由 JDK 18+ 自带（本机默认 `java` 为 21.0.10），仅用于本地预览。
-
-体验账户：
-
-- 购票用户：`chen.yu@railflow.cn` / `railflow123`
-- 管理员：`admin@railflow.cn` / `admin123`
-
-登录弹窗也提供“快速进入”入口。演示数据保存在浏览器 `localStorage`；访问 `http://127.0.0.1:8123/?reset=1` 可恢复初始数据。按住 Alt 点击“确认支付”或“确认退票”可查看失败状态。
-
-## 运行后端骨架
-
-后端在 `src/backend/`，默认使用 H2 内存库，无需 MySQL：
-
-```powershell
-cd src/backend
-mvn spring-boot:run
-```
-
-打开 `http://127.0.0.1:8080/api/health`。需要 Maven 3.9+；MySQL profile、数据库脚本与目录说明见 [src/backend/README.md](src/backend/README.md)。
-
-## 中间产物
-
-项目根目录的 `output/` 用于存放导出、构建等中间产物和临时文件，不纳入版本控制；`PPT/` 是 PPT 构建工作区，同样不纳入版本控制。
-
-## 功能范围
-
-第一版支持账户与乘车人管理、直达车次查询、锁座和模拟支付、订单管理、取消、超时与模拟退票，以及车次管理和操作记录。
-
-每单一名成人、一个席位、一种席别，只销售直达全程票，使用测试数据。候补、换乘、改签、多人订单及真实铁路和银行接入不在第一版范围内。
+当前前端 MVP 的预览方式见 [前端说明](src/frontend/README.md)，其开发自测与未覆盖项见 [20261117-01](tasks/20261117-tasks.md#20261117-01)。本次协作文档重构未启动应用或复核浏览器自测；旧工程环境与初始化证据见 [历史台账](tasks/20261116-tasks.md#20261116-02)。
