@@ -583,6 +583,7 @@ function createOfflineAdapter({ container, callbacks }) {
       window.removeEventListener("resize", onResize);
       container.removeEventListener("pointerdown", onPointerDown);
       container.removeEventListener("wheel", onWheel);
+      container.classList.remove("offline");
       overlay?.remove();
       mounted = false;
     },
@@ -851,7 +852,11 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
   async function start() {
     if (config.jsApiKey && forceMode !== "offline") {
       try {
+        // 从离线降级恢复时，先销毁旧适配器：否则 pointer/wheel/resize 监听器与 offline class 残留。
+        adapter?.destroy?.();
+        adapter = null;
         container.replaceChildren();
+        container.classList.remove("offline");
         state = "loading";
         setSource("正在加载底图");
         adapter = createAmapAdapter({ container, config, simulateFailure, callbacks: { onLineClick: (id) => callbacks.onLineClick?.(id), onMarkerClick: (id) => callbacks.onMarkerClick?.(id) } });
