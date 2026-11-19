@@ -49,7 +49,7 @@ $mvn='D:\test\RailFlow\output\tools\apache-maven-3.9.9\bin\mvn.cmd'
 & $mvn -o -Dmaven.repo.local=D:/test/RailFlow/output/.m2/repository `
        -f D:/test/RailFlow/src/backend/pom.xml package
 # 产物：src/backend/target/railflow-backend.jar（约 25.5 MB）
-& $mvn ... test      # 43 项单元测试：几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 14、已知源异常 8
+& $mvn ... test      # 44 项单元测试：几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 15、已知源异常 8
 ```
 
 离线构建依赖 `output/.m2/repository` 中已有依赖；`mvn clean` 需要的插件未缓存，删产物请直接删 `target/` 下文件。
@@ -156,7 +156,7 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 | 已知源异常门禁（C1.2） | 首次导入：DB 异常集合 193 条/192 车次与清单一致后激活；SUCCEEDED 报告含 `validationPolicy=MVP-C1.2`、清单哈希、193 条清单与 2 条警告 |
 | NOOP 审计（C1.2） | dev 同包重导：run 8 为 NOOP、policy/清单/193 条/1 条警告齐全，指针=1、`shapes` 4,612,246、旧流水未覆写；历史 NOOP 流水 `warnings=[]` |
 | 两处 HTTP 警告 | `/context.dataset.warnings` 与 `/imports.items[].warnings` 均可见；旧流水返回 `[]` |
-| 单元测试 | 43 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 14、已知源异常 8） |
+| 单元测试 | 44 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 15、已知源异常 8） |
 
 ## 8. 已知源数据异常（MVP-C1.2 已裁决：原值保留 + 限定激活 + 公开警告）
 
@@ -174,11 +174,11 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 - 未做并发查询压力测试；命名锁只覆盖导入互斥。本轮无账号/属主逻辑，后续用户接口须另加 Session 与属主校验。
 - 凭据仅在本机私有目录；`output/`（含固定包、日志、探针脚本）与 `target/` 均被 Git 忽略，不进交付。
 
-## 10. 变更记录（16 号独立审核后修复，任务 17–21、C1.2、24、27、11/19 同源挂载）
+## 10. 变更记录（16 号独立审核后修复，任务 17–21、C1.2、24、27、08、11/19 同源挂载）
 
 | 任务 | 修复 | 验证 |
 | --- | --- | --- |
-| 17 | `schema` 迁移后校验 14 张表的结构（`SchemaGuard`）：InnoDB 引擎、必需列的类型/长度/可空性/标识排序规则、主键列序、必需索引/唯一键、状态 CHECK 约束；不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表（允许兼容的额外列） | 单测（现与 25/27 合并为 14 项）；test 库「仅 unknown_column」与「同名列但 INT/MyISAM/无主键」两个反例均实测拒绝，恢复后幂等成功 |
+| 17 | `schema` 迁移后校验 14 张表的结构（`SchemaGuard`）：InnoDB 引擎、必需列的类型/长度/可空性/标识排序规则、主键列序、必需索引/唯一键、状态 CHECK 约束；不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表（允许兼容的额外列） | 单测（现与 25/27/08 合并为 15 项）；test 库「仅 unknown_column」与「同名列但 INT/MyISAM/无主键」两个反例均实测拒绝，恢复后幂等成功 |
 | 18 | 连接仍可用时的普通 SQL 失败写入 `FAILED`（含 `finished_at`/`error_code`），不再留假“导入中”；真断连只终止 attempt | test 库受控 SQL 故障注入：run/version 均为 FAILED，active 不变；恢复后重导成功 |
 | 19 | 站点/车次/停站/几何/导入记录的格式参数先校验，再解析版本与访问数据库；同站判断属业务条件，置于版本、覆盖日期与站点身份之后 | 未知版本+缺参/坏日期 422；未知版本+同站 404；超覆盖+同站 422 `DATE_OUTSIDE_COVERAGE`；未知站点+同站 404；有效输入同站 422 `SAME_STATION` |
 | 20 | `/imports` 默认 `limit` 由 20 改为 50，与 `/stations` 一致 | 缺省、1、100、101 边界实测 |
@@ -186,4 +186,5 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 | C1.2 | 新增 `KnownSourceAnomalies`：classpath 清单（193 条/192 车次，哈希固定）+ 精确集合门禁；SUCCEEDED/NOOP 报告带 `validationPolicy`/清单哈希/完整清单/非空 warnings；NOOP 改为先审计固定 ZIP 与 active 库再追加流水；`Dataset`/`ImportRun` 新增 `warnings` | 单测 8 项；dev NOOP 审计与 test 首次导入实测；两处 HTTP 警告可见 |
 | 24 | `docs/design/fixtures/verify-frontend-fixtures.ps1` 在 PowerShell 7 下 `ConvertFrom-Json` 会把 ISO 时间转成 DateTime 丢失偏移；改为在支持时使用 `-DateKind String`，`Read-Date` 防御性保留 UTC 偏移，断言未放宽 | 5.1 复跑 PASS（`Runtime: PowerShell 5.1.26100.9818; JSON dates: runtime-default.`）；本机未安装 PowerShell 7，PS7 复跑待有该运行时的环境验证 |
 | 27 | 收敛两项“同名但不兼容”残留：① 状态 CHECK 不只比对约束名，改读 `information_schema.check_constraints.check_clause`，归一化字符集前缀/转义引号/反引号/大小写/空白后比较 `IN` 允许值集合（集合相等，顺序无关），非 `IN` 表达式按归一化文本比较；② 所有字符列校验 `character_set_name`（标识列另要求 `utf8mb4_bin`，`sha256` 为 `ascii`），不再只查标识列排序规则；同时同步运行说明的单测数（33→43） | 单测 14 项（新增同名窄集合、缺一个允许值、非 `IN` 表达式不符、非标识列 latin1、字符集归一化）；test 库隔离 `fix27_` 前缀表实测：正常结构 `SCHEMA_READY`/exit 0，窄集合与 `stop_name` latin1 均 `SCHEMA_NOT_READY`/exit 4 且 `schema_version` 0 行；dev/test 真实库 `SCHEMA_READY`、active 指针 1/5 不变 |
+| 08 | CHECK `IN` 字面值改为大小写敏感比较：`checkClauseSatisfies` 不再把允许值/实际值 `toLowerCase`；`inListValues` 用归一化形式判断结构、从原始 `check_clause` 提取字面值并保留大小写；仅归一化关键字/空白/引号/字符集前缀/外层括号 | 新增 `lowercaseCheckValuesAreRejected`；`mvn -o test` 44/44；test 库隔离 `fix27_` 全小写允许值 exit 4 `SCHEMA_NOT_READY`、0 行，原窄集合/latin1/正常结构不回归 |
 | 11/19-01/02 | `web` profile 同源挂载 `src/frontend`（`WebStaticConfig`，`/` 转发 `index.html`，默认 `src/frontend`，可用 `--railflow.frontend.dir` 覆盖）；普通 Web 启动仍不建表/不导入 | `/`、`/index.html`、`/app.js` 200 且 `text/javascript`；页面与 `/api/mvp/**` 同源；schema/import 不挂载静态文件 |

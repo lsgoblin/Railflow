@@ -306,24 +306,20 @@ public final class SchemaGuard {
 
     /**
      * Compares a CHECK expression semantically enough for this migration: character-set
-     * introducers, backticks, case and whitespace are normalised, and {@code IN (...)} value sets
-     * are compared regardless of order.
+     * introducers, backticks, keywords and whitespace are normalised, and {@code IN (...)} value
+     * sets are compared regardless of order. Literal values are compared <em>case-sensitively</em>
+     * because status columns use {@code utf8mb4_bin}: an all-lowercase value list is not
+     * equivalent to the contract's upper-case states (task 20261119-08).
      */
     static boolean checkClauseSatisfies(CheckSpec required, String actualClause) {
         String normalized = normalizeClause(actualClause);
         if (required.allowedValues() != null) {
-            List<String> values = inListValues(normalized);
+            List<String> values = inListValues(actualClause);
             if (values == null) {
                 return false;
             }
-            Set<String> expected = new LinkedHashSet<>();
-            for (String value : required.allowedValues()) {
-                expected.add(value.toLowerCase(Locale.ROOT));
-            }
-            Set<String> actual = new LinkedHashSet<>();
-            for (String value : values) {
-                actual.add(value.toLowerCase(Locale.ROOT));
-            }
+            Set<String> expected = new LinkedHashSet<>(required.allowedValues());
+            Set<String> actual = new LinkedHashSet<>(values);
             return expected.equals(actual);
         }
         return normalizeClause(required.canonicalExpression()).equals(normalized);
@@ -368,23 +364,37 @@ public final class SchemaGuard {
         return current;
     }
 
-    /** @return quoted values when the normalised clause is exactly {@code column IN (...)} */
-    private static List<String> inListValues(String normalized) {
+    /**
+     * @return literal values when the clause is exactly {@code column IN (...)}; values keep their
+     *     original case (the structure check uses the normalised form, the values use the raw form)
+     */
+    private static List<String> inListValues(String rawClause) {
+        String normalized = normalizeClause(rawClause);
         Matcher list = IN_LIST.matcher(normalized);
         if (!list.matches()) {
             return null;
         }
         String body = list.group(1);
-        List<String> values = new ArrayList<>();
-        Matcher quoted = QUOTED_VALUE.matcher(body);
-        while (quoted.find()) {
-            values.add(quoted.group(1).replace("''", "'"));
+        int normalizedCount = 0;
+        Matcher normalizedQuoted = QUOTED_VALUE.matcher(body);
+        while (normalizedQuoted.find()) {
+            normalizedCount += 1;
         }
-        if (values.isEmpty()) {
+        if (normalizedCount == 0) {
             return null;
         }
         String remainder = QUOTED_VALUE.matcher(body).replaceAll("").replace(",", "");
-        return remainder.isEmpty() ? values : null;
+        if (!remainder.isEmpty()) {
+            return null;
+        }
+        // MySQL stores quoted literals with backslash-escaped quotes; keep the original case.
+        String raw = rawClause.replace("\\'", "'");
+        List<String> values = new ArrayList<>();
+        Matcher quoted = QUOTED_VALUE.matcher(raw);
+        while (quoted.find()) {
+            values.add(quoted.group(1).replace("''", "'"));
+        }
+        return values.size() == normalizedCount ? values : null;
     }
 
     /** Convenience for tests: builds a fully compatible metadata map from the expected spec. */

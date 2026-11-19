@@ -1,6 +1,7 @@
 package com.railflow.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -168,6 +169,28 @@ class SchemaGuardTest {
         String plain = "(`status` in ('CHECKING','IMPORTING','VALIDATING','SUCCEEDED','NOOP',"
                 + "'FAILED','INTERRUPTED'))";
         assertTrue(SchemaGuard.checkClauseSatisfies(spec, plain));
+    }
+
+    @Test
+    void lowercaseCheckValuesAreRejected() {
+        // Task 20261119-08: status uses utf8mb4_bin, so an all-lowercase value list is not the
+        // contract's upper-case state set and must not be accepted.
+        SchemaGuard.CheckSpec spec = SchemaGuard.CheckSpec.in("ck_import_run_status",
+                "CHECKING", "IMPORTING", "VALIDATING", "SUCCEEDED", "NOOP", "FAILED", "INTERRUPTED");
+        String lowercase = "(`status` in (_utf8mb4\\'checking\\',_utf8mb4\\'importing\\',"
+                + "_utf8mb4\\'validating\\',_utf8mb4\\'succeeded\\',_utf8mb4\\'noop\\',"
+                + "_utf8mb4\\'failed\\',_utf8mb4\\'interrupted\\'))";
+        assertFalse(SchemaGuard.checkClauseSatisfies(spec, lowercase));
+
+        Map<String, SchemaGuard.TableInfo> schema = SchemaGuard.compatibleSchema();
+        SchemaGuard.TableInfo run = schema.get("dataset_import_run");
+        Map<String, String> checks = new LinkedHashMap<>(run.checks());
+        checks.put("ck_import_run_status",
+                "(`status` in ('checking','importing','validating','succeeded','noop','failed','interrupted'))");
+        schema.put("dataset_import_run", new SchemaGuard.TableInfo("dataset_import_run", run.engine(),
+                run.columns(), run.indexes(), checks));
+        List<String> violations = SchemaGuard.check(schema);
+        assertTrue(violations.stream().anyMatch(v -> v.contains("ck_import_run_status")));
     }
 
     @Test
