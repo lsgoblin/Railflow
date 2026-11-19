@@ -1,6 +1,6 @@
 # 设计模型与用例实现
 
-李司翰｜2453202｜CD-20261117｜详细设计草案，待评审
+李司翰｜2453202｜CD-20261119｜详细设计草案，待评审
 
 本稿给出可指导实施的领域关系、行为与服务操作。表中名称是设计对象，非已生成的 Java 类或数据库表；本轮导入/查询/几何的表与 HTTP/DTO 以 [MVP 契约](../mvp-contract.md)为准，其余完整产品契约仍待评审。业务未决项集中在[风险与未决问题](open-issues-risks.md)。
 
@@ -42,7 +42,7 @@
 
 建议以 `plans / visit_nodes / plan_snapshots / simulation_records` 保存用户数据，以版本化数据表保存站点、车次、停站时刻、服务日与轨迹。较大的 shape 可按 shapeId 与版本索引读取，不在每个行程复制全国几何。方案快照保存必要区间及来源引用，版本删除/保留策略未定前不得声称旧结果可永久恢复。
 
-建议唯一键覆盖 `(datasetVersion, tripId, referenceServiceDate)` 的运行身份和 `(ownerId, operation, clientRequestId)` 的写请求身份；实际表名、字段、索引与迁移交后续评审。本轮未执行建表或数据导入。导入与几何的服务操作、状态和失败语义见 §6、§7。
+建议唯一键覆盖 `(datasetVersion, tripId, referenceServiceDate)` 的运行身份和 `(ownerId, operation, clientRequestId)` 的写请求身份；实际表名、字段、索引与迁移交后续评审。上文建议的用户数据表与迁移尚未实施；MVP 的 schema、九文件导入与几何服务见 §6、§7 与 [MVP 契约](../../design/mvp-contract.md)，两者不混同。
 
 ## 2. UC-01 城市组线与历史方案计算
 
@@ -68,11 +68,11 @@
 
 图 5：[可编辑 SVG](figures/05-ai-update-sequence.svg)。
 
-用户在已有哈尔滨目标上说“途经郑州”。编排器载入用户可访问的当前快照，LLM 返回带 baseRevision 的结构化提议，验证器核对实体与允许字段，规划服务按新约束求值，最后一次提交行程/解释/地图引用。用户明确提出的此项修改不额外重复确认；含糊的“途经”停留含义需补问，模型自行增加城市则标为建议。
+用户在已有哈尔滨目标上说“途经郑州”。前端把当前完整条件打包成不可变草稿快照（`draftId`、`requestId`、`baseRevision`、`baseVersion`、`datasetVersion`、`snapshot`）随消息发送，不依赖服务端已保存的计划；编排器载入快照，LLM 返回带 baseRevision 的结构化提议，验证器核对实体与允许字段，规划服务按新约束求值，最后由前端核对草稿、请求与版本后，把行程/解释/地图引用原子应用一次。用户明确提出的此项修改不额外重复确认；含糊的“途经”停留含义需补问，模型自行增加城市则标为建议。
 
 建议结果包含 `kind, baseRevision, operations, suggestions, clarification, candidateRefs`；它是课程内部设计形状，不是已接入的厂商接口。只有完整提议可进入验证。超时、拒绝、截断或 Schema 失败保留输入和旧方案；回复文字可以保留，但不能同步提交未经校验的行程事实。
 
-若用户等待期间修改了日期，revision 已变化，则旧 AI 返回不能应用；提示重算。流式文本只更新消息展示，不逐字符改城市数组。地图、列表和已保存版本引用同一个结果版本。
+若用户等待期间修改了日期，revision 已变化，则旧 AI 返回不能应用；提示重算。流式文本只更新消息展示，不逐字符改城市数组。地图、列表和已保存版本引用同一个结果版本。首次未保存草稿、已保存后本地编辑、等待中再编辑、切换行程或身份四种情况的应用规则见[架构 §5.1](architecture.md#draft-protocol)。
 
 ## 4. UC-03 保存、冲突与恢复
 
@@ -96,7 +96,7 @@
 | `getPlanningContext` | 用户/版本上下文 | 可用来源、能力字段、日期锚点或明确未知 |
 | `searchPlaces` | query、来源范围 | 有稳定身份的候选；POI 配额/无结果与本地失败区分 |
 | `planJourney` | nodes、startDate、version、anchors、revision | 候选、分段事实状态、无匹配/覆盖/未完成原因 |
-| `applyAiProposal` | message、planId、baseRevision | 补问或受校验候选补丁；拒绝/版本失配不提交 |
+| `applyAiProposal` | `draftId`、快照（有序节点/日期锚点/偏好/候选引用）、`requestId`、`baseRevision`、`baseVersion`、`datasetVersion` | 补问或受校验候选补丁；不读写持久化行程，拒绝/快照或版本失配不提交 |
 | `savePlan` | snapshot、baseVersion、clientRequestId | 保存结果、冲突、未知结果待核对 |
 | `getWriteResult` | user、clientRequestId | 原写入结果或仍未确认，不能借此绕过属主 |
 | `restorePlan` | user、planId | 完整可恢复快照，其他用户对象不可读 |
@@ -136,3 +136,5 @@ MVP 站点候选显示站名与 `stop_id`，选站和区间查询按 `stop_id` �
 5. 同一 shape 可被多个车次共享，可按版本与区间缓存；前端只接收裁剪结果。
 
 验收以固定样例逐段比对真实铁路走向为准；“有 shape_id”或合成折线不算通过。
+
+2026-11-19 实现状态：§6 与 §7 已按 [MVP 契约](../mvp-contract.md)实现，固定包整包导入、直达车次、停站详情与区间轨迹均通过独立审核与用户验收；跨浏览器/真机、并发压力与全量重导未测。本文其余用例（§2–§5）仍为完整产品设计，尚未实现。

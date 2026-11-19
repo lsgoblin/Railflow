@@ -6,7 +6,7 @@
 | 功能清单 | [feature-list.md](design/feature-list.md) | 按模块列出功能、本轮 MVP 是否需要完成及对应验收，单列待确认和范围外事项。 |
 | 当前实施范围 | [feature-list.md](design/feature-list.md#mvp) | 2026-11-17 定稿的 MVP：GTFS 整包导入与同车次区间轨迹；完成要求、后置项与验收要点已合入功能表。 |
 | 当前需求 | [design-spec.md](design/design-spec.md) / [design/](design/README.md) | AI 多轮个性化与保存、主页实际铁路点亮、地图组线、自然日停留、历史时刻/票价；余票暂不处理。 |
-| 课程设计交付 | [course-delivery/](design/course-delivery/README.md) | 作业 2 的九类提交稿、六张设计图与三张原型附件；新增详细设计待评审。 |
+| 课程设计交付 | [course-delivery/](design/course-delivery/README.md) | 作业 2 的九类提交稿、六张设计图、七张原型与[交付物清单](design/course-delivery/delivery-checklist.md)；按 2026-11-19 实现状态修订，待独立复核。 |
 | 历史设计与前后端 | [archive/20261116/](../archive/20261116/README.md) | 原铁路购票设计、图集、截图、前端与后端初始化工程，原样归档。 |
 | 协作规则 | [AGENTS.md](../AGENTS.md) | 决策、search、开发、review 四类职责与工作边界。 |
 | 任务规划 | [../tasks/](../tasks/README.md) | 唯一任务主表、每日进展与审核状态。 |
