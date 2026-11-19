@@ -44,6 +44,22 @@ export function createInitialState(overrides = {}) {
       dev: { enabled: false, scenario: "complete" },
     },
     requests: { planning: 0, search: 0, ai: 0, save: 0 },
+    mvp: {
+      context: { status: "idle", data: null, error: null },
+      date: "",
+      from: null,
+      to: null,
+      pairRevision: 0,
+      tripRevision: 0,
+      stations: {
+        from: { query: "", status: "idle", items: [], error: null, requestId: 0 },
+        to: { query: "", status: "idle", items: [], error: null, requestId: 0 },
+      },
+      trips: { status: "idle", requestId: 0, forRevision: null, items: [], emptyReason: null, error: null },
+      selectedTripId: null,
+      stops: { status: "idle", requestId: 0, forTripId: null, forRevision: null, data: null, error: null },
+      geometry: { status: "idle", requestId: 0, forKey: null, forRevision: null, data: null, error: null },
+    },
   };
 }
 
@@ -76,6 +92,38 @@ function markResultsStale(state) {
   if (results.status === "idle") return results;
   if (results.status === "stale") return results;
   return { ...results, status: "stale", error: null };
+}
+
+/* MVP：换站对/换日期/换车次时立即清空旧结果，避免界面继续显示上一组选择。 */
+function resetMvpResults(mvp) {
+  return {
+    ...mvp,
+    trips: {
+      status: "idle",
+      requestId: mvp.trips.requestId,
+      forRevision: null,
+      items: [],
+      emptyReason: null,
+      error: null,
+    },
+    selectedTripId: null,
+    stops: {
+      status: "idle",
+      requestId: mvp.stops.requestId,
+      forTripId: null,
+      forRevision: null,
+      data: null,
+      error: null,
+    },
+    geometry: {
+      status: "idle",
+      requestId: mvp.geometry.requestId,
+      forKey: null,
+      forRevision: null,
+      data: null,
+      error: null,
+    },
+  };
 }
 
 function updatePlan(state, patch) {
@@ -504,6 +552,277 @@ function reduce(current, action) {
     case "DEV_SET_ENABLED":
       return { ...current, ui: { ...current.ui, dev: { ...current.ui.dev, enabled: Boolean(action.enabled) } } };
 
+    /* ---------- MVP：上下文 / 选站 / 直达查询 / 停站 / 几何 ---------- */
+
+    case "MVP_CONTEXT_LOADING":
+      return {
+        ...current,
+        mvp: { ...current.mvp, context: { ...current.mvp.context, status: "loading", error: null } },
+      };
+
+    case "MVP_CONTEXT_READY": {
+      const context = action.context ?? null;
+      const date = current.mvp.date || context?.defaultReferenceServiceDate || "";
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          context: { status: "ready", data: context, error: null },
+          date,
+        },
+      };
+    }
+
+    case "MVP_CONTEXT_ERROR":
+      return {
+        ...current,
+        mvp: { ...current.mvp, context: { status: "error", data: null, error: action.error } },
+      };
+
+    case "MVP_DATE_SET": {
+      if (action.date === current.mvp.date) return current;
+      return {
+        ...current,
+        mvp: { ...resetMvpResults(current.mvp), date: action.date, pairRevision: current.mvp.pairRevision + 1 },
+      };
+    }
+
+    case "MVP_STATION_QUERY": {
+      const side = action.side === "to" ? "to" : "from";
+      const station = current.mvp.stations[side];
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          stations: {
+            ...current.mvp.stations,
+            [side]: {
+              ...station,
+              query: action.query,
+              status: action.query.trim() ? "typing" : "idle",
+              items: [],
+              error: null,
+              requestId: action.requestId ?? station.requestId,
+            },
+          },
+        },
+      };
+    }
+
+    case "MVP_STATION_LOADING": {
+      const side = action.side === "to" ? "to" : "from";
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          stations: {
+            ...current.mvp.stations,
+            [side]: { ...current.mvp.stations[side], status: "loading", error: null, requestId: action.requestId },
+          },
+        },
+      };
+    }
+
+    case "MVP_STATION_RESULTS": {
+      const side = action.side === "to" ? "to" : "from";
+      const station = current.mvp.stations[side];
+      if (action.requestId !== station.requestId) return current;
+      if (action.query !== station.query) return current;
+      const items = action.items ?? [];
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          stations: {
+            ...current.mvp.stations,
+            [side]: { ...station, status: items.length ? "ready" : "empty", items, error: null },
+          },
+        },
+      };
+    }
+
+    case "MVP_STATION_ERROR": {
+      const side = action.side === "to" ? "to" : "from";
+      const station = current.mvp.stations[side];
+      if (action.requestId !== station.requestId) return current;
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          stations: {
+            ...current.mvp.stations,
+            [side]: { ...station, status: "error", items: [], error: action.error },
+          },
+        },
+      };
+    }
+
+    case "MVP_STATION_SELECT": {
+      const side = action.side === "to" ? "to" : "from";
+      if (!action.station) return current;
+      return {
+        ...current,
+        mvp: {
+          ...resetMvpResults(current.mvp),
+          [side]: action.station,
+          pairRevision: current.mvp.pairRevision + 1,
+        },
+      };
+    }
+
+    case "MVP_STATION_CLEAR": {
+      const side = action.side === "to" ? "to" : "from";
+      return {
+        ...current,
+        mvp: {
+          ...resetMvpResults(current.mvp),
+          [side]: null,
+          pairRevision: current.mvp.pairRevision + 1,
+        },
+      };
+    }
+
+    case "MVP_TRIPS_LOADING":
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          trips: {
+            status: "loading",
+            requestId: action.requestId,
+            forRevision: action.revision,
+            items: [],
+            emptyReason: null,
+            error: null,
+          },
+          selectedTripId: null,
+          stops: createInitialState().mvp.stops,
+          geometry: createInitialState().mvp.geometry,
+        },
+      };
+
+    case "MVP_TRIPS_READY": {
+      const trips = current.mvp.trips;
+      if (action.requestId !== trips.requestId) return current;
+      if (action.revision !== current.mvp.pairRevision) return current;
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          trips: {
+            ...trips,
+            status: "ready",
+            items: action.items ?? [],
+            emptyReason: action.emptyReason ?? null,
+            error: null,
+          },
+        },
+      };
+    }
+
+    case "MVP_TRIPS_ERROR": {
+      const trips = current.mvp.trips;
+      if (action.requestId !== trips.requestId) return current;
+      if (action.revision !== current.mvp.pairRevision) return current;
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          trips: { ...trips, status: "error", items: [], emptyReason: null, error: action.error },
+        },
+      };
+    }
+
+    case "MVP_TRIP_SELECT": {
+      if (action.tripId === current.mvp.selectedTripId) return current;
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          selectedTripId: action.tripId,
+          tripRevision: current.mvp.tripRevision + 1,
+          stops: createInitialState().mvp.stops,
+          geometry: createInitialState().mvp.geometry,
+        },
+      };
+    }
+
+    case "MVP_STOPS_LOADING":
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          stops: {
+            status: "loading",
+            requestId: action.requestId,
+            forTripId: action.tripId,
+            forRevision: action.revision,
+            data: null,
+            error: null,
+          },
+        },
+      };
+
+    case "MVP_STOPS_READY": {
+      const stops = current.mvp.stops;
+      if (action.requestId !== stops.requestId) return current;
+      if (action.tripId !== current.mvp.selectedTripId) return current;
+      if (action.revision !== current.mvp.tripRevision) return current;
+      return {
+        ...current,
+        mvp: { ...current.mvp, stops: { ...stops, status: "ready", data: action.data, error: null } },
+      };
+    }
+
+    case "MVP_STOPS_ERROR": {
+      const stops = current.mvp.stops;
+      if (action.requestId !== stops.requestId) return current;
+      if (action.tripId !== current.mvp.selectedTripId) return current;
+      if (action.revision !== current.mvp.tripRevision) return current;
+      return {
+        ...current,
+        mvp: { ...current.mvp, stops: { ...stops, status: "error", data: null, error: action.error } },
+      };
+    }
+
+    case "MVP_GEOMETRY_LOADING":
+      return {
+        ...current,
+        mvp: {
+          ...current.mvp,
+          geometry: {
+            status: "loading",
+            requestId: action.requestId,
+            forKey: action.key,
+            forRevision: action.revision,
+            data: null,
+            error: null,
+          },
+        },
+      };
+
+    case "MVP_GEOMETRY_READY": {
+      const geometry = current.mvp.geometry;
+      if (action.requestId !== geometry.requestId) return current;
+      if (action.key !== geometry.forKey) return current;
+      if (action.revision !== current.mvp.tripRevision) return current;
+      return {
+        ...current,
+        mvp: { ...current.mvp, geometry: { ...geometry, status: "ready", data: action.data, error: null } },
+      };
+    }
+
+    case "MVP_GEOMETRY_ERROR": {
+      const geometry = current.mvp.geometry;
+      if (action.requestId !== geometry.requestId) return current;
+      if (action.key !== geometry.forKey) return current;
+      if (action.revision !== current.mvp.tripRevision) return current;
+      return {
+        ...current,
+        mvp: { ...current.mvp, geometry: { ...geometry, status: "error", data: null, error: action.error } },
+      };
+    }
+
     default:
       return current;
   }
@@ -540,5 +859,22 @@ export function validatePlan(plan, dataset) {
     (node) => !node.stationId || !node.stationName || node.stationName === "待匹配"
   );
   if (stationMissing) errors.station = "请选择车站";
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+/* MVP 查询前的最小本地校验；日期范围与开行日历仍以服务端为准。 */
+export function validateMvpQuery(state) {
+  const mvp = state.mvp ?? {};
+  const errors = {};
+  if (!mvp.from) errors.from = "请选择出发站";
+  if (!mvp.to) errors.to = "请选择到达站";
+  if (mvp.from && mvp.to && mvp.from.stopId === mvp.to.stopId) {
+    errors.to = "出发站与到达站不能相同";
+  }
+  if (!mvp.date) {
+    errors.date = "请选择参考服务日";
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(mvp.date)) {
+    errors.date = "参考服务日格式应为 YYYY-MM-DD";
+  }
   return { valid: Object.keys(errors).length === 0, errors };
 }

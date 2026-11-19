@@ -139,9 +139,9 @@ public class SchemaCommand implements ApplicationRunner {
         }
         Map<String, Map<String, SchemaGuard.ColumnInfo>> columns = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT table_name, column_name, column_type, is_nullable, collation_name "
-                        + "FROM information_schema.columns WHERE table_schema = DATABASE() "
-                        + "ORDER BY table_name, ordinal_position");
+                "SELECT table_name, column_name, column_type, is_nullable, collation_name, "
+                        + "character_set_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 String table = normalize(rs.getString(1));
@@ -150,7 +150,7 @@ public class SchemaCommand implements ApplicationRunner {
                 }
                 SchemaGuard.ColumnInfo column = new SchemaGuard.ColumnInfo(
                         normalize(rs.getString(2)), rs.getString(3),
-                        "YES".equalsIgnoreCase(rs.getString(4)), rs.getString(5));
+                        "YES".equalsIgnoreCase(rs.getString(4)), rs.getString(5), rs.getString(6));
                 columns.computeIfAbsent(table, key -> new LinkedHashMap<>()).put(column.name(), column);
             }
         }
@@ -174,15 +174,20 @@ public class SchemaCommand implements ApplicationRunner {
                         .put(indexName, rs.getInt(3) == 0);
             }
         }
-        Map<String, Set<String>> checks = new LinkedHashMap<>();
+        Map<String, Map<String, String>> checks = new LinkedHashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT table_name, constraint_name FROM information_schema.table_constraints "
-                        + "WHERE table_schema = DATABASE() AND constraint_type = 'CHECK'");
+                "SELECT tc.table_name, cc.constraint_name, cc.check_clause "
+                        + "FROM information_schema.table_constraints tc "
+                        + "JOIN information_schema.check_constraints cc "
+                        + "ON cc.constraint_schema = tc.constraint_schema "
+                        + "AND cc.constraint_name = tc.constraint_name "
+                        + "WHERE tc.table_schema = DATABASE() AND tc.constraint_type = 'CHECK'");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 String table = normalize(rs.getString(1));
                 if (expected.contains(table)) {
-                    checks.computeIfAbsent(table, key -> new LinkedHashSet<>()).add(normalize(rs.getString(2)));
+                    checks.computeIfAbsent(table, key -> new LinkedHashMap<>())
+                            .put(normalize(rs.getString(2)), rs.getString(3));
                 }
             }
         }
@@ -197,7 +202,7 @@ public class SchemaCommand implements ApplicationRunner {
                         tableUnique.getOrDefault(entry.getKey(), false), entry.getValue()));
             }
             result.put(table, new SchemaGuard.TableInfo(table, engines.get(table), tableColumns, indexes,
-                    checks.getOrDefault(table, Set.of())));
+                    checks.getOrDefault(table, Map.of())));
         }
         return result;
     }

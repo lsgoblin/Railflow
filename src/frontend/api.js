@@ -1,6 +1,11 @@
-/* 数据访问层：页面所有数据都经这里获取。
- * 没有后端时使用 fixtures.js（每条数据 synthetic: true）；组件不直接 fetch。
- * 错误统一归一化为 {code, message}，message 为中文文案，组件只消费这两个字段。
+/* 数据访问层：页面所有数据都经这里获取，组件不直接 fetch。
+ *
+ * 数据模式是显式开关，不再用“apiBase 是否为空”推断：
+ *   - 默认 live：同源请求 /api/mvp/**，失败如实返回错误，绝不静默回退夹具；
+ *   - ?dev=1（或 config.dataMode="fixture"）：仅用于开发检查的合成夹具，页面必须标注。
+ *
+ * 错误统一归一化为 {code, message}：优先使用服务端 {"error":{"code","message"}}，
+ * 网络/超时使用本地文案；不输出堆栈、连接串或 SQL。
  */
 
 import config from "./config.js";
@@ -17,15 +22,28 @@ export const ERROR_MESSAGES = {
   FORBIDDEN: "无法访问此内容",
   NOT_FOUND: "内容不存在或不可访问",
   PLAN_VERSION_CONFLICT: "行程已在其他窗口更新",
-  VALIDATION_FAILED: "请检查输入",
+  VALIDATION_FAILED: "请求参数不完整或格式不正确",
   UPSTREAM_QUOTA: "地点服务暂不可用",
-  NETWORK_OFFLINE: "离线",
+  NETWORK_OFFLINE: "网络不可用，请检查本地服务是否已启动",
   REQUEST_TIMEOUT: "请求超时",
   RESULT_UNKNOWN: "正在核对保存结果",
   HISTORICAL_DATA_UNAVAILABLE: "历史数据暂不可用",
   GEOMETRY_UNAVAILABLE: "铁路轨迹暂不可用",
   AI_UNAVAILABLE: "AI 服务未接入",
   UNKNOWN_ERROR: "暂时无法完成，请重试",
+  // MVP 只读接口（docs/design/mvp-contract.md §8）
+  SAME_STATION: "出发站与到达站相同，请重新选择",
+  DATE_OUTSIDE_COVERAGE: "参考服务日超出该数据版本的覆盖范围",
+  SEGMENT_ORDER_INVALID: "所选区间与车次停站不匹配",
+  DATASET_NOT_FOUND: "找不到指定的数据版本",
+  STATION_NOT_FOUND: "找不到指定的车站",
+  TRIP_NOT_FOUND: "找不到指定的车次",
+  DATASET_NOT_ACTIVE: "该数据版本尚未激活",
+  SERVICE_NOT_RUNNING: "该车次在所选参考服务日没有开行",
+  DATASET_NOT_READY: "当前没有可用的数据版本",
+  DATABASE_UNAVAILABLE: "数据库暂不可用",
+  INTERNAL_ERROR: "服务内部错误，请稍后重试",
+  NOT_IN_MVP: "该功能不在本轮 MVP 范围",
 };
 
 const HTTP_TO_CODE = {
@@ -35,6 +53,8 @@ const HTTP_TO_CODE = {
   409: "PLAN_VERSION_CONFLICT",
   422: "VALIDATION_FAILED",
   429: "UPSTREAM_QUOTA",
+  500: "INTERNAL_ERROR",
+  503: "DATABASE_UNAVAILABLE",
 };
 
 export function normalizeError(raw) {
@@ -42,7 +62,12 @@ export function normalizeError(raw) {
     return { code: "UNKNOWN_ERROR", message: ERROR_MESSAGES.UNKNOWN_ERROR };
   }
   const code = raw.code && ERROR_MESSAGES[raw.code] ? raw.code : HTTP_TO_CODE[raw.httpStatus] ?? "UNKNOWN_ERROR";
-  return { code, message: ERROR_MESSAGES[code] ?? ERROR_MESSAGES.UNKNOWN_ERROR };
+  return {
+    code,
+    message: typeof raw.message === "string" && raw.message.trim()
+      ? raw.message
+      : ERROR_MESSAGES[code] ?? ERROR_MESSAGES.UNKNOWN_ERROR,
+  };
 }
 
 function sleep(ms) {
@@ -58,9 +83,77 @@ function deepClone(value) {
 /* 迟到响应夹具：第一次查询延迟返回，用于验证旧响应不会覆盖新状态。 */
 let delayedFirstCallPending = false;
 
+/* ---------- 开发夹具（?dev=1）：仅界面检查，不是真实车次/几何证据 ---------- */
+
+const FIXTURE_CONTEXT = {
+  dataset: {
+    version: "dev-fixture",
+    sha256: "DEV-FIXTURE",
+    sourceUrl: "https://example.invalid/dev-fixture",
+    feedVersion: "dev",
+    coverageStart: "2026-11-01",
+    coverageEnd: "2027-02-02",
+    importedAt: "2026-11-16T00:00:00Z",
+    coordinateSystem: "WGS84",
+    attribution: "开发夹具（?dev=1），不是真实数据",
+    files: [],
+    warnings: ["开发夹具：仅用于 ?dev=1 界面检查，不代表真实车次、时刻或几何。"],
+  },
+  defaultReferenceServiceDate: "2026-11-16",
+  dateMode: "SELECTABLE_REFERENCE_SERVICE_DATE",
+  timezone: "Asia/Shanghai",
+  capabilities: { directOnly: true, fares: false, transfers: false, geometry: true },
+  replayLabel: "历史回放 · 参考日期/版本",
+};
+
+const FIXTURE_STATIONS = [
+  { stopId: "NKH", stopName: "南京南", longitude: 118.793052, latitude: 31.970797, coordinateSystem: "WGS84", locationType: 0 },
+  { stopId: "AOH", stopName: "上海虹桥", longitude: 121.3201, latitude: 31.1945, coordinateSystem: "WGS84", locationType: 0 },
+  { stopId: "VNP", stopName: "北京南", longitude: 116.3785, latitude: 39.8624, coordinateSystem: "WGS84", locationType: 0 },
+  { stopId: "HBB", stopName: "哈尔滨", longitude: 126.6254, latitude: 45.76, coordinateSystem: "WGS84", locationType: 0 },
+];
+
+function fixtureStop(stopId, sequence, arrivalTime, departureTime, arrivalSeconds, departureSeconds, dayOffset) {
+  const station = FIXTURE_STATIONS.find((item) => item.stopId === stopId);
+  return {
+    stopId,
+    stopName: station?.stopName ?? stopId,
+    stopSequence: sequence,
+    arrivalTime,
+    departureTime,
+    arrivalSeconds,
+    departureSeconds,
+    arrivalDateTime: dayOffset ? "2026-11-17T02:06:00+08:00" : null,
+    departureDateTime: null,
+    arrivalDayOffset: dayOffset ? 1 : 0,
+    departureDayOffset: 0,
+  };
+}
+
+const FIXTURE_TRIP = {
+  segmentId: "dev-G7179:1:3",
+  tripId: "dev-G7179",
+  trainName: "G7179（夹具）",
+  serviceId: "dev-S75",
+  shapeId: "dev-shape",
+  boardSequence: 1,
+  alightSequence: 3,
+  from: fixtureStop("NKH", 1, "06:20:00", "06:20:00", 22800, 22800, 0),
+  to: fixtureStop("AOH", 3, "07:49:00", "07:49:00", 28140, 28140, 0),
+};
+
+const FIXTURE_STOPS = [
+  fixtureStop("NKH", 1, "06:20:00", "06:20:00", 22800, 22800, 0),
+  fixtureStop("VNP", 2, "07:10:00", "07:12:00", 25800, 25920, 0),
+  fixtureStop("AOH", 3, "07:49:00", "07:49:00", 28140, 28140, 0),
+];
+
 export function createApi() {
   const apiBase = config.apiBase ?? "";
-  const mode = apiBase ? "live" : "fixture";
+  const explicitMode = config.dataMode === "fixture" || config.dataMode === "live" ? config.dataMode : null;
+  const devFixture = new URLSearchParams(location.search).get("dev") === "1";
+  const mode = explicitMode ?? (devFixture ? "fixture" : "live");
+  const synthetic = mode === "fixture";
   let scenarioKey = "complete";
 
   function setScenario(key) {
@@ -74,18 +167,26 @@ export function createApi() {
 
   async function request(path, options = {}) {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort("timeout"), options.timeoutMs ?? 8000);
+    const timeout = window.setTimeout(() => controller.abort("timeout"), options.timeoutMs ?? 10000);
     try {
       const response = await fetch(`${apiBase}${path}`, {
         method: options.method ?? "GET",
-        headers: { "Content-Type": "application/json", ...(options.headers ?? {}) },
+        headers: {
+          Accept: "application/json",
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(options.headers ?? {}),
+        },
         body: options.body ? JSON.stringify(options.body) : undefined,
         credentials: "same-origin",
         signal: controller.signal,
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        throw { httpStatus: response.status, code: payload?.error?.code, message: payload?.error?.message };
+        throw {
+          httpStatus: response.status,
+          code: payload?.error?.code,
+          message: payload?.error?.message,
+        };
       }
       return { ok: true, data: payload };
     } catch (error) {
@@ -99,6 +200,150 @@ export function createApi() {
     } finally {
       window.clearTimeout(timeout);
     }
+  }
+
+  /* ---------- MVP 只读接口 ---------- */
+
+  async function loadContext() {
+    if (synthetic) {
+      await sleep(80);
+      return { ok: true, data: { ...deepClone(FIXTURE_CONTEXT), synthetic: true } };
+    }
+    const response = await request("/api/mvp/context");
+    if (!response.ok) return response;
+    return { ok: true, data: { ...response.data, synthetic: false } };
+  }
+
+  async function searchStations({ datasetVersion, q, offset = 0, limit = 20 }) {
+    if (synthetic) {
+      await sleep(120);
+      const needle = String(q ?? "").trim().toLowerCase();
+      const items = FIXTURE_STATIONS.filter(
+        (station) => !needle || station.stopName.toLowerCase().includes(needle)
+          || station.stopId.toLowerCase().includes(needle)
+      );
+      return {
+        ok: true,
+        data: {
+          datasetVersion: FIXTURE_CONTEXT.dataset.version,
+          items: deepClone(items),
+          total: items.length,
+          offset,
+          limit,
+          hasMore: false,
+        },
+      };
+    }
+    const params = new URLSearchParams({
+      datasetVersion: datasetVersion ?? "",
+      q: q ?? "",
+      offset: String(offset),
+      limit: String(limit),
+    });
+    return request(`/api/mvp/stations?${params.toString()}`);
+  }
+
+  async function searchTrips({ datasetVersion, fromStopId, toStopId, referenceServiceDate }) {
+    if (synthetic) {
+      await sleep(200);
+      const match = fromStopId === "NKH" && toStopId === "AOH";
+      return {
+        ok: true,
+        data: {
+          datasetVersion: FIXTURE_CONTEXT.dataset.version,
+          referenceServiceDate,
+          fromStopId,
+          toStopId,
+          items: match ? [deepClone(FIXTURE_TRIP)] : [],
+          total: match ? 1 : 0,
+          emptyReason: match ? null : "NO_DIRECT_TRIP",
+          replayLabel: FIXTURE_CONTEXT.replayLabel,
+        },
+      };
+    }
+    const params = new URLSearchParams({
+      datasetVersion: datasetVersion ?? "",
+      fromStopId: fromStopId ?? "",
+      toStopId: toStopId ?? "",
+      referenceServiceDate: referenceServiceDate ?? "",
+    });
+    return request(`/api/mvp/trips?${params.toString()}`);
+  }
+
+  async function loadTripStops({ datasetVersion, tripId, referenceServiceDate }) {
+    if (synthetic) {
+      await sleep(160);
+      if (tripId !== FIXTURE_TRIP.tripId) {
+        return { ok: false, error: normalizeError({ code: "TRIP_NOT_FOUND" }) };
+      }
+      return {
+        ok: true,
+        data: {
+          datasetVersion: FIXTURE_CONTEXT.dataset.version,
+          referenceServiceDate,
+          tripId,
+          trainName: FIXTURE_TRIP.trainName,
+          serviceId: FIXTURE_TRIP.serviceId,
+          shapeId: FIXTURE_TRIP.shapeId,
+          stops: deepClone(FIXTURE_STOPS),
+        },
+      };
+    }
+    const params = new URLSearchParams({
+      datasetVersion: datasetVersion ?? "",
+      referenceServiceDate: referenceServiceDate ?? "",
+    });
+    return request(`/api/mvp/trips/${encodeURIComponent(tripId)}/stops?${params.toString()}`);
+  }
+
+  async function loadGeometry({
+    datasetVersion, tripId, referenceServiceDate, fromStopId, toStopId, boardSequence, alightSequence,
+  }) {
+    if (synthetic) {
+      await sleep(180);
+      return {
+        ok: true,
+        data: {
+          datasetVersion: FIXTURE_CONTEXT.dataset.version,
+          referenceServiceDate,
+          tripId,
+          shapeId: FIXTURE_TRIP.shapeId,
+          fromStopId,
+          toStopId,
+          boardSequence,
+          alightSequence,
+          coordinateSystem: "WGS84",
+          status: "READY",
+          reason: null,
+          points: [
+            [118.793052, 31.970797],
+            [119.4, 31.8],
+            [120.3, 31.5],
+            [121.3201, 31.1945],
+          ],
+          accuracy: "APPROXIMATE",
+          method: "ORDERED_PROJECTION_200M_V1",
+          fromDistanceMeters: 61.1,
+          toDistanceMeters: 112.7,
+          source: "开发夹具（?dev=1），不是真实轨迹",
+        },
+      };
+    }
+    const params = new URLSearchParams({
+      datasetVersion: datasetVersion ?? "",
+      referenceServiceDate: referenceServiceDate ?? "",
+      fromStopId: fromStopId ?? "",
+      toStopId: toStopId ?? "",
+      boardSequence: String(boardSequence),
+      alightSequence: String(alightSequence),
+    });
+    return request(`/api/mvp/trips/${encodeURIComponent(tripId)}/geometry?${params.toString()}`);
+  }
+
+  /* ---------- 旧多城市/规划/AI 适配器（后置功能，页面不再挂载） ---------- */
+
+  function legacyUnavailable() {
+    return { ok: false, error: normalizeError({ code: "NOT_IN_MVP" }) };
   }
 
   function fixtureDelay() {
@@ -140,37 +385,21 @@ export function createApi() {
   }
 
   async function loadDataset() {
-    if (mode === "live") {
-      const response = await request("/context");
-      if (!response.ok) return { ok: false, error: response.error };
-      return { ok: true, data: { ...response.data, synthetic: false } };
-    }
+    if (!synthetic) return legacyUnavailable();
     await sleep(120);
     return { ok: true, data: deepClone(DATASET) };
   }
 
   async function searchPlaces(query) {
     if (!query || !query.trim()) return { ok: true, items: [] };
-    if (mode === "live") {
-      const response = await request(`/places/search?q=${encodeURIComponent(query)}`);
-      if (!response.ok) return { ok: false, error: response.error };
-      return { ok: true, items: response.data?.items ?? [] };
-    }
+    if (!synthetic) return legacyUnavailable();
     await sleep(140);
     return { ok: true, items: searchLocalPlaces(query) };
   }
 
   async function queryPlans(request_) {
+    if (!synthetic) return legacyUnavailable();
     const { plan } = request_;
-    if (mode === "live") {
-      const response = await request("/planning/query", {
-        method: "POST",
-        body: { plan, revision: request_.revision, date: plan.startDate },
-      });
-      if (!response.ok) return { ok: false, error: response.error };
-      return { ok: true, data: response.data };
-    }
-
     const scenario = getScenario();
     await sleep(fixtureDelay());
 
@@ -198,19 +427,22 @@ export function createApi() {
     };
   }
 
-  async function sendAiMessage(text) {
-    if (mode === "live") {
-      const response = await request("/ai/chat", { method: "POST", body: { message: text }, timeoutMs: 20000 });
-      if (!response.ok) return { ok: false, error: response.error };
-      return { ok: true, data: response.data };
-    }
+  async function sendAiMessage() {
+    if (!synthetic) return legacyUnavailable();
     await sleep(600);
     return { ok: false, error: normalizeError({ code: "AI_UNAVAILABLE" }) };
   }
 
   return {
     mode,
+    synthetic,
     setScenario,
+    loadContext,
+    searchStations,
+    searchTrips,
+    loadTripStops,
+    loadGeometry,
+    // 后置功能保留的旧入口（页面不再挂载）
     loadDataset,
     searchPlaces,
     queryPlans,

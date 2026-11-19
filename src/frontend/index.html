@@ -3,60 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>RailFlow</title>
-  <meta name="description" content="RailFlow 铁路行程规划工作区">
+  <title>RailFlow · 历史回放</title>
+  <meta name="description" content="RailFlow 同车次直达查询（历史数据回放）">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23145FE0'/%3E%3Cpath d='M5 17c4-1 5-4 6-7 1-3 3-4 8-3' stroke='%23fff' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./tokens.css">
   <link rel="stylesheet" href="./app.css">
 </head>
 <body>
-  <a class="skip-link" href="#workspace-panel">跳到工作面板</a>
+  <a class="skip-link" href="#workspace-panel">跳到查询面板</a>
 
   <div class="app" id="app">
     <header class="topbar" id="topbar">
-      <div class="search" id="search-root" data-testid="search-root"></div>
-
-      <div class="view-switch">
-        <button type="button" class="view-button" id="view-button" aria-haspopup="menu" aria-expanded="false" aria-controls="view-menu" data-testid="view-toggle">
-          <span id="view-label">全国</span>
-          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
+      <div class="brand" aria-label="RailFlow">
+        <svg viewBox="0 0 28 28" aria-hidden="true" focusable="false">
+          <rect width="28" height="28" rx="8" fill="currentColor"></rect>
+          <path d="M6 20c4.6-1 5.8-4.6 7-8 1.2-3.4 3.6-4.6 9-3.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"></path>
+        </svg>
+        <span class="brand-name">RailFlow</span>
       </div>
-
-      <span class="tag tag-warning synthetic-badge" id="synthetic-badge" hidden>示例数据</span>
-
-      <nav class="top-actions" aria-label="主要操作">
-        <button type="button" class="top-action" data-top-action="ai" data-testid="top-ai">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7L12 3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-          <span>AI 助手</span>
-        </button>
-        <button type="button" class="top-action" data-top-action="trips" data-testid="top-trips">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <span>我的行程</span>
-        </button>
-        <button type="button" class="top-action" data-top-action="save" id="save-button" data-testid="top-save" disabled>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h11l3 3v13H5V4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 4v6h8V4M8 20v-6h8v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-          <span id="save-label">保存</span>
-        </button>
-      </nav>
-
-      <button type="button" class="icon-button mobile-more" id="mobile-more" aria-haspopup="menu" aria-expanded="false" data-testid="mobile-more" aria-label="更多操作">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>
-      </button>
+      <p class="dataset-summary" id="dataset-summary" aria-live="polite">正在读取数据版本…</p>
+      <span class="tag tag-warning" id="fixture-badge" hidden>开发夹具</span>
     </header>
 
-    <aside class="panel" id="workspace-panel" aria-label="行程工作区" data-view="route" data-drawer="half">
-      <div class="panel-head" id="panel-head"></div>
-      <div class="panel-body" id="panel-body"></div>
-      <div class="panel-foot" id="panel-foot"></div>
+    <aside class="panel" id="workspace-panel" aria-label="同车次直达查询">
+      <div class="panel-head" id="panel-head">
+        <div class="panel-heading">
+          <span class="panel-heading-title">同车次直达</span>
+          <span class="tag tag-neutral">历史回放</span>
+        </div>
+        <p class="panel-head-sub">选择两站与包内原始参考服务日，查看同车次直达区间与轨迹。</p>
+      </div>
+
+      <div class="panel-body" id="panel-body">
+        <form class="mvp-form" id="mvp-form" novalidate>
+          <div class="field">
+            <label class="field-label" for="station-input-from">出发站</label>
+            <div id="station-from"></div>
+            <p class="field-error" id="error-from" hidden></p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="station-input-to">到达站</label>
+            <div id="station-to"></div>
+            <p class="field-error" id="error-to" hidden></p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="service-date">参考服务日</label>
+            <input class="date-input" id="service-date" type="date" autocomplete="off">
+            <p class="field-hint">列车原始服务日；途中到发可能已是下一自然日，不做 D0/R0 偏移。</p>
+            <p class="field-error" id="error-date" hidden></p>
+          </div>
+          <button class="button button-primary query-button" id="query-button" type="submit">查询直达车次</button>
+          <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
+          <div id="warnings"></div>
+        </form>
+        <div id="mvp-results"></div>
+      </div>
     </aside>
 
-    <button type="button" class="edge-tab" id="ai-edge-tab" hidden data-testid="ai-edge-tab" aria-label="展开 AI 助手">
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7L12 3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-      <span>AI</span>
-    </button>
-
-    <section class="map-region" id="map-region" aria-label="路线地图">
+    <section class="map-region" id="map-region" aria-label="区间轨迹地图">
       <div class="map-canvas" id="map-canvas"></div>
       <p class="map-notice" id="map-status" role="status" hidden></p>
       <div class="map-tools" role="group" aria-label="地图工具">
@@ -73,8 +77,6 @@
       <div class="map-source" id="map-source" aria-live="polite"></div>
     </section>
 
-    <div id="popover-root" class="popover-root"></div>
-    <div id="modal-root" class="modal-root"></div>
     <div id="toast-root" class="toast-root" role="status" aria-live="polite" aria-atomic="false"></div>
     <div id="dev-root" class="dev-root" hidden></div>
   </div>

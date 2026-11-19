@@ -13,4 +13,8 @@ export default {
   jsApiKey: "",
   securityCode: "",
   mapVersion: "2.0",
+  // 数据模式：缺省 live（同源 /api/mvp）；"fixture" 仅供开发检查，等价于 ?dev=1。
+  dataMode: "live",
+  // 同源部署留空；只有跨源部署才需要填写完整 origin。
+  apiBase: "",
 };

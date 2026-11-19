@@ -687,7 +687,11 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
   return (adapterRef = {
     name: "amap",
     async mount() {
-      if (simulateFailure) throw new Error("模拟底图加载失败");
+      if (simulateFailure?.failNext) {
+        // ?mapfail=1：只让下一次加载失败，点“重试”后走真实加载，用于验证故障恢复。
+        simulateFailure.failNext = false;
+        throw new Error("模拟底图加载失败");
+      }
       const AMap = await loadAmapSdk({ key: config.jsApiKey, securityCode: config.securityCode, version: config.mapVersion });
       width = container.clientWidth;
       height = container.clientHeight;
@@ -786,6 +790,8 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
   let adapter = null;
   let kind = "offline";
   let state = "loading";
+  let degraded = false;
+  let lastPadding = null;
 
   function setSource(text) {
     if (sourceEl) sourceEl.textContent = text;
@@ -814,9 +820,10 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
     }
   }
 
-  async function mountOffline({ degraded }) {
+  async function mountOffline({ degraded: isDegraded }) {
     adapter?.destroy?.();
     kind = "offline";
+    degraded = Boolean(isDegraded);
     state = degraded ? "degraded" : "ready";
     container.replaceChildren();
     container.classList.remove("amap-ready");
@@ -828,11 +835,15 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
       },
     });
     await adapter.mount();
-    setSource("底图未加载 · 经纬度等距投影（未接入底图服务）");
-    callbacks.onState?.({ status: state, adapter: kind, notice: degraded ? "底图加载失败，已切换离线画布" : null });
     if (degraded) {
-      setNotice("底图加载失败，已切换离线画布", { retry: () => restart() });
+      // 底图失败时隐藏轨迹与标记：离线画布上的折线不能当作真实底图证据。
+      adapter.render({ markers: [], lines: [], gaps: [] });
+      setSource("底图未加载 · 已隐藏轨迹");
+      callbacks.onState?.({ status: state, adapter: kind, notice: "底图未加载" });
+      setNotice("底图未加载", { retry: () => restart() });
     } else {
+      setSource("底图未加载 · 经纬度等距投影（未接入底图服务）");
+      callbacks.onState?.({ status: state, adapter: kind, notice: null });
       setNotice(null);
     }
   }
@@ -846,6 +857,7 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
         adapter = createAmapAdapter({ container, config, simulateFailure, callbacks: { onLineClick: (id) => callbacks.onLineClick?.(id), onMarkerClick: (id) => callbacks.onMarkerClick?.(id) } });
         await adapter.mount();
         kind = "amap";
+        degraded = false;
         state = "ready";
         setSource("© 高德地图");
         setNotice(null);
@@ -871,7 +883,12 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
   async function restart() {
     setNotice(null);
     await start();
+    if (degraded) {
+      adapter?.render({ markers: [], lines: [], gaps: [] });
+      return;
+    }
     if (lastView) adapter?.render(lastView);
+    if (lastPadding !== null) adapter?.fit(lastPadding);
   }
 
   let lastView = null;
@@ -885,11 +902,19 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
     get status() {
       return state;
     },
+    get degraded() {
+      return degraded;
+    },
     render(view) {
       lastView = view;
+      if (degraded) {
+        adapter?.render({ markers: [], lines: [], gaps: [] });
+        return;
+      }
       adapter?.render(view);
     },
     fit(padding) {
+      lastPadding = padding;
       adapter?.fit(padding);
     },
     fitCountry() {

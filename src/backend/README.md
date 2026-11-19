@@ -1,6 +1,6 @@
 # RailFlow MVP 后端
 
-Java 17 / Spring Boot 3.3.5 / MyBatis 3.0.4 / MySQL 8.4.13。实现 [MVP 数据与接口契约（MVP-C1.1）](../../docs/design/mvp-contract.md) 的固定 GTFS 整包导入与只读查询/几何服务，对应任务 [20261118-07](../../tasks/20261118-tasks.md#20261118-07) 与 [20261118-08](../../tasks/20261118-tasks.md#20261118-08)。
+Java 17 / Spring Boot 3.3.5 / MyBatis 3.0.4 / MySQL 8.4.13。实现 [MVP 数据与接口契约（MVP-C1.2）](../../docs/design/mvp-contract.md) 的固定 GTFS 整包导入与只读查询/几何服务，对应任务 [20261118-07](../../tasks/20261118-tasks.md#20261118-07) 与 [20261118-08](../../tasks/20261118-tasks.md#20261118-08)。
 
 本轮范围只有：整包导入（版本化、校验后激活）、站点检索、同车次直达查询、停站详情、区间几何、导入记录。不含账号、保存、AI、换乘、票价、订单或管理后台。
 
@@ -49,7 +49,7 @@ $mvn='D:\test\RailFlow\output\tools\apache-maven-3.9.9\bin\mvn.cmd'
 & $mvn -o -Dmaven.repo.local=D:/test/RailFlow/output/.m2/repository `
        -f D:/test/RailFlow/src/backend/pom.xml package
 # 产物：src/backend/target/railflow-backend.jar（约 25.5 MB）
-& $mvn ... test      # 21 项单元测试：几何 9、累计时刻 4、CSV/字段 8
+& $mvn ... test      # 43 项单元测试：几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 14、已知源异常 8
 ```
 
 离线构建依赖 `output/.m2/repository` 中已有依赖；`mvn clean` 需要的插件未缓存，删产物请直接删 `target/` 下文件。
@@ -70,9 +70,13 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
   --railflow.import.version=gtfs-20261116-085531 `
   --railflow.import.expected-sha256=4D60E72512C4595B516A5E13BE41235C87620A1C39D38FD2310E1094A5D9666D
 
-# 3) 只读 API（默认 8080，可用 SERVER_PORT 覆盖）
+# 3) 只读 API + 同源前端（默认 8080，可用 SERVER_PORT 覆盖）
 & $java -jar $jar --spring.profiles.active=web
+# 前端目录缺省为工作目录下的 src/frontend；从其他目录启动时显式指定：
+#   --railflow.frontend.dir=D:/test/RailFlow/src/frontend
 ```
+
+`web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/mvp/**` 同源，保持 ES Modules 无构建。`schema`/`import` 仍为非 Web 进程，不挂载静态文件。
 
 stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP，`2` 输入或包校验失败，`3` 锁冲突，`4` 数据库/结构失败，`5` 其他运行失败。错误码另有 `PACKAGE_HASH_MISMATCH`、`PACKAGE_CONTENT_INVALID`、`DATASET_HASH_CONFLICT`、`SCHEMA_NOT_READY`、`IMPORT_IN_PROGRESS`、`IMPORT_INTERRUPTED`、`DATABASE_UNAVAILABLE`。
 
@@ -88,7 +92,7 @@ stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP
 - **完成流水的可追溯报告**：SUCCEEDED 与 NOOP 的 stdout JSON 与 `dataset_import_run.report_json` 都带 `validationPolicy:"MVP-C1.2"`、`sourceAnomalyManifestSha256`、非空 `warnings`（至少含“193 条/192 个车次、原值未修正”摘要）；`report_json` 另存 `knownSourceAnomalies` 完整 193 条（按 tripId 二进制序/stopSequence）。
 - **NOOP 审计**：同包重复导入不再直接返回空警告 NOOP，而是先分别核对固定 ZIP 与当前 active 库的异常集合，再追加一条携带新政策、清单与警告的 NOOP 流水；active 指针与业务行数不变，旧流水不覆写。
 
-`schema` 的结构校验：`CREATE TABLE IF NOT EXISTS` 会静默保留结构不同的既有表，因此迁移 1 只有在 **14 张表及必需列全部匹配** 时才登记 `schema_version`；否则输出 `SCHEMA_NOT_READY` 并列出缺失的表/列，不登记迁移成功、不覆盖未知表（见 §10）。
+`schema` 的结构校验：`CREATE TABLE IF NOT EXISTS` 会静默保留结构不同的既有表，因此迁移 1 只有在 **14 张表及必需列全部匹配** 时才登记 `schema_version`：InnoDB 引擎、列类型/长度/可空性、标识列 `utf8mb4_bin` 排序规则、所有字符列的 `utf8mb4` 字符集、主键、必需索引/唯一键，以及状态 CHECK 约束的**表达式**（同名但允许值集合不同也拒绝，比较前归一化字符集前缀、转义引号、反引号、大小写与空白）。否则输出 `SCHEMA_NOT_READY` 并列出缺失/不兼容项，不登记迁移成功、不覆盖未知表（见 §10）。
 
 ## 5. 只读 API
 
@@ -152,7 +156,7 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 | 已知源异常门禁（C1.2） | 首次导入：DB 异常集合 193 条/192 车次与清单一致后激活；SUCCEEDED 报告含 `validationPolicy=MVP-C1.2`、清单哈希、193 条清单与 2 条警告 |
 | NOOP 审计（C1.2） | dev 同包重导：run 8 为 NOOP、policy/清单/193 条/1 条警告齐全，指针=1、`shapes` 4,612,246、旧流水未覆写；历史 NOOP 流水 `warnings=[]` |
 | 两处 HTTP 警告 | `/context.dataset.warnings` 与 `/imports.items[].warnings` 均可见；旧流水返回 `[]` |
-| 单元测试 | 33 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 4、已知源异常 8） |
+| 单元测试 | 43 项通过（几何 9、累计时刻 4、CSV/字段 8、schema 结构校验 14、已知源异常 8） |
 
 ## 8. 已知源数据异常（MVP-C1.2 已裁决：原值保留 + 限定激活 + 公开警告）
 
@@ -163,21 +167,23 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 - 公开：`Dataset.warnings` 与 `ImportRun.warnings`；`/context` 与 `/imports` 可见。警告只表示“源时刻含已知异常”，不表示时刻可衔接或当前可售；几何 `READY` 仅表示源关联与区间边界匹配，不证明时刻正确。
 - 三个固定样例（G7179/G531/T297）均不在清单内，预期不变。11/19 界面在版本/来源区域就近显示提示，逐车次展示原始参考值。
 
-## 9. 未覆盖与 11/19 接入注意
+## 9. 未覆盖与接入注意
 
-- 未接前端、未加载真实高德底图、未核验真实铁路走向与站点贴合；几何端点为近似。
-- 前端接入点（源码本轮未改）：`src/frontend/api.js:62-63` 的空 `apiBase` 仍走夹具；`app.js:6-12/35-38` 用夹具建实体映射；`map.js:658` 已做 WGS84→GCJ-02（后端返回 WGS84，勿重复转换）；`map.js:874` 离线仍渲染 `lastView`，与“底图失败隐藏轨迹”的验收不一致。
+- 几何端点为 200 m 容差内的投影近似，`READY` 只表示源关联与区间边界匹配；真实铁路走向仍以真实底图逐段核对为准，不能把 `READY` 当作时刻正确或当前开行。
+- 11/19 已接前端与真实高德底图：`web` profile 同源挂载 `src/frontend`；`api.js` 默认 live、失败不静默回退夹具；`app.js` 启动读 `/context`；`map.js` 仍只做一次 WGS84→GCJ-02，底图失败时隐藏轨迹并保留文字结果。
 - 未做并发查询压力测试；命名锁只覆盖导入互斥。本轮无账号/属主逻辑，后续用户接口须另加 Session 与属主校验。
 - 凭据仅在本机私有目录；`output/`（含固定包、日志、探针脚本）与 `target/` 均被 Git 忽略，不进交付。
 
-## 10. 变更记录（16 号独立审核后修复，任务 17–21）
+## 10. 变更记录（16 号独立审核后修复，任务 17–21、C1.2、24、27、11/19 同源挂载）
 
 | 任务 | 修复 | 验证 |
 | --- | --- | --- |
-| 17 | `schema` 迁移后校验 14 张表的结构（`SchemaGuard`）：InnoDB 引擎、必需列的类型/长度/可空性/标识排序规则、主键列序、必需索引/唯一键、状态 CHECK 约束；不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表（允许兼容的额外列） | 单测 8 项；test 库「仅 unknown_column」与「同名列但 INT/MyISAM/无主键」两个反例均实测拒绝，恢复后幂等成功 |
+| 17 | `schema` 迁移后校验 14 张表的结构（`SchemaGuard`）：InnoDB 引擎、必需列的类型/长度/可空性/标识排序规则、主键列序、必需索引/唯一键、状态 CHECK 约束；不匹配则 `SCHEMA_NOT_READY`、不登记 `schema_version`、不覆盖未知表（允许兼容的额外列） | 单测（现与 25/27 合并为 14 项）；test 库「仅 unknown_column」与「同名列但 INT/MyISAM/无主键」两个反例均实测拒绝，恢复后幂等成功 |
 | 18 | 连接仍可用时的普通 SQL 失败写入 `FAILED`（含 `finished_at`/`error_code`），不再留假“导入中”；真断连只终止 attempt | test 库受控 SQL 故障注入：run/version 均为 FAILED，active 不变；恢复后重导成功 |
 | 19 | 站点/车次/停站/几何/导入记录的格式参数先校验，再解析版本与访问数据库；同站判断属业务条件，置于版本、覆盖日期与站点身份之后 | 未知版本+缺参/坏日期 422；未知版本+同站 404；超覆盖+同站 422 `DATE_OUTSIDE_COVERAGE`；未知站点+同站 404；有效输入同站 422 `SAME_STATION` |
 | 20 | `/imports` 默认 `limit` 由 20 改为 50，与 `/stations` 一致 | 缺省、1、100、101 边界实测 |
 | 21 | 九文件合计行数更正为 **4,778,140**（原 4,874,335 为文字加总错误，非漏导入）；并更正“warnings 在 `/imports` 可见”的错误说法 | 逐文件求和复算 |
 | C1.2 | 新增 `KnownSourceAnomalies`：classpath 清单（193 条/192 车次，哈希固定）+ 精确集合门禁；SUCCEEDED/NOOP 报告带 `validationPolicy`/清单哈希/完整清单/非空 warnings；NOOP 改为先审计固定 ZIP 与 active 库再追加流水；`Dataset`/`ImportRun` 新增 `warnings` | 单测 8 项；dev NOOP 审计与 test 首次导入实测；两处 HTTP 警告可见 |
 | 24 | `docs/design/fixtures/verify-frontend-fixtures.ps1` 在 PowerShell 7 下 `ConvertFrom-Json` 会把 ISO 时间转成 DateTime 丢失偏移；改为在支持时使用 `-DateKind String`，`Read-Date` 防御性保留 UTC 偏移，断言未放宽 | 5.1 复跑 PASS（`Runtime: PowerShell 5.1.26100.9818; JSON dates: runtime-default.`）；本机未安装 PowerShell 7，PS7 复跑待有该运行时的环境验证 |
+| 27 | 收敛两项“同名但不兼容”残留：① 状态 CHECK 不只比对约束名，改读 `information_schema.check_constraints.check_clause`，归一化字符集前缀/转义引号/反引号/大小写/空白后比较 `IN` 允许值集合（集合相等，顺序无关），非 `IN` 表达式按归一化文本比较；② 所有字符列校验 `character_set_name`（标识列另要求 `utf8mb4_bin`，`sha256` 为 `ascii`），不再只查标识列排序规则；同时同步运行说明的单测数（33→43） | 单测 14 项（新增同名窄集合、缺一个允许值、非 `IN` 表达式不符、非标识列 latin1、字符集归一化）；test 库隔离 `fix27_` 前缀表实测：正常结构 `SCHEMA_READY`/exit 0，窄集合与 `stop_name` latin1 均 `SCHEMA_NOT_READY`/exit 4 且 `schema_version` 0 行；dev/test 真实库 `SCHEMA_READY`、active 指针 1/5 不变 |
+| 11/19-01/02 | `web` profile 同源挂载 `src/frontend`（`WebStaticConfig`，`/` 转发 `index.html`，默认 `src/frontend`，可用 `--railflow.frontend.dir` 覆盖）；普通 Web 启动仍不建表/不导入 | `/`、`/index.html`、`/app.js` 200 且 `text/javascript`；页面与 `/api/mvp/**` 同源；schema/import 不挂载静态文件 |
