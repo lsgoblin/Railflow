@@ -27,7 +27,9 @@ $env:JAVA_HOME='C:\Program Files\Java\jdk-17'
 | 模式 | 触发 | 行为 |
 | --- | --- | --- |
 | live（默认） | 无 `?dev=1`，且 `config.dataMode` 未设为 `fixture` | 同源请求 `/api/mvp/**`；失败如实显示错误，**不静默回退夹具** |
-| fixture | `?dev=1` 或 `config.dataMode="fixture"` | 合成夹具，仅供界面检查；页面显示“开发夹具”标记与警告 |
+| fixture | `?dev=1`（优先）或 `config.dataMode="fixture"` | 合成夹具，仅供界面检查；页面显示“开发夹具”标记与警告 |
+
+`config.dataMode` 可选，缺省 live；`?dev=1` 始终强制 fixture，不受配置默认值影响。
 
 `config.apiBase` 仅用于跨源部署；同源部署留空。`config.local.js` 只放高德 Key/安全密钥，已被 `.gitignore` 忽略，不要提交。
 

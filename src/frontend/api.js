@@ -152,7 +152,8 @@ export function createApi() {
   const apiBase = config.apiBase ?? "";
   const explicitMode = config.dataMode === "fixture" || config.dataMode === "live" ? config.dataMode : null;
   const devFixture = new URLSearchParams(location.search).get("dev") === "1";
-  const mode = explicitMode ?? (devFixture ? "fixture" : "live");
+  // ?dev=1 是显式的开发夹具开关，必须优先于配置的默认 live；真实模式仍是缺省。
+  const mode = devFixture ? "fixture" : (explicitMode ?? "live");
   const synthetic = mode === "fixture";
   let scenarioKey = "complete";
 
