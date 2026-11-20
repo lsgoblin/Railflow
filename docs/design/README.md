@@ -1,6 +1,8 @@
 # 当前设计入口
 
-课程提交材料统一整理在 [course-delivery/](course-delivery/README.md)：作业 2 九类正文、六张设计图（PNG/SVG）、四张已实现 MVP 实拍与三张目标态原型，另附[交付物清单](course-delivery/delivery-checklist.md)用于逐项核对要求、缺项与冲突。内容按 2026-11-19 的实现与验收状态修订，独立复核通过前不表示已批准；任务进度仍在 tasks 维护，当前需求与前端规范保留在本目录作为设计依据。
+课程提交材料统一整理在 [course-delivery/](course-delivery/README.md)：作业 2 九类正文、六张设计图（PNG/SVG）、四张已实现 MVP 实拍与三张目标态原型，另附[交付物清单](course-delivery/delivery-checklist.md)用于逐项核对要求、缺项与冲突。内容按 2026-11-19 的实现与验收状态修订，已通过独立复核；任务进度仍在 tasks 维护，当前需求与前端规范保留在本目录作为设计依据。
+
+英文定稿见 [course-delivery-en/](course-delivery-en/README.md)：同一套九类产物与七张原型，六张图已用英文重制；两份目录内容一致，任选其一提交即可。
 
 当前实施范围见 [feature-list.md](feature-list.md#mvp)：2026-11-17 定稿的 MVP 只做固定 GTFS 整包导入与同车次区间轨迹（真实底图），AI、票价、保存与换乘后置；完整产品需求与课程稿保留，不因 MVP 收敛而删除。
 
