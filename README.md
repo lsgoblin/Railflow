@@ -16,7 +16,8 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 
 - 两站直达 MVP 包含固定 GTFS 整包导入、站点对直达车次查询与实际铁路区间轨迹。功能定义见 [功能清单](docs/design/feature-list.md)，设计口径见 [MVP 契约](docs/design/mvp-contract.md)。
 - 旧 `docs/design/`、`src/frontend/` 与后端初始化工程 `src/backend/` 已原样归档到 [archive/20261116/](archive/20261116/README.md)，不再作为新版默认实现依据。
-- 前端原型使用合成夹具和本机草稿；新版后端提供 schema/import/web 入口及导入、查询和几何服务。各项自测、审核缺陷与剩余范围以 [11/18 台账](tasks/20261118-tasks.md)和 [11/19 联调计划](tasks/20261119-tasks.md)为准，现有代码不代表 MVP 已通过审核。
+- 两站直达 MVP 已完成 11 月 19 日的独立审核和用户验收，记录为本机任务 `20261119-10`。后端提供 schema、import、web 三种运行入口，前端默认使用真实历史数据。见 [后端运行说明](src/backend/README.md)。
+- `/api/replay` 提供固定包全量城市目录和有序城市历史规划接口。地图自动组线与同城跨站衔接的功能及接口见 [城市行程历史回放](docs/design/city-replay.md)。
 - 历史 Part II 汇报材料保留在 `PPT-final/`，尚未按新定位更新。
 
 ## 目录与入口
@@ -26,12 +27,10 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 | [design-spec.md](docs/design/design-spec.md) | AI 多轮个性化/保存、实际铁路点亮、地图组线、历史时刻/票价规划与余票后置 |
 | [frontend-spec.md](docs/design/frontend-spec.md) | 地图参考图对应的前端设计规则、布局、视觉令牌、交互状态与验收 |
 | [mvp-contract.md](docs/design/mvp-contract.md) | 当前 MVP 的数据包、导入规则、HTTP/DTO、错误码与几何验收约定 |
-| [前端历史交接](handoff/20261116-22-frontend.md) | 模块/store、错误/SDK 契约、设备矩阵与合成夹具引用；后续实现范围以台账为准 |
+| [前端运行说明](src/frontend/README.md) | 统一行程主页的启动与操作 |
 | [archive/20261116/](archive/20261116/README.md) | 旧设计、图集、截图、前端与后端初始化工程；含历史运行说明 |
 | [docs/](docs/README.md) | 初始材料、当前设计与历史材料入口 |
 | [src/](src/README.md) | 当前源码入口；前端运行见其目录 README |
-| [tasks/](tasks/README.md) | 唯一任务规划入口与每日台账 |
-| [handoff/](handoff/README.md) | 决策、检索、开发、审核的历史交接与原管理记录快照 |
 | [AGENTS.md](AGENTS.md) | 智能体协作准则 |
 | [PPT-final/](PPT-final/) | 旧版汇报成品 |
 
@@ -39,7 +38,7 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 
 技术栈为 Java 17、Spring Boot 3、MyBatis、MySQL 8 和原生 ES Modules，前端直接运行。底图使用高德 JS API 2.0，普通地点查询使用独立的高德 Web 服务 v3。部署时按账号核对服务权限和配额。
 
-按决策、search（检索）、开发、review 四类职责协作；后续开发须按确认后的需求和契约推进，旧购票任务不直接沿用。任务与状态见 [tasks/](tasks/README.md)，接续材料见 [handoff/](handoff/README.md)。
+协作职责见 [AGENTS.md](AGENTS.md)。本机工程清单、任务状态和交接分别保存在 `docs/step/`、`tasks/` 和 `handoff/`。
 
 ## 历史工程运行
 

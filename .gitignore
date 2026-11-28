@@ -26,7 +26,8 @@ target/
 # Local working notes
 /Notes/
 
-# Process records kept local only (task ledger, role handoffs)
+# Process records kept local only (engineering checklists, task ledger, role handoffs)
+/docs/step/
 /tasks/
 /handoff/
 
