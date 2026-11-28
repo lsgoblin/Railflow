@@ -74,8 +74,9 @@ export function mergeIntent(current, intent, resolvePlace) {
     const pending = draft.pendingStops.find((item) => item.key === key || item.place === update.place);
     draft.pendingStops = draft.pendingStops.filter((item) => item.key !== key && item.place !== update.place);
     if (update.action === "CLEAR") continue;
-    const change = update.action === "STOP" && pending ? {
-      ...update, stayDays: update.stayDays ?? pending.stayDays,
+    const change = pending && update.action !== "REMOVE" ? {
+      ...update,
+      stayDays: update.action === "STOP" ? update.stayDays ?? pending.stayDays : update.stayDays,
       position: update.position ?? pending.position, relativeTo: update.position ? update.relativeTo : pending.relativeTo,
     } : update;
     const matches = draft.stops.filter((stop) => stop.city.cityId === key);
