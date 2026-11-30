@@ -78,7 +78,7 @@ class CsvAndFieldTest {
 
     @Test
     void escapesLikeWildcardsLiterally() {
-        assertEquals("100!%!%", com.railflow.web.Params.escapeLike("100%%"));
-        assertEquals("a!_b!!c", com.railflow.web.Params.escapeLike("a_b!c"));
+        assertEquals("100!%!%", com.railflow.common.Params.escapeLike("100%%"));
+        assertEquals("a!_b!!c", com.railflow.common.Params.escapeLike("a_b!c"));
     }
 }

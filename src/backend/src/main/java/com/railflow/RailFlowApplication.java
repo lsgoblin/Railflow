@@ -12,7 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * performs the one-off fixed GTFS import, {@code web} serves the read-only /api/mvp API.
  */
 @SpringBootApplication
-@MapperScan("com.railflow.web.mapper")
+@MapperScan("com.railflow.rail.mapper")
 public class RailFlowApplication {
 
     public static void main(String[] args) {

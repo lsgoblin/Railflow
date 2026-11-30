@@ -12,11 +12,14 @@ src/backend/
 └── src/main/
     ├── java/com/railflow/
     │   ├── RailFlowApplication.java
-    │   ├── common/                # 统一错误体与错误码（契约 §8）
+    │   ├── common/                # 参数校验、统一错误体与错误码（契约 §8）
     │   ├── importer/              # CSV 解析、固定包校验、导入、命名锁、CLI 错误码
     │   ├── cli/                   # schema / import 两个一次性命令
     │   ├── geometry/              # 顺序投影与区间裁剪算法（契约 §7）
-    │   └── web/                   # 只读 API、DTO、MyBatis mapper、参数校验
+    │   ├── rail/                  # 铁路基础查询、日期回放、区间几何服务及 DTO、Mapper、查询行
+    │   ├── places/                # 高德普通地点查询
+    │   ├── ai/                    # AI 意图解析
+    │   └── web/                   # 静态资源配置与 JSON 字符集过滤器
     └── resources/
         ├── application.yml / application-{schema,import,web}.yml
         ├── db/migration/V1__mvp_schema.sql   # 迁移 1，14 张表
