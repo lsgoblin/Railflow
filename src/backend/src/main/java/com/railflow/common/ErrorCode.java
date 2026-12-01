@@ -35,6 +35,8 @@ public enum ErrorCode {
 
     AI_NOT_CONFIGURED(HttpStatus.SERVICE_UNAVAILABLE, "AI 助手尚未配置"),
     AI_LOCAL_ONLY(HttpStatus.FORBIDDEN, "AI 助手当前仅供本机访问"),
+    AI_TOOL_NOT_ALLOWED(HttpStatus.FORBIDDEN, "本轮未授权该工具调用"),
+    AI_ITINERARY_VERSION_MISMATCH(HttpStatus.CONFLICT, "行程版本已变化"),
     AI_BUSY(HttpStatus.TOO_MANY_REQUESTS, "AI 助手正在处理其他请求，请稍后重试"),
     AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 请求超时，请重试"),
     AI_INVALID_RESPONSE(HttpStatus.UNPROCESSABLE_ENTITY, "AI 未返回完整有效的行程条件，请重试"),

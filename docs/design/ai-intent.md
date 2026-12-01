@@ -22,6 +22,26 @@
 
 服务端校验工具名称、参数、操作范围及当前行程版本后执行，回传下一步决策所需的业务字段。业务工具返回的字段作为事实数据使用。联调可按回合核对实际工具、调用顺序、查询区间或日期、结果类别及终止原因。认证信息和工具凭据留在服务端。
 
+#### 铁路工具执行与回执
+
+服务端在有权执行的同一回合内创建 `AiRailTools.Turn`，绑定 `requestId`、起始 `itineraryVersion`、`operation`、`boundary`、固定 `datasetVersion` 与已批准的目录查询词。目录仅执行已批准的查询，返回现有目录条目及稳定标识。可执行铁路工具的操作为 `CREATE`、`MODIFY`、`QUERY` 和 `COMPARE`，后两项要求 `QUERY_ONLY`。铁路工具读取公共历史数据。后续 HTTP 接入由回合入口继续校验现有访问边界，涉及用户行程时校验 Session 和属主。授权、当前版本及回合状态来自服务端持有的上下文。
+
+地点消歧后，回合服务用已确认的条件调用 `authorizeRail`，一次绑定首查和从有效意图继承或更新后的备选范围。备选每组只可覆盖绝对出发日、起点和终点，每个地点先解析为城市 ID 和可选站码。`plan(0)` 执行首查，`plan(1)` 等索引按已授权的备选顺序执行。出发日变化以同样的自然日偏移推进参考日，沿用 D0/R0 关系。未放宽的条件沿用首查。备选要求 `continueWhen=NO_MATCH`，且上一笔已实际执行的铁路查询结果为 `NO_MATCH`。查询目录、模型的判断和服务失败均不能触发备选。
+
+| 回执字段 | 含义 |
+| --- | --- |
+| `requestId`、`itineraryVersion`、`operation`、`boundary` | 本轮请求、起始行程版本及操作边界。回执自身不会写入行程。 |
+| `datasetVersion`、`planVersion` | 目录、时刻与轨迹使用的历史数据版本。含已匹配区间的候选获得服务端生成的方案标识，完整方案和诊断用前缀各自独立标识。无匹配区间时方案标识为空。 |
+| `outcome`、`errorCode`、`failedLeg` | 结果类别、可空的业务错误码，以及受影响区间的零起始索引、起终城市和原因。 |
+| `departureDate`、`referenceDate`、`plan` | 实际查询的出发日、参考日及现有铁路规划 DTO。车次、实际到发站、发到时刻、换乘及参考服务日来自该 DTO。 |
+| `matches`、`geometries` | 目录匹配项或按已选车次区间获取的轨迹事实。轨迹按区间关联车次、参考服务日、站码及上下车序号。 |
+| `calls` | 同一回合从 1 起记录实际发生的 `DIRECTORY_LOOKUP`、`RAIL_PLAN` 和 `RAIL_GEOMETRY`，携带结果类别、目录词、铁路查询入参或轨迹区间。仅记录已派发的调用。 |
+
+- 目录返回 `UNIQUE_MATCH`、`AMBIGUOUS` 或 `NO_MATCH`。铁路返回 `COMPLETE`、`NO_MATCH`、`UNCONNECTABLE`、`PARTIAL`、`DATE_OUTSIDE_COVERAGE`、`INVALID_ARGUMENT`、`SERVICE_FAILURE`、`TIMEOUT` 或 `GEOMETRY_MISSING`。
+- `UNCONNECTABLE` 表示存在可核对的候选但时刻或换乘条件阻断衔接。首段无已验证路线时，工具用同一时刻快照诊断是否存在到站当日起的候选接续链。诊断候选不进入行程。后续段未接上时以 `PARTIAL` 保留前缀，并按失败区间记 `UNCONNECTABLE`；后续日期越界用 `DATE_OUTSIDE_COVERAGE` 保留前缀。整条车次方案可用而轨迹不可用时，回执为 `GEOMETRY_MISSING`，保留车次及已取得的轨迹和缺失原因。
+- 前缀轨迹出错时，保留顶层铁路类别 `PARTIAL` 或 `DATE_OUTSIDE_COVERAGE`，轨迹故障和错误码写入对应的 `geometries` 项和 `calls` 项。铁路全程有解时依轨迹结果区分 `COMPLETE`、`GEOMETRY_MISSING`、`TIMEOUT` 和 `SERVICE_FAILURE`。
+- 回合入口向工具传入当前版本读取、取消与截止检查，以及派发前预算钩子。目录、铁路和规划派生的轨迹分别按实际派发计数，并使用同一回合的截止检查。预算钩子返回后重新核对回合，已失效的调用停止派发。应用后浏览器加载地图图层属于页面操作。工具的 `TIMEOUT` 表示服务本身超时，取消与回合预算由调用方保留各自的终止原因。工具在调用返回后检查回合状态，已取消、已超回合时限或已改版时不返回可应用的回执。同步服务已经派发的工作可能继续至返回。应用入口仍须在写入前核对请求标识、最新版本及明确的修改授权，并只接受完整的 `COMPLETE` 方案。
+
 ### 继续、停止与应用
 
 - 规划师依据业务回执选择继续调用、补问、解释、预览、应用或结束。替代方案要保留用户未放宽的条件，范围不足时询问用户。

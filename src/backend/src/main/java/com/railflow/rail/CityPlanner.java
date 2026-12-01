@@ -38,6 +38,14 @@ public class CityPlanner {
     }
 
     public Plan plan(Request request) {
+        return plan(request, false).plan();
+    }
+
+    DetailedPlan planForTool(Request request) {
+        return plan(request, true);
+    }
+
+    private DetailedPlan plan(Request request, boolean diagnoseConnection) {
         if (request == null || request.nodes() == null || request.nodes().size() < 2) {
             throw invalid("行程至少需要两个城市节点");
         }
@@ -73,9 +81,16 @@ public class CityPlanner {
                     node.departureStopId() == null ? null : departures.get(0), stay), arrivals, departures));
         }
         long offset = ChronoUnit.DAYS.between(reference, departure);
-        var search = new Search(timetable.load(dataset.id), nodes, dataset.coverageEnd,
-                minimumTransfer * 60L, directory.stopCodesByGroup(), CrossStationTransfers.load(resolved, directory));
+        var schedule = timetable.load(dataset.id);
+        var groups = directory.stopCodesByGroup();
+        var crossStation = CrossStationTransfers.load(resolved, directory);
+        var search = new Search(schedule, nodes, dataset.coverageEnd, minimumTransfer * 60L, groups, crossStation);
         Attempt attempt = search.from(0, reference);
+        // Diagnostic only: an onward chain from the arrival day can prove that connections blocked this query.
+        boolean blockedConnection = diagnoseConnection && NO_ROUTE.equals(attempt.reason())
+                && attempt.paths().isEmpty()
+                && new Search(schedule, nodes.subList(0, 2), dataset.coverageEnd, 0, groups, crossStation, true)
+                        .from(0, reference).reason() == null;
         List<Leg> legs = new ArrayList<>();
         for (int i = 0; i < attempt.paths().size(); i++) {
             Path path = attempt.paths().get(i);
@@ -98,8 +113,8 @@ public class CityPlanner {
             legs.add(new Leg(i, nodes.get(i).node().cityId(), nodes.get(i + 1).node().cityId(),
                     connections.size(), List.copyOf(trains), List.copyOf(connections)));
         }
-        return new Plan(version, departure, reference, offset, nodes.stream().map(Visit::node).toList(),
-                List.copyOf(legs), attempt.failureIndex(), attempt.reason());
+        return new DetailedPlan(new Plan(version, departure, reference, offset, nodes.stream().map(Visit::node).toList(),
+                List.copyOf(legs), attempt.failureIndex(), attempt.reason()), blockedConnection);
     }
 
     private static List<String> candidates(CityCatalog.CityDetail city, String requested) {
@@ -138,17 +153,25 @@ public class CityPlanner {
         private final long transferSeconds;
         private final Map<String, List<String>> codesByGroup;
         private final Map<String, Map<String, Integer>> crossStationSeconds;
+        private final boolean probeConnections;
         private final Map<String, String> groupsByCode = new HashMap<>();
         private final Map<Step, Attempt> memo = new HashMap<>();
 
         Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
                Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds) {
+            this(schedule, nodes, coverageEnd, transferSeconds, codesByGroup, crossStationSeconds, false);
+        }
+
+        private Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
+                       Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds,
+                       boolean probeConnections) {
             this.schedule = schedule;
             this.nodes = nodes;
             this.coverageEnd = coverageEnd;
             this.transferSeconds = transferSeconds;
             this.codesByGroup = codesByGroup;
             this.crossStationSeconds = crossStationSeconds;
+            this.probeConnections = probeConnections;
             codesByGroup.forEach((group, codes) -> {
                 if (codes.size() > 1) {
                     codes.forEach(code -> groupsByCode.put(code, group));
@@ -219,13 +242,16 @@ public class CityPlanner {
                     for (var entry : current.entrySet()) {
                         Trace previous = entry.getValue();
                         TransferPoint point = entry.getKey();
-                        long earliest = previous.ride().arrival() + transferSeconds;
+                        long arrival = previous.ride().arrival();
+                        long earliest = probeConnections
+                                ? RailTimetable.midnight(RailTimetable.day(arrival)) : arrival + transferSeconds;
                         for (String stop : codesByGroup.getOrDefault(point.group(), List.of(point.group()))) {
                             scan(stop, previous, earliest, destination.lastArrival() + 1, destination, options, frontier);
                         }
                         if (point.crossStationArrival() != null) {
                             for (var cross : crossStationSeconds.get(point.crossStationArrival()).entrySet()) {
-                                scan(cross.getKey(), previous, earliest + cross.getValue(),
+                                long crossEarliest = probeConnections ? earliest : earliest + cross.getValue();
+                                scan(cross.getKey(), previous, crossEarliest,
                                         destination.lastArrival() + 1, destination, options, frontier);
                             }
                         }
@@ -407,5 +433,8 @@ public class CityPlanner {
 
     public record Plan(String datasetVersion, LocalDate departureDate, LocalDate referenceDate, long dateOffsetDays,
                        List<Node> nodes, List<Leg> legs, Integer failedLegIndex, String emptyReason) {
+    }
+
+    record DetailedPlan(Plan plan, boolean blockedConnection) {
     }
 }
