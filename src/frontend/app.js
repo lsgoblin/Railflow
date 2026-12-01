@@ -53,6 +53,7 @@ let appliedSuggestion;
 let routeVersion = 0;
 let departureEdited = false;
 let lastUnanswered;
+const AI_NEEDS_INPUT = Symbol("aiNeedsInput");
 
 const coordinate = ({ longitude, latitude }) => [longitude, latitude];
 const cityLabel = ({ name, administration }) => name === administration ? name : `${name} · ${administration}`;
@@ -755,6 +756,7 @@ function routeAiIntent(intent) {
     : intent.operation === "COMPARE" ? "铁路方案比较暂未接入。"
       : "铁路查询预览暂未接入。";
   addAiMessage("assistant", [suggestion, reply].filter(Boolean).join("\n"));
+  return missing.length ? AI_NEEDS_INPUT : undefined;
 }
 
 async function previewAiDraft(draft, turn) {
@@ -814,6 +816,7 @@ async function runAi(message, acceptedDraft) {
   const inputValue = aiInput.value;
   let draft = acceptedDraft;
   let turn;
+  let needsInput = false;
   const retry = () => {
     if (aiTurn !== turn) return;
     const edited = aiInput.value.trim();
@@ -852,13 +855,17 @@ async function runAi(message, acceptedDraft) {
       if (!current()) return;
       const intent = requireAiResponse(response);
       draft = routeAiIntent(intent);
+      if (draft === AI_NEEDS_INPUT) {
+        needsInput = true;
+        draft = undefined;
+      }
     }
     const candidate = draft ? await previewAiDraft(draft, turn) : null;
     if (!current()) return;
     if (candidate) applyAiDraft(draft, candidate);
     if (message && aiInput.value === inputValue) aiInput.value = "";
     lastUnanswered = undefined;
-    if (draft && !candidate) turn.needsInput();
+    if (needsInput || (draft && !candidate)) turn.needsInput();
     else turn.complete();
   } catch (error) {
     if (turn.state.status !== "processing" || !current()) return;
