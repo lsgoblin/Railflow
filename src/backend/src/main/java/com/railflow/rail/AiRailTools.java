@@ -142,15 +142,27 @@ public class AiRailTools {
             return receipt(outcome, result.errorCode(), null, null, null, matches, List.of(), null);
         }
 
-        /** Index 0 is the primary query. The server constructs each later query from one authorized group. */
-        public synchronized Receipt plan(int index) {
+        /** Count of distinct bound requests, including the primary. Eligibility is checked per dispatch. */
+        public synchronized int authorizedRailQueryCount() {
+            requireRailOperation();
+            requireCurrent();
+            return authorizedPlans.size();
+        }
+
+        /** Read the immutable request for the next eligible dispatch without spending budget or advancing. */
+        public synchronized Request railRequestForDispatch(int index) {
             requireRailOperation();
             requireCurrent();
             if (index < 0 || index != nextPlan || index >= authorizedPlans.size()
                     || (index > 0 && lastPlanOutcome != Outcome.NO_MATCH)) {
                 throw denied();
             }
-            Request query = authorizedPlans.get(index);
+            return authorizedPlans.get(index);
+        }
+
+        /** Index 0 is the primary query. The server constructs each later query from one authorized group. */
+        public synchronized Receipt plan(int index) {
+            Request query = railRequestForDispatch(index);
             prepareDispatch(Tool.RAIL_PLAN);
             nextPlan++;
             var result = execute(() -> planner.planForTool(query));
