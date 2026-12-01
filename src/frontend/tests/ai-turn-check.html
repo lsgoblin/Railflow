@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow AI 回合验收夹具</title>
+<h1>AI 回合验收夹具</h1>
+<pre id="result" role="status">正在运行…</pre>
+<iframe title="RailFlow 固定数据页面" width="100%" height="650"></iframe>
+<script type="module">
+import { createAiTurn, requireAiResponse } from "../ai-turn.js";
+
+const output = document.querySelector("#result");
+const frame = document.querySelector("iframe");
+const base = new URL("../", location.href);
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function check(value, label) {
+  if (!value) throw new Error(label);
+}
+async function waitFor(test, label) {
+  const end = performance.now() + 3500;
+  while (!test()) {
+    if (performance.now() >= end) throw new Error(label);
+    await delay(10);
+  }
+}
+
+const date = "2026-11-16";
+const dataset = { version: "test-ai-turn", coverageStart: "2026-11-01", coverageEnd: "2026-11-30" };
+const cities = ["北京", "天津", "南京"].map((name, i) => ({
+  cityId: `city-${i}`, name, stationCount: 1, longitude: 116 + i, latitude: 36 - i,
+}));
+const stations = cities.map((city, i) => ({ cityId: city.cityId, station: {
+  stopId: `STOP-${i}`, stopName: `${city.name}站`, longitude: city.longitude, latitude: city.latitude,
+} }));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const train = (from, to, name) => ({
+  fromStation: from, toStation: to, referenceServiceDate: date,
+  departureDateTime: `${date}T08:00:00`, arrivalDateTime: `${date}T10:00:00`,
+  trip: { tripId: name, trainName: name, from, to, boardSequence: 1, alightSequence: 2 },
+});
+const firstLeg = { index: 0, trains: [train(stations[0].station, stations[1].station, "G100")] };
+let mode;
+let pending;
+let railCalls = 0;
+let clears = 0;
+window.fixtureTimeout = (ms) => {
+  if (mode === "budget" && ms === 75000) return 100;
+  if ((mode === "header-timeout" || mode === "body-timeout") && ms === 10000) return 100;
+  return ms;
+};
+window.fixtureFetch = (url, options) => {
+  const { pathname } = new URL(url, location.href);
+  if (pathname === "/api/mvp/context") return json({ dataset, defaultReferenceServiceDate: date });
+  if (pathname === "/api/replay/cities") return json({ items: cities });
+  if (pathname === "/api/replay/stations") return json({ items: stations });
+  if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
+  if (pathname.endsWith("/geometry")) return json({ status: "READY", points: [[116, 36], [117, 35]] });
+  if (pathname === "/api/ai/intent") {
+    if (mode === "timeout") return json({ error: { code: "AI_TIMEOUT" } }, 504);
+    if (mode === "error") return json({ error: { code: "AI_UNAVAILABLE" } }, 502);
+    return json({ origin: "北京", destination: mode === "input" ? null : mode === "initial" ? "天津" : "南京",
+      stops: [{ place: "天津", action: ["connection", "partial"].includes(mode) ? "STOP" : "REMOVE", stayDays: 1 }],
+      departureDate: date, referenceDate: mode === "date" ? "2026-12-01" : date, minimumTransferMinutes: 30 });
+  }
+  if (pathname === "/api/replay/plans") {
+    railCalls++;
+    const { nodes } = JSON.parse(options.body);
+    const plan = { datasetVersion: dataset.version, nodes, legs: [firstLeg] };
+    if (mode === "no-match") return json({ ...plan, legs: [], emptyReason: "NO_ROUTE", failedLegIndex: 0 });
+    if (mode === "connection") return json({ ...plan, emptyReason: "NO_ROUTE", failedLegIndex: 1 });
+    if (mode === "partial") return json(plan);
+    if (mode === "header-timeout") return new Promise((_, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+    if (mode === "body-timeout") return new Response(new ReadableStream({
+      start(controller) {
+        options.signal.addEventListener("abort", () => controller.error(options.signal.reason), { once: true });
+      },
+    }));
+    if (mode === "slow" || mode === "budget") return new Promise((resolve) => {
+      pending = () => { clears++; resolve(json({ ...plan, legs: [{ ...firstLeg,
+        trains: [train(stations[0].station, stations[2].station, "G999")] }] })); };
+      options.signal.addEventListener("abort", () => { clears++; }, { once: true });
+    });
+    return json(plan);
+  }
+  throw new Error(`Unexpected path: ${pathname}`);
+};
+
+try {
+  const turn = createAiTurn({ id: 1, routeVersion: 0 });
+  let dispatched = 0;
+  for (let index = 0; index < 6; index++) await turn.call("rail", () => ++dispatched);
+  check(dispatched === 6 && turn.state.status === "processing", "第六次应实际执行");
+  await turn.call("rail", () => ++dispatched).catch(() => {});
+  check(dispatched === 6 && turn.state.calls === 6 && turn.state.reason === "call_budget", "第七次应在发送前拒绝");
+  for (const end of ["user_cancelled", "time_budget"]) {
+    const deadline = end === "time_budget";
+    const stopped = createAiTurn({
+      id: end, routeVersion: 0, limits: { maxCalls: 6, timeoutMs: 5000 },
+      onChange(state) {
+        if (state.status !== "processing") return;
+        if (!deadline) {
+          stopped.cancel();
+          return;
+        }
+        // Advance the monotonic clock at the same point as a long synchronous listener.
+        Object.defineProperty(performance, "now", { configurable: true, value: () => Infinity });
+      },
+    });
+    try {
+      let actual = 0;
+      await stopped.call("rail", () => ++actual).catch(() => {});
+      check(actual === 0 && stopped.state.calls === 0 && stopped.state.reason === end,
+        "派发前取消或过期的调用不计数");
+    } finally {
+      if (deadline) delete performance.now;
+      stopped.cancel();
+    }
+  }
+  const timed = createAiTurn({ id: 2, routeVersion: 0, limits: { maxCalls: 6, timeoutMs: 40 } });
+  await timed.call("rail", () => new Promise(() => {})).catch(() => {});
+  check(timed.signal.aborted && timed.state.reason === "time_budget", "轮次超时应终止忽略取消的调用");
+  try {
+    requireAiResponse({ ok: false, error: { code: "REQUEST_TIMEOUT" } });
+    throw new Error("服务超时应抛出错误");
+  } catch (error) {
+    check(error.reason === "service_timeout", "服务超时应独立分类");
+  }
+
+  const html = await (await fetch(new URL("index.html", base))).text();
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}"><script>
+    fetch = parent.fixtureFetch;
+    const nativeSetTimeout = setTimeout.bind(window);
+    setTimeout = (callback, ms, ...args) => nativeSetTimeout(callback, parent.fixtureTimeout(ms), ...args);
+  <\/script>`);
+  const ui = (selector) => frame.contentDocument.querySelector(selector);
+  await waitFor(() => ui("#ai-tab"), "页面加载");
+  ui("#ai-tab").click();
+  function send(text, nextMode) {
+    mode = nextMode;
+    ui("#ai-input").value = text;
+    ui("#ai-input").dispatchEvent(new Event("input"));
+    check(!ui("#ai-send").disabled, "发送应可用");
+    ui("#ai-send").click();
+  }
+  const state = () => ui("#ai-status").dataset.state;
+  const reason = () => ui("#ai-status").dataset.reason;
+  const statusText = () => ui("#ai-status").textContent;
+  const route = () => ui("#replay-results").textContent;
+  await waitFor(() => ui("#dataset-summary").textContent.includes(dataset.version), "固定数据加载");
+  ui("#ai-input").value = "规划";
+  await waitFor(() => {
+    ui("#ai-input").dispatchEvent(new Event("input"));
+    return !ui("#ai-send").disabled;
+  }, "目录加载");
+  send("缺少目的地", "input");
+  await waitFor(() => state() === "needs_input", "待补充状态");
+  send("去天津", "initial");
+  await waitFor(() => state() === "completed" && route().includes("铁路轨迹可用"), "完整方案与轨迹");
+  const original = route();
+  for (const [fixture, code, text] of [["no-match", "no_match", "未找到可行车次"],
+    ["connection", "no_connection", "无法衔接"], ["partial", "partial_result", "仅返回部分结果"],
+    ["date", "date_outside_coverage", "超出数据范围"], ["timeout", "service_timeout", "超时"],
+    ["header-timeout", "service_timeout", "请求超时"], ["body-timeout", "service_timeout", "请求超时"],
+    ["error", "service_error", "服务暂不可用"]]) {
+    const before = railCalls;
+    send(fixture, fixture);
+    await waitFor(() => state() === "failed", `失败状态 ${fixture}`);
+    check(reason() === code && statusText().includes(text) && route() === original && ui("#ai-input").value === fixture,
+      `保留现有行程与输入 ${fixture}`);
+    check(!ui("#ai-recovery").hidden && ui("#ai-recovery").querySelectorAll("button").length === 2, "失败后的恢复操作");
+    if (fixture === "date") check(railCalls === before, "覆盖外日期无需派发铁路查询");
+  }
+  send("更换目的地", "slow");
+  await waitFor(() => pending && statusText().includes("匹配"), "处理中及铁路请求");
+  check(!ui("#ai-cancel").hidden, "处理中可取消");
+  ui("#ai-cancel").click();
+  check(state() === "cancelled" && reason() === "user_cancelled" && statusText().includes("已取消"), "立即取消");
+  pending();
+  await delay(20);
+  check(clears === 2 && route() === original && ui("#ai-input").value === "更换目的地", "取消信号与迟到响应隔离");
+  const [retry, manual] = ui("#ai-recovery").querySelectorAll("button");
+  manual.click();
+  check(ui("#route-tab").getAttribute("aria-selected") === "true", "手动编辑可用");
+  ui("#ai-tab").click();
+  pending = null;
+  retry.click();
+  await waitFor(() => pending, "重试启动新回合");
+  ui("#transfer-minutes").value = "30";
+  ui("#transfer-minutes").dispatchEvent(new Event("input"));
+  check(state() === "cancelled" && reason() === "route_changed" && statusText().includes("手动修改"), "手动改线终止旧回合");
+  send("仍去天津", "initial");
+  await waitFor(() => state() === "completed", "手动修改后新回合可完成");
+  pending();
+  await delay(20);
+  check(clears === 4 && state() === "completed" && route().includes("G100") && !route().includes("G999"),
+    "旧回执不可改写新回合状态或行程");
+  send("检查回合期限", "budget");
+  await waitFor(() => state() === "failed", "页面预算耗尽状态");
+  check(reason() === "time_budget" && statusText().includes("时间上限") && route().includes("G100") &&
+    ui("#ai-input").value === "检查回合期限", "预算耗尽独立呈现并保留行程和输入");
+  output.textContent = "通过：回合预算、五种状态、六类失败、重试、手动编辑和迟到回执隔离。";
+} catch (error) {
+  output.textContent = `失败：${error.message}`;
+  throw error;
+}
+</script>
+</html>
