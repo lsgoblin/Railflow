@@ -193,7 +193,11 @@ export function createApi({ live = false } = {}) {
         credentials: "same-origin",
         signal,
       });
-      const payload = await response.json().catch(() => null);
+      const payload = await response.json().catch((error) => {
+        if (!(error instanceof SyntaxError)) throw error;
+        return null;
+      });
+      signal.throwIfAborted();
       if (!response.ok) {
         throw {
           httpStatus: response.status,
