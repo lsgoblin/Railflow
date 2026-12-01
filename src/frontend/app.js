@@ -710,12 +710,12 @@ function routeAiIntent(intent) {
     case "MODIFY":
       break;
     default:
-      throw new Error("AI 未返回可识别的回合类型，请重试。");
+      throw new AiTurnError("service_error", "AI 未返回可识别的回合类型，请重试。");
   }
 
   const queryOnly = intent.operation === "QUERY" || intent.operation === "COMPARE";
   if (intent.boundary !== (queryOnly ? "QUERY_ONLY" : "ITINERARY_CHANGE")) {
-    throw new Error("AI 未返回与回合类型一致的操作范围，请重试。");
+    throw new AiTurnError("service_error", "AI 未返回与回合类型一致的操作范围，请重试。");
   }
   if (!queryOnly && aiQueryDraft && !isConditionalAiDraft(intent) && !intent.stops.length && [
     intent.origin, intent.destination, intent.region, intent.departureDate,
