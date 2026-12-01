@@ -57,7 +57,7 @@ window.fixtureFetch = (url, options) => {
   if (pathname === "/api/ai/intent") {
     if (mode === "timeout") return json({ error: { code: "AI_TIMEOUT" } }, 504);
     if (mode === "error") return json({ error: { code: "AI_UNAVAILABLE" } }, 502);
-    return json({ origin: "北京", destination: mode === "input" ? null : mode === "initial" ? "天津" : "南京",
+    return json({ operation: "CREATE", boundary: "ITINERARY_CHANGE", origin: "北京", destination: mode === "input" ? null : mode === "initial" ? "天津" : "南京",
       stops: [{ place: "天津", action: ["connection", "partial"].includes(mode) ? "STOP" : "REMOVE", stayDays: 1 }],
       departureDate: date, referenceDate: mode === "date" ? "2026-12-01" : date, minimumTransferMinutes: 30 });
   }
