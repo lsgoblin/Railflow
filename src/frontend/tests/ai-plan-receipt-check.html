@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow AI 方案回执验收夹具</title>
+<h1>AI 方案回执验收夹具</h1>
+<p role="status">正在运行…</p>
+<script type="module">
+import { createAiTurn } from "../ai-turn.js";
+import { createAiPlanApplication, verifyAiPlanReceipt } from "../ai-plan-receipt.js";
+
+const datasetVersion = "fixture";
+const date = "2026-11-16";
+const request = { datasetVersion, referenceDate: date, departureDate: date, minimumTransferMinutes: 30,
+  nodes: [{ cityId: "b", departureStopId: "BJP" }, { cityId: "t" }] };
+const from = { stopId: "BJP", stopName: "北京站", longitude: 116, latitude: 39 };
+const to = { stopId: "TJP", stopName: "天津站", longitude: 117, latitude: 39 };
+const segment = { legIndex: 0, tripId: "1", referenceServiceDate: date,
+  fromStopId: "BJP", toStopId: "TJP", boardSequence: 1, alightSequence: 2 };
+const geometry = { ...segment, datasetVersion, status: "READY", coordinateSystem: "WGS84", points: [[116, 39], [117, 39]] };
+const plan = { ...request, nodes: request.nodes.map((node) => ({ ...node, stayDays: 0 })), legs: [{
+  index: 0, fromCityId: "b", toCityId: "t", connections: [], trains: [{
+    referenceServiceDate: date, departureDateTime: `${date}T08:00:00`, arrivalDateTime: `${date}T09:00:00`,
+    fromCityId: "b", toCityId: "t", fromStation: from, toStation: to, trip: { ...segment, trainName: "G2", from, to },
+  }],
+}] };
+let routeVersion = 1;
+let activeDataset = datasetVersion;
+let turn;
+let applied = 0;
+let page = { route: "old", map: "old", reply: "old" };
+const accept = createAiPlanApplication({
+  getCurrentTurn: () => turn,
+  getRouteVersion: () => routeVersion,
+  getDatasetVersion: () => activeDataset,
+  apply(candidate) {
+    applied++;
+    routeVersion++;
+    page = { route: candidate.plan, map: candidate.geometry.get("0-0"), reply: candidate.planVersion };
+  },
+});
+function next() {
+  turn?.cancel();
+  turn = createAiTurn({ id: crypto.randomUUID(), routeVersion });
+  return turn;
+}
+function input(operation, boundary) {
+  return { turn, request, authorization: { operation, boundary }, receipt: {
+    outcome: "COMPLETE", requestId: turn.state.id, itineraryVersion: turn.state.routeVersion, operation, boundary,
+    datasetVersion, planVersion: "server-plan-version", departureDate: date, referenceDate: date,
+    geometries: [{ outcome: "COMPLETE", segment, geometry }], plan,
+    calls: [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: request }],
+  } };
+}
+function check(result, message) {
+  if (!result) throw new Error(message);
+}
+
+const status = document.querySelector("[role=status]");
+try {
+  next();
+  const preview = input("QUERY", "QUERY_ONLY");
+  check(accept(preview).status === "preview" && page.route === "old" && page.map === "old" && page.reply === "old" &&
+    routeVersion === 1 && applied === 0, "查询候选保留同一当前行程");
+  check(accept({ ...preview, receipt: { ...preview.receipt, boundary: "ITINERARY_CHANGE" } }).reason === "invalid_receipt",
+    "回执不能提升查询授权");
+  next();
+  const change = input("MODIFY", "ITINERARY_CHANGE");
+  for (const outcome of ["NO_MATCH", "PARTIAL", "DATE_OUTSIDE_COVERAGE", "TIMEOUT", "GEOMETRY_MISSING", "UNCONNECTABLE"]) {
+    check(accept({ ...change, receipt: { ...change.receipt, outcome } }).reason === "invalid_receipt", outcome);
+  }
+  for (const mismatch of [{ requestId: "old" }, { itineraryVersion: 0 }, { planVersion: "" }, { datasetVersion: "other" },
+    { referenceDate: "2026-11-17" }, { plan: { ...plan, departureDate: "2026-11-17" } }, { plan: { ...plan, legs: [] } },
+    { plan: { ...plan, nodes: [{ ...plan.nodes[0], departureStopId: null }, plan.nodes[1]] } },
+    { geometries: [] }, { geometries: [{ outcome: "COMPLETE", segment, geometry: { ...geometry, tripId: "other" } }] },
+    { calls: [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: { ...request, minimumTransferMinutes: 10 } }] }]) {
+    check(!verifyAiPlanReceipt({ ...change, receipt: { ...change.receipt, ...mismatch } }), "拒绝不匹配的回执");
+  }
+  activeDataset = "new";
+  check(accept(change).reason === "dataset_changed", "数据版本变化时停止应用");
+  activeDataset = datasetVersion;
+  check(accept(change).status === "applied" && routeVersion === 2 && applied === 1, "明确修改应用一次");
+  check(page.route === plan && page.map === geometry && page.reply === "server-plan-version", "路线、地图与回复使用同一回执");
+  check(accept(change).reason === "already_applied" && applied === 1, "重复回执去重");
+  turn.complete();
+
+  next();
+  const edited = input("MODIFY", "ITINERARY_CHANGE");
+  routeVersion++;
+  check(accept(edited).reason === "stale_turn", "编辑或撤销条件后拒绝迟到应用");
+  next();
+  const cancelled = input("MODIFY", "ITINERARY_CHANGE");
+  turn.cancel();
+  check(accept(cancelled).reason === "stale_turn", "取消后拒绝迟到应用");
+  next();
+  check(accept(cancelled).reason === "stale_turn" && applied === 1, "新回合隔离旧回执");
+  turn.cancel();
+  status.textContent = "通过：查询预览、完整回执校验、应用去重、版本变更及取消保护。";
+} catch (error) {
+  status.textContent = `失败：${error.message}`;
+  throw error;
+}
+</script>
+</html>
