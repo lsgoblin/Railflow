@@ -7,7 +7,7 @@
 <div id="itinerary">既有行程</div>
 <script type="module">
 import { createAiTurn } from "../ai-turn.js";
-import { createAiPlanApplication } from "../ai-plan-receipt.js";
+import { createAiPlanApplication, verifyAiPlanReceipt } from "../ai-plan-receipt.js";
 
 const request = {
   datasetVersion: "fixture", departureDate: "2026-11-16", referenceDate: "2026-11-16", minimumTransferMinutes: 30,
@@ -59,7 +59,11 @@ try {
     return response.json();
   });
   check(turn.state.calls === 3 && itinerary.textContent === "既有行程", "回执到达后仅归并预算");
-  const input = { turn, receipt: result.receipt, authorization, request };
+  check(result.action === "APPLY" && result.reason === "goal_reached", "汇总回执明确返回应用决策");
+  const input = { turn, receipt: result.receipt, authorization, request: result.request };
+  check(verifyAiPlanReceipt({ ...input, request }), "回执匹配页面已授权请求");
+  check(accept({ ...input, request: { ...result.request, minimumTransferMinutes: 10 } }).reason === "invalid_receipt" &&
+    applied === 0 && itinerary.textContent === "既有行程", "派发请求与调用记录不一致时禁止应用");
   check(accept(input).status === "applied" && applied === 1 && routeVersion === 2, "processing 回合只应用一次");
   check(accept(input).reason === "already_applied" && applied === 1, "完成前重复回执不能再次应用");
   turn.complete();

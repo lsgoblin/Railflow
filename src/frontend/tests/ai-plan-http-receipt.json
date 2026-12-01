@@ -1,6 +1,12 @@
 {
   "requestId": "fixture-http",
   "dispatchedCalls": 2,
+  "request": {
+    "datasetVersion": "fixture", "departureDate": "2026-11-16", "referenceDate": "2026-11-16", "minimumTransferMinutes": 30,
+    "nodes": [{"cityId": "b", "departureStopId": "BJP"}, {"cityId": "t"}]
+  },
+  "action": "APPLY",
+  "reason": "goal_reached",
   "receipt": {
     "requestId": "fixture-http",
     "itineraryVersion": 1,
