@@ -81,6 +81,75 @@ class AiIntentServiceTest {
                 service.decode(body, LocalDate.now(BEIJING)).stops());
     }
 
+    @ParameterizedTest
+    @CsvSource({"CREATE, ITINERARY_CHANGE", "MODIFY, ITINERARY_CHANGE", "QUERY, QUERY_ONLY", "COMPARE, QUERY_ONLY",
+            "EXPLAIN,", "ATTRACTIONS,", "GREETING,", "OUT_OF_SCOPE,"})
+    void decodesOperationAndBoundary(String operation, String boundary) throws IOException {
+        var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
+        var fields = mapper.createObjectNode().put("operation", operation).put("boundary", boundary);
+        var intent = service.decode(response("stop", fields.toString()), LocalDate.now(BEIJING));
+        assertEquals(operation, intent.operation().name());
+        assertEquals(boundary, intent.boundary() == null ? null : intent.boundary().name());
+    }
+
+    @Test
+    void keepsFirstQuerySeparateFromAuthorizedAlternatives() throws IOException {
+        var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
+        var intent = service.decode(response("stop", """
+                {"operation":"QUERY","boundary":"QUERY_ONLY","continueWhen":"NO_MATCH",
+                 "origin":"VNP","destination":"NKH","departureOffsetDays":0,"referenceDate":"2026-11-16",
+                 "alternatives":[{"departureOffsetDays":1,"origin":"BJP"},{"destination":"南京站"}]}
+                """), LocalDate.now(BEIJING));
+        assertEquals("VNP", intent.origin());
+        assertEquals("NKH", intent.destination());
+        assertEquals(LocalDate.of(2026, 11, 26), intent.departureDate());
+        assertEquals(LocalDate.of(2026, 11, 16), intent.referenceDate());
+        assertEquals(AiIntentService.ContinueWhen.NO_MATCH, intent.continueWhen());
+        assertEquals(List.of(new AiIntentService.Alternative(LocalDate.of(2026, 11, 27), "BJP", null),
+                new AiIntentService.Alternative(null, null, "南京站")), intent.alternatives());
+        assertEquals(List.of(), service.decode(response("stop", """
+                {"operation":"QUERY","boundary":"QUERY_ONLY","alternatives":[]}
+                """), LocalDate.now(BEIJING)).alternatives());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"operation\":\"UNKNOWN\"}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"ITINERARY_CHANGE\"}",
+            "{\"operation\":\"MODIFY\",\"boundary\":\"QUERY_ONLY\"}",
+            "{\"operation\":\"GREETING\",\"origin\":\"VNP\"}",
+            "{\"operation\":\"ATTRACTIONS\",\"alternatives\":[]}",
+            "{\"boundary\":\"QUERY_ONLY\"}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"QUERY_ONLY\",\"continueWhen\":\"TIMEOUT\"}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"QUERY_ONLY\",\"alternatives\":[{}]}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"QUERY_ONLY\",\"alternatives\":[{\"anyStation\":true}]}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"QUERY_ONLY\",\"alternatives\":[{\"departureDate\":\"2026-11-27\",\"departureOffsetDays\":1}]}"})
+    void rejectsInvalidRoutingAndUnboundedAlternatives(String content) throws IOException {
+        var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                () -> service.decode(response("stop", content), LocalDate.now(BEIJING))).code());
+    }
+
+    @Test
+    void legacyEndpointCallAcceptsLegacyResponseButRoutingCallerRequiresOperation() throws IOException {
+        var controller = new AiController(fixture(200, """
+                {"origin":"VNP","destination":"NKH","departureOffsetDays":0,"stops":[]}
+                """, Duration.ofSeconds(3), new AtomicReference<>()));
+        var connection = new MockHttpServletRequest();
+        var intent = controller.intent(mapper.readTree("""
+                {"message":"从北京南到南京南","context":{}}
+                """), connection).getBody();
+        assertEquals("VNP", intent.origin());
+        assertEquals(LocalDate.of(2026, 11, 26), intent.departureDate());
+        assertNull(intent.operation());
+        assertNull(intent.alternatives());
+        var routed = mapper.readTree("""
+                {"message":"只查询","context":{"intentRouting":true}}
+                """);
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                () -> controller.intent(routed, connection)).code());
+    }
+
     @Test
     void rejectsValidJsonWhenTheProviderReportsTruncation() throws Exception {
         var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
