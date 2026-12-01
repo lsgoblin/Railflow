@@ -28,6 +28,8 @@
 
 地点消歧后，回合服务用已确认的条件调用 `authorizeRail`，一次绑定首查和从有效意图继承或更新后的备选范围。备选每组只可覆盖绝对出发日、起点和终点，每个地点先解析为城市 ID 和可选站码。`plan(0)` 执行首查，`plan(1)` 等索引按已授权的备选顺序执行。出发日变化以同样的自然日偏移推进参考日，沿用 D0/R0 关系。未放宽的条件沿用首查。备选要求 `continueWhen=NO_MATCH`，且上一笔已实际执行的铁路查询结果为 `NO_MATCH`。查询目录、模型的判断和服务失败均不能触发备选。
 
+服务端可用 `authorizedRailQueryCount()` 读取去重后的已绑定查询数，并用 `railRequestForDispatch(index)` 获取当前可派发索引的不可变铁路请求，供应用校验预先记录。索引由回合按授权后的顺序推进。预读共用派发门禁，不消耗预算或推进索引，也不计入 `calls`。调用 `plan(index)` 时再次校验。
+
 | 回执字段 | 含义 |
 | --- | --- |
 | `requestId`、`itineraryVersion`、`operation`、`boundary` | 本轮请求、起始行程版本及操作边界。回执自身不会写入行程。 |
@@ -41,6 +43,16 @@
 - `UNCONNECTABLE` 表示存在可核对的候选但时刻或换乘条件阻断衔接。首段无已验证路线时，工具用同一时刻快照诊断是否存在到站当日起的候选接续链。诊断候选不进入行程。后续段未接上时以 `PARTIAL` 保留前缀，并按失败区间记 `UNCONNECTABLE`；后续日期越界用 `DATE_OUTSIDE_COVERAGE` 保留前缀。整条车次方案可用而轨迹不可用时，回执为 `GEOMETRY_MISSING`，保留车次及已取得的轨迹和缺失原因。
 - 前缀轨迹出错时，保留顶层铁路类别 `PARTIAL` 或 `DATE_OUTSIDE_COVERAGE`，轨迹故障和错误码写入对应的 `geometries` 项和 `calls` 项。铁路全程有解时依轨迹结果区分 `COMPLETE`、`GEOMETRY_MISSING`、`TIMEOUT` 和 `SERVICE_FAILURE`。
 - 回合入口向工具传入当前版本读取、取消与截止检查，以及派发前预算钩子。目录、铁路和规划派生的轨迹分别按实际派发计数，并使用同一回合的截止检查。预算钩子返回后重新核对回合，已失效的调用停止派发。应用后浏览器加载地图图层属于页面操作。工具的 `TIMEOUT` 表示服务本身超时，取消与回合预算由调用方保留各自的终止原因。工具在调用返回后检查回合状态，已取消、已超回合时限或已改版时不返回可应用的回执。同步服务已经派发的工作可能继续至返回。应用入口仍须在写入前核对请求标识、最新版本及明确的修改授权，并只接受完整的 `COMPLETE` 方案。
+
+#### 铁路回合 HTTP 入口
+
+`POST /api/ai/rail-turn` 沿用 AI 接口的回环访问限制。请求带 `requestId`（UUID）、`itineraryVersion`（开始时的行程版本）、`operation`、`boundary`、`primary`、`continueWhen`、`alternatives`、`remainingCalls` 和 `deadlineEpochMs`。首查 `primary` 复用历史铁路规划请求，备选项使用绝对出发日和可空的已解析起终点 `{cityId,stopId}`。客户端使用同轮已确认条件，服务端校验操作、站点、版本和查询范围，以固定数据版本执行同一个工具回合。回合暂停或结束后的同一 UUID 在本轮时间窗口内不能重新派发。
+
+业务返回 `requestId`、`dispatchedCalls`、`request`、`receipt`、`action`、`reason` 和 `calls`。其中 `request` 是本轮在实际派发前保存的授权请求，含选中的备选条件，`receipt.calls` 的最后一条 `RAIL_PLAN` 供前端交叉核验。回合停止时可以只有调用记录。外层 HTTP 不计调用次数。服务端对剩余次数和绝对截止分别施加 6 次及 75 秒上限，铁路和轨迹按真实工具记录计数，模型按实际发送计数。应用后加载地图图层不计。
+
+`PREVIEW` 和 `APPLY` 仅来自完整回执。前端使用本轮留存的操作与边界、派发前请求、ID 和版本通过应用门。仅查询展示候选。明确授权的修改在 `processing` 内同步使用同一计划和轨迹，推进版本后才结束。 `ASK`、`EXPLAIN` 和 `END` 按 `reason` 收尾。只有真实铁路 `NO_MATCH` 且存在授权备选时，服务端在同轮继续。部分结果的模型建议使用既有配置、已校验的摘要和受限的 `ASK`／`EXPLAIN` 动作，用户回复事实取自回执。 可选模型发生超时或故障时沿用已核验的铁路分类和确定性解释，已派发的模型调用仍入账。
+
+`DELETE /api/ai/rail-turn/{requestId}` 通知服务端停止后续派发，`reason` 可为默认的 `user_cancelled` 或手动改线时的 `route_changed`。页面同时撤销本轮响应并保留原行程。正在等待的模型请求会取消。已经派发的同步铁路工具可以返回，迟到计划不会作为候选交付。查询超时、次数不足和回合时限分别记录为 `service_timeout`、`call_budget`、`time_budget`。参数错误沿用统一错误体。
 
 ### 继续、停止与应用
 
