@@ -37,10 +37,34 @@ public class AiIntentService {
     private static final String PROMPT = """
             你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，使用下面的字段，未知或本轮未改字段填 null。
             {"origin":null,"destination":null,"region":null,"suggestedCity":null,"departureDate":null,
-             "departureOffsetDays":null,"referenceDate":null,"minimumTransferMinutes":null,"preference":null,"stops":[]}
+             "departureOffsetDays":null,"referenceDate":null,"minimumTransferMinutes":null,"preference":null,"stops":[],
+             "operation":null,"boundary":null,"continueWhen":null,"alternatives":null}
+            operation 必填：CREATE 新建行程、MODIFY 明确要求修改行程、QUERY 查询或仅预览、COMPARE 比较、
+            EXPLAIN 解释已有方案、ATTRACTIONS 查询停留景点、GREETING 问候、OUT_OF_SCOPE 超出范围。
+            纯问候和无关请求只填 operation。解释和景点也不提取铁路条件。包含实际铁路任务的消息按铁路任务分类。
+            boundary 由 operation 决定：CREATE 和 MODIFY 必填 "ITINERARY_CHANGE"，
+            QUERY 和 COMPARE 必填 "QUERY_ONLY"。“先推荐一个，我选了再改”也是 QUERY。
+            解释、景点、问候及无关请求的 boundary 填 null。不能因为提到了地名、车站或日期就当作修改。
+            补答、纠正、撤销单个条件时继承 context.operation 和 context.boundary（特别是 QUERY_ONLY），
+            只有用户明确改变任务目标或要求应用修改时才改类型或边界。没有可靠上下文时不推定修改。
+            QUERY_ONLY 后只说“采用这个”等指向已有候选的请求仍保留查询边界，不能用重新规划来代替应用候选。
+            条件式任务把首查条件放在通常的铁路字段里。仅在用户明确说无匹配后再查时填 continueWhen 为 NO_MATCH，
+            不把超时、失败、部分结果或日期越界当作无匹配。
+            alternatives 为 null 表示沿用，[] 表示撤销全部授权，非空数组为用户明确授权的完整备选列表。
+            从一个已有任务转入新的铁路任务时，备选范围重新确认；没有新授权时填 []，不要沿用。
+            每项用 departureDate 或 departureOffsetDays（仍相对于北京时间今天）、origin 或 destination 表示授权的替代日期或起终站。
+            只填写用户允许替换的字段，同一候选的联合条件放在同一项。相对首查日期的“次日”按首查日期推算，
+            首查日期不明确则不推断。纠正或撤销部分备选时输出剩余的完整列表。
+            “查2026年11月16日的车，没车就查次日，只给候选”明确授权次日，例如：
+            {"operation":"QUERY","boundary":"QUERY_ONLY","departureDate":"2026-11-16",
+             "continueWhen":"NO_MATCH","alternatives":[{"departureDate":"2026-11-17"}],"stops":[]}
+            用户没有明确授权或范围不清楚时不填备选，不能自行放宽日期或车站。“只给我候选”始终用 QUERY_ONLY。
+            遇到当前不支持的继续条件，分类为 QUERY 并使用 QUERY_ONLY，不得简化成直接创建或修改。
             只提取 message 本轮提出的新条件或明确补答。context 是当前有效行程、待补条件和本轮可用的上下文，
             用于判断补答含义。保留原条件的方法是输出 null，不要把旧条件重复输出，也不要默认出发地、日期或换乘间隔。
-            origin/destination 是用户明确的城市、站名或站码。目的地是区域时仅填 region 和可修改的具体 suggestedCity，
+            origin/destination 是用户明确的城市、站名或站码。站名和站码一起出现时，只输出明确给出的站码，
+            例如“北京南站VNP”填“VNP”，“南京南站（NKH）”填“NKH”。不要拼接站名和站码。
+            目的地是区域时仅填 region 和可修改的具体 suggestedCity，
             例如“去新疆”给 region“新疆”、suggestedCity“乌鲁木齐”，不要填 destination。
             departureDate 和 referenceDate 用 yyyy-MM-dd。今天、明天、后天及几天后用整数 departureOffsetDays
             （包括 0），不同时输出两个出发日期字段。其他相对日期可按给定北京时间确定绝对日期。
@@ -55,14 +79,25 @@ public class AiIntentService {
             例如“在济南之前加停天津一天”输出 {"place":"天津","action":"STOP","stayDays":1,"position":"BEFORE","relativeTo":"济南"}。
             有前后要求但没说参照点时保留 position，relativeTo 填 null。没有位置要求时两字段均填 null。
             用户补答“下车停一天”等表达时，使用 context.pendingStops 中对应的地点，并输出新的 action。
+            PASS、TRANSFER、REMOVE、CLEAR 的 stayDays、position、relativeTo 必须全为 null，即使待补条件有位置。
+            已有修改草稿待澄清天津时，“只是经过”只更新动作：
+            {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","stops":[{"place":"天津","action":"PASS"}]}
+            接着“那就下车停一天”只更新动作和天数，原位置由草稿保留：
+            {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","stops":[{"place":"天津","action":"STOP","stayDays":1}]}
             补答位置时使用 pendingStops 中尚待处理的停留地点及天数，只更新用户补充的参照点或前后方向。
             更正待补地点时先对原地点输出 CLEAR，再对新地点输出变更；明确跳过待补条件用 CLEAR。
-            无关且无可提取的请求所有字段用 null，stops 用空数组。不要输出路线、车次、票价、坐标、自由文本或其他字段。
+            空行程中“想去南宁”是新建，尚缺出发地也必须填写 boundary：
+            {"operation":"CREATE","boundary":"ITINERARY_CHANGE","destination":"南宁","stops":[]}
+            已有行程时“把发车日期改到明天”是修改：
+            {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","departureOffsetDays":1,"stops":[]}
+            不要输出路线、车次、票价、坐标、自由文本或其他字段。
             """;
     private static final Set<String> FIELDS = Set.of("origin", "destination", "region", "suggestedCity", "departureDate",
-            "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops");
+            "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops",
+            "operation", "boundary", "continueWhen", "alternatives");
     private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo");
     private static final Set<String> ACTIONS = Set.of("STOP", "REMOVE", "PASS", "TRANSFER", "UNCLEAR", "CLEAR");
+    private static final Set<String> ALTERNATIVE_FIELDS = Set.of("departureDate", "departureOffsetDays", "origin", "destination");
 
     private final String key;
     private final URI endpoint;
@@ -125,7 +160,11 @@ public class AiIntentService {
                 throw ex;
             }
             return switch (response.statusCode()) {
-                case 200 -> decode(response.body(), today);
+                case 200 -> {
+                    Intent intent = decode(response.body(), today);
+                    if (context.path("intentRouting").asBoolean(false) && intent.operation() == null) throw invalid();
+                    yield intent;
+                }
                 case 408, 504 -> throw new ApiException(ErrorCode.AI_TIMEOUT);
                 case 429 -> throw new ApiException(ErrorCode.AI_BUSY);
                 default -> throw new ApiException(ErrorCode.AI_UNAVAILABLE);
@@ -159,12 +198,7 @@ public class AiIntentService {
             String region = text(data, "region", 64, false);
             String suggestion = text(data, "suggestedCity", 64, false);
             if ((suggestion != null && region == null) || (destination != null && region != null)) throw invalid();
-            LocalDate departure = date(data, "departureDate");
-            Integer offset = integer(data, "departureOffsetDays", -3660, 3660);
-            if (offset != null) {
-                if (departure != null) throw invalid();
-                departure = today.plusDays(offset);
-            }
+            LocalDate departure = departureDate(data, today);
             var stops = new ArrayList<Stop>();
             JsonNode values = data.path("stops");
             if (!values.isMissingNode() && (!values.isArray() || values.size() > 12)) throw invalid();
@@ -184,12 +218,65 @@ public class AiIntentService {
                         || (!"STOP".equals(action) && !"UNCLEAR".equals(action))) throw invalid();
                 stops.add(new Stop(place, action, stay, position, relativeTo));
             }
-            return new Intent(origin, destination, region, suggestion, departure, date(data, "referenceDate"),
-                    integer(data, "minimumTransferMinutes", 1, Integer.MAX_VALUE),
-                    text(data, "preference", 120, true), List.copyOf(stops));
-        } catch (IOException | DateTimeParseException ex) {
+            LocalDate reference = date(data, "referenceDate");
+            Integer transfer = integer(data, "minimumTransferMinutes", 1, Integer.MAX_VALUE);
+            String preference = text(data, "preference", 120, true);
+            Operation operation = enumValue(data, "operation", Operation.class);
+            Boundary boundary = enumValue(data, "boundary", Boundary.class);
+            ContinueWhen continueWhen = enumValue(data, "continueWhen", ContinueWhen.class);
+            List<Alternative> alternatives = alternatives(data, today);
+            if (operation == null) {
+                if (boundary != null || continueWhen != null || alternatives != null) throw invalid();
+            } else {
+                switch (operation) {
+                    case CREATE, MODIFY -> {
+                        if (boundary != Boundary.ITINERARY_CHANGE) throw invalid();
+                    }
+                    case QUERY, COMPARE -> {
+                        if (boundary != Boundary.QUERY_ONLY) throw invalid();
+                    }
+                    case EXPLAIN, ATTRACTIONS, GREETING, OUT_OF_SCOPE -> {
+                        if (boundary != null || continueWhen != null || alternatives != null || origin != null ||
+                                destination != null || region != null || departure != null || reference != null ||
+                                transfer != null || preference != null || !stops.isEmpty()) throw invalid();
+                    }
+                }
+            }
+            return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
+                    preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives);
+        } catch (IOException | DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
+    }
+
+    private static List<Alternative> alternatives(JsonNode data, LocalDate today) {
+        JsonNode values = data.get("alternatives");
+        if (values == null || values.isNull()) return null;
+        if (!values.isArray() || values.size() > 12) throw invalid();
+        var alternatives = new ArrayList<Alternative>();
+        for (JsonNode value : values) {
+            if (!value.isObject()) throw invalid();
+            checkFields(value, ALTERNATIVE_FIELDS);
+            LocalDate departure = departureDate(value, today);
+            String origin = text(value, "origin", 64, false);
+            String destination = text(value, "destination", 64, false);
+            if (departure == null && origin == null && destination == null) throw invalid();
+            alternatives.add(new Alternative(departure, origin, destination));
+        }
+        return List.copyOf(alternatives);
+    }
+
+    private static <E extends Enum<E>> E enumValue(JsonNode data, String name, Class<E> type) {
+        String value = text(data, name, 24, false);
+        return value == null ? null : Enum.valueOf(type, value);
+    }
+
+    private static LocalDate departureDate(JsonNode data, LocalDate today) {
+        LocalDate departure = date(data, "departureDate");
+        Integer offset = integer(data, "departureOffsetDays", -3660, 3660);
+        if (offset == null) return departure;
+        if (departure != null) throw invalid();
+        return today.plusDays(offset);
     }
 
     private static void checkFields(JsonNode node, Set<String> known) {
@@ -230,7 +317,16 @@ public class AiIntentService {
     }
 
     public record Intent(String origin, String destination, String region, String suggestedCity, LocalDate departureDate,
-                         LocalDate referenceDate, Integer minimumTransferMinutes, String preference, List<Stop> stops) {}
+                         LocalDate referenceDate, Integer minimumTransferMinutes, String preference, List<Stop> stops,
+                         Operation operation, Boundary boundary, ContinueWhen continueWhen, List<Alternative> alternatives) {}
 
     public record Stop(String place, String action, Integer stayDays, String position, String relativeTo) {}
+
+    public enum Operation { CREATE, MODIFY, QUERY, COMPARE, EXPLAIN, ATTRACTIONS, GREETING, OUT_OF_SCOPE }
+
+    public enum Boundary { QUERY_ONLY, ITINERARY_CHANGE }
+
+    public enum ContinueWhen { NO_MATCH }
+
+    public record Alternative(LocalDate departureDate, String origin, String destination) {}
 }
