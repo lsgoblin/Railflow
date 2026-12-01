@@ -1,0 +1,42 @@
+const outcomeText = {
+  no_match: "未找到符合当前日期和车站条件的车次。",
+  alternatives_exhausted: "已查完你授权的备选范围，仍未匹配到车次。",
+  partial_result: "只匹配了部分铁路区间。",
+  no_connection: "铁路车次无法按当前条件衔接。",
+  date_outside_coverage: "查询超出历史数据日期范围。",
+  geometry_missing: "已匹配车次，部分区间缺少可用的铁路轨迹。",
+  service_timeout: "铁路服务查询超时，可重试。",
+  service_error: "铁路服务暂时无法完成查询，可重试。",
+  invalid_argument: "铁路查询条件无效，可调整后重试。",
+  invalid_receipt: "铁路查询回执校验失败，可重试。",
+  call_budget: "本轮规划达到调用次数上限，可重试或调整条件。",
+  time_budget: "本轮规划达到时间上限，可重试或调整条件。",
+};
+
+export function formatAiRailResult({ receipt, reason, needsInput, applied }, cityName) {
+  const message = reason === "goal_reached" ? (applied ? "已应用铁路行程。" : "历史铁路候选。")
+    : outcomeText[reason] ?? "暂时无法完成本轮铁路查询，可重试。";
+  if (reason === "invalid_receipt") return message;
+  const lines = [message];
+  if (receipt?.departureDate && receipt.referenceDate && receipt.datasetVersion) {
+    const first = receipt.calls?.find(({ tool }) => tool === "RAIL_PLAN");
+    if (first?.outcome === "NO_MATCH" && first.planRequest?.departureDate &&
+        first.planRequest.departureDate !== receipt.departureDate) {
+      lines.push(`首查 ${first.planRequest.departureDate} 无匹配。`);
+    }
+    lines.push(`查询出发日 ${receipt.departureDate}，历史参考日 ${receipt.referenceDate}，数据版本 ${receipt.datasetVersion}。`);
+  }
+  if (receipt?.failedLeg) {
+    const { fromCityId, toCityId } = receipt.failedLeg;
+    const from = cityName(fromCityId);
+    const to = cityName(toCityId);
+    if (from && to) lines.push(`受影响区间 ${from} → ${to}。`);
+  }
+  for (const leg of receipt?.plan?.legs ?? []) {
+    for (const { trip, departureDateTime, arrivalDateTime } of leg.trains) {
+      lines.push(`${trip.trainName} ${trip.from.stopName} ${departureDateTime.slice(11, 16)} → ${trip.to.stopName} ${arrivalDateTime.slice(11, 16)}。`);
+    }
+  }
+  if (needsInput) lines.push("你希望调整日期、车站还是路线？");
+  return lines.join("\n");
+}

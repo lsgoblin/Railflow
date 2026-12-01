@@ -91,7 +91,7 @@ export function verifyAiPlanReceipt({ turn, receipt, authorization, request }) {
       receipt.requestId !== id || receipt.itineraryVersion !== routeVersion || !previewOperations.has(operation) ||
       receipt.operation !== operation || receipt.boundary !== boundary ||
       (boundary !== "QUERY_ONLY" && !(boundary === "ITINERARY_CHANGE" && changeOperations.has(operation))) ||
-      !present(request.datasetVersion) || receipt.datasetVersion !== request.datasetVersion ||
+      !present(request?.datasetVersion) || receipt.datasetVersion !== request.datasetVersion ||
       plan?.datasetVersion !== request.datasetVersion || !present(request.departureDate) || !present(request.referenceDate) ||
       receipt.departureDate !== request.departureDate || receipt.referenceDate !== request.referenceDate ||
       plan.departureDate !== receipt.departureDate || plan.referenceDate !== receipt.referenceDate ||
@@ -113,6 +113,7 @@ export function createAiPlanApplication({ getCurrentTurn, getRouteVersion, getDa
     const { turn, authorization, request } = input;
     if (applied.has(turn)) return { status: "ignored", reason: "already_applied" };
     if (!isCurrent(turn)) return { status: "ignored", reason: "stale_turn" };
+    if (!request) return { status: "ignored", reason: "invalid_receipt" };
     if (request.datasetVersion !== getDatasetVersion()) return { status: "ignored", reason: "dataset_changed" };
     const candidate = verifyAiPlanReceipt(input);
     if (!candidate) return { status: "ignored", reason: "invalid_receipt" };

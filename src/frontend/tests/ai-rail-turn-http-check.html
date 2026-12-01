@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow AI 铁路回合 HTTP 传输夹具</title>
+<h1>AI 铁路回合 HTTP 传输夹具</h1>
+<p role="status">正在运行…</p>
+<script type="module">
+import { createApi } from "../api.js";
+import { createAiTurn } from "../ai-turn.js";
+import { requestAiRailTurn } from "../ai-rail-turn.js";
+import { createAiPlanApplication } from "../ai-plan-receipt.js";
+
+const output = document.querySelector("[role=status]");
+const api = createApi({ live: true });
+const primary = {
+  datasetVersion: "fixture", departureDate: "2026-11-16", referenceDate: "2026-11-16", minimumTransferMinutes: 30,
+  nodes: [{ cityId: "b", departureStopId: "BJP" }, { cityId: "t" }],
+};
+const authorization = { operation: "MODIFY", boundary: "ITINERARY_CHANGE" };
+const scope = { ...authorization, primary, continueWhen: null, alternatives: [] };
+let routeVersion = 1;
+let current;
+let planVersion = "original";
+let applied = 0;
+const postSignals = new Map();
+const deleteSignals = new Map();
+const nativeFetch = window.fetch.bind(window);
+const nativeTimeout = window.setTimeout.bind(window);
+const delay = (ms) => new Promise((resolve) => nativeTimeout(resolve, ms));
+const fetchJson = async (path) => (await nativeFetch(path)).json();
+
+window.fetch = (url, options) => {
+  if (url === "/api/ai/rail-turn" && options?.method === "POST") {
+    postSignals.set(JSON.parse(options.body).requestId, options.signal);
+  }
+  if (url.startsWith("/api/ai/rail-turn/") && options?.method === "DELETE") {
+    const id = url.split("/").at(-1).split("?")[0];
+    deleteSignals.set(id, { postAborted: postSignals.get(id)?.aborted, deleteAborted: options.signal.aborted });
+  }
+  return nativeFetch(url, options);
+};
+
+function check(ok, label) {
+  if (!ok) throw new Error(label);
+}
+
+async function event(type, id) {
+  const end = performance.now() + 3500;
+  while (performance.now() < end) {
+    const found = (await fetchJson("/__rail_test__/events")).find((item) => item.type === type && item.id === id);
+    if (found) return found;
+    await delay(20);
+  }
+  throw new Error("缺少 HTTP 事件 " + type);
+}
+
+function next(options = {}) {
+  current = createAiTurn({ id: crypto.randomUUID(), routeVersion, ...options });
+  return current;
+}
+
+const accept = createAiPlanApplication({
+  getCurrentTurn: () => current,
+  getRouteVersion: () => routeVersion,
+  getDatasetVersion: () => primary.datasetVersion,
+  apply(candidate) {
+    planVersion = candidate.planVersion;
+    routeVersion++;
+    applied++;
+  },
+});
+
+function applyResult(turn, result) {
+  check(result.action === "APPLY", "应返回应用决策");
+  return accept({ turn, authorization, request: result.request, receipt: result.receipt });
+}
+
+try {
+  const first = next();
+  await first.call("intent", () => authorization);
+  // A request-local default timer would fire before the held POST is released.
+  window.setTimeout = (fn, ms, ...args) => nativeTimeout(fn, ms === 10000 ? 20 : ms, ...args);
+  const result = requestAiRailTurn(api, first, scope);
+  const dispatched = await event("post", first.state.id);
+  await delay(80);
+  window.setTimeout = nativeTimeout;
+  const body = dispatched.body;
+  check(body.requestId === first.state.id && body.itineraryVersion === 1 && body.operation === "MODIFY" &&
+    body.boundary === "ITINERARY_CHANGE" && body.primary.minimumTransferMinutes === 30 &&
+    body.continueWhen === null && Array.isArray(body.alternatives) && body.remainingCalls === 5 &&
+    body.deadlineEpochMs === first.budget.deadlineEpochMs && first.state.calls === 1 && first.isActive() &&
+    !postSignals.get(first.state.id).aborted, "POST 共享剩余预算和截止，且无额外请求时限或扣费");
+  await fetchJson("/__rail_test__/release/" + first.state.id);
+  const receipt = await result;
+  check(first.state.calls === 3 && planVersion === "original", "仅归并服务端实际派发");
+  check(accept({ turn: first, authorization, receipt: receipt.receipt }).reason === "invalid_receipt" &&
+    applied === 0, "缺少授权快照时保留行程");
+  check(applyResult(first, receipt).status === "applied" && routeVersion === 2, "有效回执应用一次");
+  check(applyResult(first, receipt).reason === "already_applied" && applied === 1, "同轮去重");
+  first.complete();
+
+  const cancelled = [];
+  for (const reason of ["user_cancelled", "route_changed"]) {
+    const turn = next();
+    const waiting = requestAiRailTurn(api, turn, scope).catch((error) => error);
+    await event("post", turn.state.id);
+    if (reason === "route_changed") routeVersion++;
+    turn.cancel(reason);
+    check(turn.signal.aborted && (await waiting).name === "AbortError", "POST 随本轮取消");
+    const deleted = await event("delete", turn.state.id);
+    const signals = deleteSignals.get(turn.state.id);
+    check(deleted.reason === reason && signals.postAborted === true && signals.deleteAborted === false &&
+      turn.state.calls === 0, "POST abort 后仍发送 DELETE，且不计入预算");
+    cancelled.push(turn.state.id);
+  }
+
+  const fresh = next();
+  const waiting = requestAiRailTurn(api, fresh, scope);
+  await event("post", fresh.state.id);
+  await fetchJson("/__rail_test__/release/" + fresh.state.id);
+  const freshReceipt = await waiting;
+  check(applyResult(fresh, freshReceipt).status === "applied", "新回合可完成");
+  fresh.complete();
+  for (const id of cancelled.reverse()) {
+    await fetchJson("/__rail_test__/release/" + id);
+    await event("reply", id);
+  }
+  check(current === fresh && fresh.state.status === "completed" && applied === 2 &&
+    planVersion === "server-plan-version", "两个迟到响应不影响新回合");
+
+  const oldVersion = next();
+  const stale = requestAiRailTurn(api, oldVersion, scope);
+  await event("post", oldVersion.state.id);
+  await fetchJson("/__rail_test__/release/" + oldVersion.state.id);
+  const staleReceipt = await stale;
+  routeVersion++;
+  check(applyResult(oldVersion, staleReceipt).reason === "stale_turn" && applied === 2, "应用前再次核对行程版本");
+  oldVersion.cancel("route_changed");
+
+  const expired = next({ limits: { maxCalls: 6, timeoutMs: 500 } });
+  const timed = requestAiRailTurn(api, expired, scope).catch((error) => error);
+  await event("post", expired.state.id);
+  check((await timed).reason === "time_budget" && expired.state.calls === 0 && !deleteSignals.has(expired.state.id),
+    "整轮到期中止 POST，并保留 time_budget");
+  await fetchJson("/__rail_test__/release/" + expired.state.id);
+
+  const beforeSend = next({ onChange(state) {
+    if (state.phase === "rail") beforeSend.cancel();
+  } });
+  await requestAiRailTurn(api, beforeSend, scope).catch(() => {});
+  check(!postSignals.has(beforeSend.state.id) && !deleteSignals.has(beforeSend.state.id) && beforeSend.state.calls === 0,
+    "派发前取消无 POST、无 DELETE、无计数");
+  output.textContent = "通过：真实回环 POST、独立 DELETE、预算归并、版本门禁与迟到隔离。";
+} catch (error) {
+  output.textContent = "失败：" + error.message;
+  throw error;
+} finally {
+  window.fetch = nativeFetch;
+  window.setTimeout = nativeTimeout;
+}
+</script>
+</html>

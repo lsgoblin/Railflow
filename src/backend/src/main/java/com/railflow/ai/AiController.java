@@ -26,13 +26,7 @@ public class AiController {
 
     @PostMapping(path = "/api/ai/intent", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AiIntentService.Intent> intent(@RequestBody JsonNode request, HttpServletRequest connection) {
-        try {
-            if (!InetAddress.getByName(connection.getRemoteAddr()).isLoopbackAddress()) {
-                throw new ApiException(ErrorCode.AI_LOCAL_ONLY);
-            }
-        } catch (UnknownHostException ex) {
-            throw new ApiException(ErrorCode.AI_LOCAL_ONLY);
-        }
+        requireLocal(connection);
         JsonNode message = request.path("message");
         JsonNode context = request.path("context");
         if (!message.isTextual() || !context.isObject() || context.toString().length() > 6000) {
@@ -40,5 +34,15 @@ public class AiController {
         }
         String text = Params.requireText(Params.trimUnicodeWhitespace(message.textValue()), "message", 1000);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(intents.parse(text, context));
+    }
+
+    static void requireLocal(HttpServletRequest connection) {
+        try {
+            if (!InetAddress.getByName(connection.getRemoteAddr()).isLoopbackAddress()) {
+                throw new ApiException(ErrorCode.AI_LOCAL_ONLY);
+            }
+        } catch (UnknownHostException ex) {
+            throw new ApiException(ErrorCode.AI_LOCAL_ONLY);
+        }
     }
 }

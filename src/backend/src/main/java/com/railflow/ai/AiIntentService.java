@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
+import com.railflow.rail.AiRailTools.Receipt;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -15,13 +16,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -140,31 +144,55 @@ public class AiIntentService {
     }
 
     Intent parse(String message, JsonNode context) {
+        LocalDate today = LocalDate.now(clock);
+        Intent intent = decode(requestModel(PROMPT + "当前北京时间日期：" + today, Map.of("message", message, "context", context),
+                null, () -> {}, null), today);
+        if (context.path("intentRouting").asBoolean(false) && intent.operation() == null) throw invalid();
+        return intent;
+    }
+
+    String adviseRail(Receipt receipt, Instant deadline, Runnable beforeDispatch, Runnable checkActive) {
+        var facts = new LinkedHashMap<String, Object>();
+        facts.put("outcome", receipt.outcome());
+        facts.put("departureDate", receipt.departureDate());
+        facts.put("referenceDate", receipt.referenceDate());
+        facts.put("datasetVersion", receipt.datasetVersion());
+        facts.put("failedLeg", receipt.failedLeg());
+        facts.put("matchedLegCount", receipt.plan() == null ? 0 : receipt.plan().legs().size());
+        try {
+            return AiRailAdvice.action(responseContent(requestModel(AiRailAdvice.PROMPT, facts, deadline,
+                    beforeDispatch, checkActive)));
+        } catch (IOException ex) {
+            throw invalid();
+        }
+    }
+
+    private byte[] requestModel(String prompt, Object input, Instant deadline, Runnable beforeDispatch, Runnable checkActive) {
         if (key.isEmpty() || endpoint == null || model.isEmpty()) throw new ApiException(ErrorCode.AI_NOT_CONFIGURED);
         if (!active.tryAcquire()) throw new ApiException(ErrorCode.AI_BUSY);
-        LocalDate today = LocalDate.now(clock);
         try {
             var payload = Map.of("model", model, "max_tokens", 1000, "thinking", Map.of("type", "disabled"),
                     "response_format", Map.of("type", "json_object"), "messages", List.of(
-                            Map.of("role", "system", "content", PROMPT + "当前北京时间日期：" + today),
-                            Map.of("role", "user", "content", mapper.writeValueAsString(Map.of("message", message, "context", context)))));
-            var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
+                            Map.of("role", "system", "content", prompt),
+                            Map.of("role", "user", "content", mapper.writeValueAsString(input))));
+            byte[] body = mapper.writeValueAsBytes(payload);
+            Duration remaining = deadline == null ? timeout : Duration.between(clock.instant(), deadline);
+            Duration requestTimeout = remaining.compareTo(timeout) < 0 ? remaining : timeout;
+            if (requestTimeout.toMillis() <= 0) throw new AiRailTurnBudget.Stopped("time_budget");
+            var request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
                     .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload))).build();
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+            beforeDispatch.run();
             var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
             HttpResponse<byte[]> response;
             try {
-                response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            } catch (TimeoutException | InterruptedException ex) {
+                response = awaitResponse(pending, requestTimeout, checkActive);
+            } catch (TimeoutException | InterruptedException | AiRailTurnBudget.Stopped | ApiException ex) {
                 pending.cancel(true);
                 throw ex;
             }
             return switch (response.statusCode()) {
-                case 200 -> {
-                    Intent intent = decode(response.body(), today);
-                    if (context.path("intentRouting").asBoolean(false) && intent.operation() == null) throw invalid();
-                    yield intent;
-                }
+                case 200 -> response.body();
                 case 408, 504 -> throw new ApiException(ErrorCode.AI_TIMEOUT);
                 case 429 -> throw new ApiException(ErrorCode.AI_BUSY);
                 default -> throw new ApiException(ErrorCode.AI_UNAVAILABLE);
@@ -184,13 +212,27 @@ public class AiIntentService {
         }
     }
 
+    private static HttpResponse<byte[]> awaitResponse(CompletableFuture<HttpResponse<byte[]>> pending,
+                                                      Duration timeout, Runnable checkActive)
+            throws TimeoutException, ExecutionException, InterruptedException {
+        if (checkActive == null) return pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        long checkInterval = TimeUnit.MILLISECONDS.toNanos(100);
+        while (true) {
+            checkActive.run();
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) throw new TimeoutException();
+            try {
+                return pending.get(Math.min(remaining, checkInterval), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException ex) {
+                if (remaining <= checkInterval) throw ex;
+            }
+        }
+    }
+
     Intent decode(byte[] body, LocalDate today) {
         try {
-            JsonNode choice = json.readTree(body).path("choices").path(0);
-            JsonNode content = choice.path("message").path("content");
-            if (!"stop".equals(choice.path("finish_reason").textValue()) || !content.isTextual() ||
-                    content.textValue().isBlank() || content.textValue().length() > 6000) throw invalid();
-            JsonNode data = json.readTree(content.textValue());
+            JsonNode data = responseContent(body);
             if (data == null || !data.isObject() || data.isEmpty()) throw invalid();
             checkFields(data, FIELDS);
             String origin = text(data, "origin", 64, false);
@@ -277,6 +319,16 @@ public class AiIntentService {
         if (offset == null) return departure;
         if (departure != null) throw invalid();
         return today.plusDays(offset);
+    }
+
+    private JsonNode responseContent(byte[] body) throws IOException {
+        JsonNode root = json.readTree(body);
+        if (root == null) throw invalid();
+        JsonNode choice = root.path("choices").path(0);
+        JsonNode content = choice.path("message").path("content");
+        if (!"stop".equals(choice.path("finish_reason").textValue()) || !content.isTextual() ||
+                content.textValue().isBlank() || content.textValue().length() > 6000) throw invalid();
+        return json.readTree(content.textValue());
     }
 
     private static void checkFields(JsonNode node, Set<String> known) {

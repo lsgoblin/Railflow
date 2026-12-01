@@ -179,7 +179,8 @@ export function createApi({ live = false } = {}) {
 
   async function request(path, options = {}) {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort("timeout"), options.timeoutMs ?? 10000);
+    const timeout = options.timeoutMs === null ? null
+      : window.setTimeout(() => controller.abort("timeout"), options.timeoutMs ?? 10000);
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
     try {
       const response = await fetch(`${apiBase}${path}`, {
@@ -466,6 +467,9 @@ export function createApi({ live = false } = {}) {
     searchAmapPlaces: (q, signal) => request(`/api/places?${new URLSearchParams({ q })}`, { signal }),
     replayPlan: (body, signal) => request("/api/replay/plans", { method: "POST", body, signal }),
     aiIntent: (body, signal) => request("/api/ai/intent", { method: "POST", body, signal, timeoutMs: 24000 }),
+    aiRailTurn: (body, signal) => request("/api/ai/rail-turn", { method: "POST", body, signal, timeoutMs: null }),
+    cancelAiRailTurn: (id, reason) => request(
+      "/api/ai/rail-turn/" + encodeURIComponent(id) + "?" + new URLSearchParams({ reason }), { method: "DELETE" }),
     // 后置功能保留的旧入口（页面不再挂载）
     loadDataset,
     searchPlaces,
