@@ -113,14 +113,16 @@ java -jar target/railflow-backend.jar --spring.profiles.active=web
 
 11/19 采用同源 HTTP 页面/API 访问；后端可挂载现有前端静态目录，保持 ES Modules 无构建步骤。不默认开放通配 CORS，额外跨源部署若需要则单独明确允许来源。07/08 不改前端业务代码。
 
+六个基础铁路查询接口统一使用 `/api/rail`。对应的旧 `/api/mvp` 路径返回 HTTP 404。
+
 | 方法/路径 | 参数与结果 |
 | --- | --- |
-| GET /api/mvp/context | 无参数；返回 Context。无 active 时 503 DATASET_NOT_READY。 |
-| GET /api/mvp/stations | datasetVersion、q（去首尾空白后 1–64 字符）；offset 默认 0、limit 默认 50，范围 1–100。按 stop_id 二进制升序；名称或 ID 的字面包含匹配，转义 LIKE 通配符。返回 StationPage，未匹配是 200 空列表。 |
-| GET /api/mvp/trips | datasetVersion、fromStopId、toStopId、referenceServiceDate；返回 TripSearch。枚举同 trip 全部满足起站序在前/终站序在后的停站对；同 trip 多次经过的匹配保留 board/alightSequence，不能按站名去重。 |
-| GET /api/mvp/trips/{tripId}/stops | datasetVersion、referenceServiceDate；返回 TripStops，包括全趟停站和完整日期时间。该日未开行返回 409 SERVICE_NOT_RUNNING。 |
-| GET /api/mvp/trips/{tripId}/geometry | datasetVersion、referenceServiceDate、fromStopId、toStopId、boardSequence、alightSequence（正整数，必须匹配该 trip 与站点）；返回 SegmentGeometry。 |
-| GET /api/mvp/datasets/{datasetVersion}/imports | offset/limit 同 StationPage；active 版本的脱敏 ImportPage，按 runId 倒序。失败细节仅有标准错误码/中文信息，不含本地路径、连接信息或 SQL。 |
+| GET /api/rail/context | 无参数；返回 Context。无 active 时 503 DATASET_NOT_READY。 |
+| GET /api/rail/stations | datasetVersion、q（去首尾空白后 1–64 字符）；offset 默认 0、limit 默认 50，范围 1–100。按 stop_id 二进制升序；名称或 ID 的字面包含匹配，转义 LIKE 通配符。返回 StationPage，未匹配是 200 空列表。 |
+| GET /api/rail/trips | datasetVersion、fromStopId、toStopId、referenceServiceDate；返回 TripSearch。枚举同 trip 全部满足起站序在前/终站序在后的停站对；同 trip 多次经过的匹配保留 board/alightSequence，不能按站名去重。 |
+| GET /api/rail/trips/{tripId}/stops | datasetVersion、referenceServiceDate；返回 TripStops，包括全趟停站和完整日期时间。该日未开行返回 409 SERVICE_NOT_RUNNING。 |
+| GET /api/rail/trips/{tripId}/geometry | datasetVersion、referenceServiceDate、fromStopId、toStopId、boardSequence、alightSequence（正整数，必须匹配该 trip 与站点）；返回 SegmentGeometry。 |
+| GET /api/rail/datasets/{datasetVersion}/imports | offset/limit 同 StationPage；active 版本的脱敏 ImportPage，按 runId 倒序。失败细节仅有标准错误码/中文信息，不含本地路径、连接信息或 SQL。 |
 
 指定不存在版本返回 404 DATASET_NOT_FOUND；存在但非 active 返回 409 DATASET_NOT_ACTIVE。查询从 active 指针解析一次 D，在本次请求内使用同一个 D；不混合不同版本。未激活的业务记录不公开。
 

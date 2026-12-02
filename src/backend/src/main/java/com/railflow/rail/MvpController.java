@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  * the contract's 422 VALIDATION_FAILED instead of framework defaults.
  */
 @RestController
-@RequestMapping("/api/mvp")
+@RequestMapping("/api/rail")
 @Profile("web")
 public class MvpController {
 

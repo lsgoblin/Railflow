@@ -12,7 +12,7 @@ import org.springframework.web.servlet.config.annotation.ViewControllerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Serves the existing build-free frontend from the backend so the page and {@code /api/mvp} share
+ * Serves the existing build-free frontend from the backend so the page and {@code /api/rail} share
  * one origin (docs/design/mvp-contract.md §5). The directory defaults to {@code src/frontend}
  * relative to the working directory and can be overridden with {@code --railflow.frontend.dir=...}.
  *

@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  *
  * <p>Three run modes, selected by Spring profile (see docs/design/mvp-contract.md §4):
  * {@code schema} creates migration 1 on the authorised local database, {@code import}
- * performs the one-off fixed GTFS import, {@code web} serves the read-only /api/mvp API.
+ * performs the one-off fixed GTFS import, {@code web} serves the read-only /api/rail API.
  */
 @SpringBootApplication
 @MapperScan("com.railflow.rail.mapper")

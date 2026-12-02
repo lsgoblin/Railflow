@@ -1,7 +1,7 @@
 /* 数据访问层：页面所有数据都经这里获取，组件不直接 fetch。
  *
  * 数据模式是显式开关，不再用“apiBase 是否为空”推断：
- *   - 默认 live：同源请求 /api/mvp/**，失败如实返回错误，绝不静默回退夹具；
+ *   - 默认 live：同源请求 /api/rail/**，失败如实返回错误，绝不静默回退夹具；
  *   - ?dev=1（或 config.dataMode="fixture"）：仅用于开发检查的合成夹具，页面必须标注。
  *
  * 错误统一归一化为 {code, message}：优先使用服务端 {"error":{"code","message"}}，
@@ -227,7 +227,7 @@ export function createApi({ live = false } = {}) {
       await sleep(80);
       return { ok: true, data: { ...deepClone(FIXTURE_CONTEXT), synthetic: true } };
     }
-    const response = await request("/api/mvp/context");
+    const response = await request("/api/rail/context");
     if (!response.ok) return response;
     return { ok: true, data: { ...response.data, synthetic: false } };
   }
@@ -258,7 +258,7 @@ export function createApi({ live = false } = {}) {
       offset: String(offset),
       limit: String(limit),
     });
-    return request(`/api/mvp/stations?${params.toString()}`);
+    return request(`/api/rail/stations?${params.toString()}`);
   }
 
   async function searchTrips({ datasetVersion, fromStopId, toStopId, referenceServiceDate }) {
@@ -285,7 +285,7 @@ export function createApi({ live = false } = {}) {
       toStopId: toStopId ?? "",
       referenceServiceDate: referenceServiceDate ?? "",
     });
-    return request(`/api/mvp/trips?${params.toString()}`);
+    return request(`/api/rail/trips?${params.toString()}`);
   }
 
   async function loadTripStops({ datasetVersion, tripId, referenceServiceDate }) {
@@ -311,7 +311,7 @@ export function createApi({ live = false } = {}) {
       datasetVersion: datasetVersion ?? "",
       referenceServiceDate: referenceServiceDate ?? "",
     });
-    return request(`/api/mvp/trips/${encodeURIComponent(tripId)}/stops?${params.toString()}`);
+    return request(`/api/rail/trips/${encodeURIComponent(tripId)}/stops?${params.toString()}`);
   }
 
   async function loadGeometry({
@@ -355,7 +355,7 @@ export function createApi({ live = false } = {}) {
       boardSequence: String(boardSequence),
       alightSequence: String(alightSequence),
     });
-    return request(`/api/mvp/trips/${encodeURIComponent(tripId)}/geometry?${params.toString()}`, { signal });
+    return request(`/api/rail/trips/${encodeURIComponent(tripId)}/geometry?${params.toString()}`, { signal });
   }
 
   /* ---------- 旧多城市/规划/AI 适配器（后置功能，页面不再挂载） ---------- */

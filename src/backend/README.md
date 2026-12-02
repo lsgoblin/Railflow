@@ -79,7 +79,7 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 #   --railflow.frontend.dir=D:/test/RailFlow/src/frontend
 ```
 
-`web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/mvp/**` 同源，保持 ES Modules 无构建。`schema`/`import` 仍为非 Web 进程，不挂载静态文件。
+`web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/rail/**` 同源，保持 ES Modules 无构建。`schema`/`import` 仍为非 Web 进程，不挂载静态文件。
 
 `/api/replay/cities`、`/api/replay/cities/{cityId}`、`/api/replay/locations` 查询全量目录，`POST /api/replay/plans` 生成历史行程。目录种子随 JAR 发布，首次查询与已激活 GTFS 的全部站码对账，初始化完成后按数据集缓存。规划首次调用加载同一数据集的停站和开行日历，复用现有 schema 和导入产物。参数、示例和归属来源见 [城市行程历史回放](../../docs/design/city-replay.md)。
 
@@ -118,7 +118,7 @@ stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP
 
 ## 5. 只读 API
 
-前缀 `/api/mvp`，无登录；响应 `application/json;charset=UTF-8`；失败统一 `{"error":{"code":"…","message":"…"}}`。所有 ID 区分大小写，参数需 URL 编码。
+前缀 `/api/rail`，无登录；响应 `application/json;charset=UTF-8`；失败统一 `{"error":{"code":"…","message":"…"}}`。所有 ID 区分大小写，参数需 URL 编码。
 
 | 方法/路径 | 参数 | 说明 |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ MVP-C1.2 起 `Dataset` 与 `ImportRun` 各带必有 `warnings:string[]`：`/cont
 ### 示例
 
 ```powershell
-$v='gtfs-20261116-085531'; $d='2026-11-16'; $b='http://127.0.0.1:8080/api/mvp'
+$v='gtfs-20261116-085531'; $d='2026-11-16'; $b='http://127.0.0.1:8080/api/rail'
 Invoke-RestMethod "$b/context"
 Invoke-RestMethod "$b/stations?datasetVersion=$v&q=%E5%8D%97%E4%BA%AC%E5%8D%97"   # 南京南
 Invoke-RestMethod "$b/trips?datasetVersion=$v&fromStopId=NKH&toStopId=AOH&referenceServiceDate=$d"

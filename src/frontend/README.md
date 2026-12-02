@@ -21,7 +21,7 @@
 3. 添加、移除、重排城市或编辑站点、停留天数、日期、换乘间隔会自动请求规划。中间城市默认停留一天。较早请求的规划与几何响应无法覆盖较新行程。
 4. 列表按行程顺序显示实际到发站、车次、北京时间、停留和系统换乘。无路线时保留输入及已匹配区间。地图绘制有源几何的乘车区间，轨迹缺失时保留车次和原因。
 
-`/api/replay/cities`、`/api/replay/stations`、`/api/replay/locations` 和 `/api/replay/plans` 提供目录与规划。前端按规划给出的车次、参考服务日、站码与停站序号请求原有 `/api/mvp/trips/{tripId}/geometry`。详情见[城市行程历史回放契约](../../docs/design/city-replay.md)。
+`/api/replay/cities`、`/api/replay/stations`、`/api/replay/locations` 和 `/api/replay/plans` 提供目录与规划。前端按规划给出的车次、参考服务日、站码与停站序号请求 `/api/rail/trips/{tripId}/geometry`。详情见[城市行程历史回放契约](../../docs/design/city-replay.md)。
 
 输入关键词后可点击「搜索高德地点」查询普通地点。本地城市与铁路站联想独立运行。选择高德地点后可在地图上定位，并在详情里查找、选择和确认要加入行程的本地城市或铁路站。普通地点查询由同源 `/api/places` 提供，凭据配置见[后端运行说明](../backend/README.md#4-运行三个-profile)。
 

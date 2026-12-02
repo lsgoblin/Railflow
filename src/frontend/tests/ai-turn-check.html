@@ -87,7 +87,7 @@ window.fixtureTimeout = (ms) => {
 };
 window.fixtureFetch = (url, options) => {
   const { pathname } = new URL(url, location.href);
-  if (pathname === "/api/mvp/context") return json({ dataset, defaultReferenceServiceDate: date });
+  if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: date });
   if (pathname === "/api/replay/cities") return json({ items: cities });
   if (pathname === "/api/replay/stations") return json({ items: stations });
   if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
