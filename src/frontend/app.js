@@ -5,7 +5,7 @@ import { gcj02ToWgs84, initMapController } from "./map.js";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
-import { createAiPlanApplication } from "./ai-plan-receipt.js";
+import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
 
@@ -52,7 +52,11 @@ let aiTurn;
 let aiDraft;
 let aiQueryDraft;
 let aiPreview;
-let aiPreference;
+const trips = new Map([[1, {}]]);
+let visibleTrip = 1;
+let targetTrip = 1;
+let sessionTransfer;
+let sessionPreference;
 let appliedSuggestion;
 let routeVersion = 0;
 let departureEdited = false;
@@ -95,7 +99,7 @@ function focusNode(nodeId, control) {
 
 function editNodes(previous, focusId, control) {
   const current = currentAiDraft();
-  const patch = aiDraft ? mergeManualStops(aiDraft, previous, nodes) : {};
+  const patch = aiDraft && targetTrip === visibleTrip ? mergeManualStops(aiDraft, previous, nodes) : {};
   if (previous[0] !== nodes[0]) patch.origin = current.origin;
   if ((previous.length > 1 ? previous.at(-1) : null) !== current.destination) {
     patch.destination = current.destination;
@@ -472,6 +476,7 @@ function planBody(orderedNodes, departureDate, referenceDate, minimumTransferMin
 
 async function recalculate() {
   planRequest?.abort();
+  expireAiRoute(trips.get(visibleTrip).routeAction);
   plan = undefined;
   geometry = new Map();
   selectedTrain = undefined;
@@ -497,7 +502,10 @@ async function recalculate() {
   const request = new AbortController();
   planRequest = request;
   status.textContent = "正在计算行程…";
-  const response = await api.replayPlan(planBody(nodes, departure.value, reference.value, transfer.valueAsNumber), request.signal);
+  const body = planBody(nodes, departure.value, reference.value, transfer.valueAsNumber);
+  const { window } = trips.get(visibleTrip);
+  if (window) body.firstDepartureWindow = window;
+  const response = await api.replayPlan(body, request.signal);
   if (request.signal.aborted) return;
   if (!response.ok) {
     status.textContent = errorText(response.error);
@@ -592,9 +600,9 @@ function editAiNode(node, field) {
 
 function invalidateAi(changes, { patchQuery = false } = {}) {
   routeVersion++;
+  if (targetTrip !== visibleTrip) changes = undefined;
   aiPreview = undefined;
-  aiQueryDraft = patchQuery && aiQueryDraft ? { ...aiQueryDraft, ...changes } : undefined;
-  for (const control of aiLog.querySelectorAll("[data-ai-route]")) control.remove();
+  if (changes) aiQueryDraft = patchQuery && aiQueryDraft ? { ...aiQueryDraft, ...changes } : undefined;
   if (aiDraft && changes) {
     const unresolved = { ...aiDraft.unresolved };
     for (const end of ["origin", "destination"]) {
@@ -612,19 +620,62 @@ function invalidateAi(changes, { patchQuery = false } = {}) {
 }
 
 function clearAiPlanActions() {
-  for (const control of aiLog.querySelectorAll("[data-ai-route], [data-ai-suggestion]")) control.remove();
+  for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
 }
 
-function currentAiDraft(newItinerary = false) {
-  const chosenDate = !newItinerary && (departureEdited || nodes.length > 1) && departure.validity.valid ? departure.value : null;
-  const destination = !newItinerary && nodes.length > 1 ? nodes.at(-1) : null;
+function expireAiRoute(action) {
+  if (!action) return;
+  action.disabled = true;
+  action.textContent = "方案已更新";
+}
+
+function visibleRoute() {
+  return { nodes: [...nodes], plan, geometry, selectedTrain, appliedSuggestion, departureEdited,
+    departureDate: departure.value, referenceDate: reference.value, transferValue: transfer.value, status: status.textContent };
+}
+
+function selectAiTarget(number) {
+  if (number === targetTrip) return;
+  Object.assign(trips.get(targetTrip), { aiDraft, aiQueryDraft, aiPreview });
+  targetTrip = number;
+  ({ aiDraft, aiQueryDraft, aiPreview } = trips.get(number));
+  clearAiPlanActions();
+}
+
+function selectVisibleTrip(number) {
+  if (number === visibleTrip) return;
+  planRequest?.abort();
+  planRequest = undefined;
+  clearSelectedPlace();
+  trips.get(visibleTrip).route = visibleRoute();
+  visibleTrip = number;
+  const route = trips.get(number).route;
+  nodes.splice(0, nodes.length, ...(route?.nodes ?? []));
+  plan = route?.plan;
+  geometry = route?.geometry ?? new Map();
+  selectedTrain = route?.selectedTrain;
+  appliedSuggestion = route?.appliedSuggestion;
+  departureEdited = route?.departureEdited ?? false;
+  departure.value = route?.departureDate ?? context.defaultReferenceServiceDate;
+  reference.value = route?.referenceDate ?? context.defaultReferenceServiceDate;
+  transfer.value = route?.transferValue ?? "";
+  status.textContent = route?.status ?? "";
+}
+
+function currentAiDraft(newItinerary = false, number = visibleTrip) {
+  const trip = trips.get(number);
+  const route = number === visibleTrip ? visibleRoute() : trip.route;
+  const ordered = newItinerary ? [] : route?.nodes ?? [];
+  const chosenDate = !newItinerary && (route?.departureEdited || ordered.length > 1) ? route.departureDate : null;
+  const destination = ordered.length > 1 ? ordered.at(-1) : null;
   return {
-    origin: newItinerary ? null : nodes[0], destination, stops: newItinerary ? [] : nodes.slice(1, -1),
+    origin: ordered[0], destination, stops: ordered.slice(1, -1), targetTrip: number,
     pendingStops: [], unresolved: {},
-    departureDate: chosenDate, referenceDate: reference.validity.valid ? reference.value : null,
-    minimumTransferMinutes: transfer.validity.valid ? transfer.valueAsNumber : null,
-    preference: newItinerary ? null : aiPreference,
-    suggestion: destination === appliedSuggestion?.node ? appliedSuggestion : null,
+    departureDate: chosenDate, referenceDate: route?.referenceDate ?? context?.defaultReferenceServiceDate,
+    tripTransfer: trip.transfer, window: trip.window, tripPreference: trip.preference,
+    minimumTransferMinutes: trip.transfer ?? sessionTransfer,
+    preference: trip.preference ?? sessionPreference,
+    suggestion: destination === route?.appliedSuggestion?.node ? route?.appliedSuggestion : null,
   };
 }
 
@@ -636,13 +687,15 @@ function describeAiNode(node) {
 }
 
 function renderAiSummary() {
-  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft();
+  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const summary = $("#ai-summary");
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
     `${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
-  const labels = [route, draft.departureDate && `出发 ${draft.departureDate}`,
+  const labels = [trips.size > 1 && `第 ${targetTrip} 趟`, route, draft.departureDate && `出发 ${draft.departureDate}`,
     draft.departureDate && draft.referenceDate && `历史参考日 ${draft.referenceDate}`,
     draft.minimumTransferMinutes && `最短换乘 ${draft.minimumTransferMinutes} 分钟`,
+    draft.window?.earliest && `首班不早于 ${draft.window.earliest}`,
+    draft.window?.latest && `首班不晚于 ${draft.window.latest}`,
     draft.preference && `偏好 ${draft.preference}`,
     draft.suggestion?.node && `建议目的城市 ${draft.suggestion.node.city.name}`].filter(Boolean);
   summary.hidden = !labels.length;
@@ -679,7 +732,9 @@ function isConditionalAiDraft(draft) {
   return draft.continueWhen || draft.alternatives?.length;
 }
 
-function explainAiPlan() {
+function explainAiPlan(number) {
+  const route = number === visibleTrip ? visibleRoute() : trips.get(number).route;
+  const { plan, geometry } = route ?? {};
   const trains = plan?.legs.flatMap((leg) => leg.trains.map((train, index) => {
     const { trip, departureDateTime, arrivalDateTime } = train;
     const shape = geometry.get(trainKey(leg, index));
@@ -698,15 +753,13 @@ function explainAiPlan() {
 }
 
 function routeAiIntent(intent) {
+  const rules = intent.railPreferences ?? {};
   switch (intent.operation) {
     case "GREETING":
       addAiMessage("assistant", "你好！我可以帮你规划铁路行程。");
       return;
     case "OUT_OF_SCOPE":
       addAiMessage("assistant", "我可以协助规划铁路行程、查看已匹配的方案或识别停留景点需求。");
-      return;
-    case "EXPLAIN":
-      addAiMessage("assistant", explainAiPlan());
       return;
     case "ATTRACTIONS":
       addAiMessage("assistant", "规划师暂未接入停留景点查询。");
@@ -715,20 +768,36 @@ function routeAiIntent(intent) {
     case "COMPARE":
     case "CREATE":
     case "MODIFY":
+    case "EXPLAIN":
       break;
     default:
       throw new AiTurnError("service_error", "AI 未返回可识别的回合类型，请重试。");
+  }
+
+  const requested = rules.targetTrip ?? targetTrip;
+  const next = trips.size + 1;
+  const newTrip = requested === 0 || (!trips.has(requested) && requested === next);
+  if ((!newTrip && !trips.has(requested)) || (newTrip && ["MODIFY", "EXPLAIN"].includes(intent.operation))) {
+    addAiMessage("assistant", "你想处理会话里的哪一趟行程？请给出趟次或起终点。");
+    return { inputRequired: true };
+  }
+  if (newTrip) trips.set(next, {});
+  selectAiTarget(newTrip ? next : requested);
+  if (intent.operation === "EXPLAIN") {
+    addAiMessage("assistant", explainAiPlan(targetTrip));
+    return;
   }
 
   const queryOnly = intent.operation === "QUERY" || intent.operation === "COMPARE";
   if (intent.boundary !== (queryOnly ? "QUERY_ONLY" : "ITINERARY_CHANGE")) {
     throw new AiTurnError("service_error", "AI 未返回与回合类型一致的操作范围，请重试。");
   }
-  if (!queryOnly && aiQueryDraft && !isConditionalAiDraft(intent) && !intent.stops.length && [
+  if (!queryOnly && aiQueryDraft && !Object.entries(rules).some(([key, value]) => key !== "targetTrip" && value) &&
+      !isConditionalAiDraft(intent) && !intent.stops.length && [
     intent.origin, intent.destination, intent.region, intent.departureDate,
     intent.referenceDate, intent.minimumTransferMinutes, intent.preference,
   ].every((value) => value == null)) {
-    if (intent.operation === "MODIFY" && aiPreview) {
+    if (intent.operation === "MODIFY" && aiPreview?.previewVersion === routeVersion) {
       const selected = { ...aiPreview, operation: intent.operation, boundary: intent.boundary,
         continueWhen: null, alternatives: [] };
       aiQueryDraft = aiPreview = undefined;
@@ -740,7 +809,8 @@ function routeAiIntent(intent) {
   }
   const creating = intent.operation === "CREATE";
   const previous = queryOnly ? aiQueryDraft : creating && aiDraft?.operation !== "CREATE" ? undefined : aiDraft;
-  const draft = mergeIntent(previous ?? currentAiDraft(creating), intent, resolveAiPlace);
+  const draft = mergeIntent(previous ?? currentAiDraft(creating, targetTrip), intent, resolveAiPlace);
+  mergeAiPreferences(draft, intent, rules);
   const sameOperation = previous?.operation === intent.operation;
   draft.operation = intent.operation;
   draft.boundary = intent.boundary;
@@ -754,6 +824,49 @@ function routeAiIntent(intent) {
     aiDraft = draft;
   }
   return draft;
+}
+
+function mergeAiPreferences(draft, intent, rules) {
+  const trip = trips.get(targetTrip);
+  // Clear the confirmed fallback as well as the draft, so revisiting this trip cannot revive a cleared value.
+  const clearTripRule = (key, field) => {
+    delete trip[key];
+    delete draft[field];
+    if (aiDraft) delete aiDraft[field];
+    if (aiQueryDraft) delete aiQueryDraft[field];
+  };
+  const transferValue = intent.minimumTransferMinutes;
+  const preference = intent.preference;
+  if (rules.clearWindow && rules.clarification !== "WINDOW") clearTripRule("window", "window");
+  if (rules.earliest || rules.latest) {
+    const next = draft.windowConflict ? {} : { ...draft.window };
+    if (rules.earliest) next.earliest = rules.earliest;
+    if (rules.latest) next.latest = rules.latest;
+    draft.window = next;
+  }
+  if (rules.clarification !== "TRANSFER") {
+    if (rules.sessionTransfer) {
+      if (rules.clearTransfer) sessionTransfer = undefined;
+      if (transferValue != null) sessionTransfer = transferValue;
+    } else {
+      if (rules.clearTransfer) clearTripRule("transfer", "tripTransfer");
+      if (transferValue != null) draft.tripTransfer = transferValue;
+    }
+  }
+  if (rules.sessionPreference) {
+    if (preference != null) sessionPreference = preference || undefined;
+  } else if (preference != null) {
+    if (!preference) clearTripRule("preference", "tripPreference");
+    else draft.tripPreference = preference;
+  }
+  if (rules.clearWindow || rules.earliest || rules.latest) draft.windowConflict = false;
+  if (rules.clearTransfer || transferValue != null) draft.transferConflict = false;
+  if (rules.clarification === "WINDOW") draft.windowConflict = true;
+  if (rules.clarification === "TRANSFER") draft.transferConflict = true;
+  draft.minimumTransferMinutes = (rules.clarification !== "TRANSFER" ? transferValue : null)
+    ?? draft.tripTransfer ?? sessionTransfer;
+  draft.preference = draft.tripPreference ?? sessionPreference;
+  draft.collectOnly = rules.collectOnly;
 }
 
 function resolveRailAlternatives(draft, missing) {
@@ -781,6 +894,10 @@ async function requestAiDraft(draft, turn) {
     throw new AiTurnError("date_outside_coverage", `历史参考日超出数据范围。请选择 ${coverageStart} 至 ${coverageEnd} 内的日期。`);
   }
   const missing = questions(draft, coverageStart, coverageEnd);
+  if (draft.windowConflict || (draft.window?.earliest && draft.window.latest && draft.window.earliest > draft.window.latest)) {
+    missing.push("首班车时段有冲突或跨午夜。请确认实际出发日期，以及该日的北京时间范围。");
+  }
+  if (draft.transferConflict) missing.push("请确认一个最短换乘间隔（正整数分钟）。");
   const alternatives = resolveRailAlternatives(draft, missing);
   const query = draft.boundary === "QUERY_ONLY";
   const suggested = draft.suggestion?.node;
@@ -799,9 +916,10 @@ async function requestAiDraft(draft, turn) {
 
   const ordered = [draft.origin, ...draft.stops, draft.destination];
   const primary = planBody(ordered, draft.departureDate, draft.referenceDate, draft.minimumTransferMinutes);
-  return requestAiRailTurn(api, turn, {
-    operation: draft.operation, boundary: draft.boundary, primary, continueWhen: draft.continueWhen, alternatives,
-  });
+  if (draft.window) primary.firstDepartureWindow = draft.window;
+  draft.dispatch = { operation: draft.operation, boundary: draft.boundary, primary,
+    continueWhen: draft.continueWhen, alternatives, targetTrip: draft.targetTrip, preference: draft.preference };
+  return requestAiRailTurn(api, turn, draft.dispatch);
 }
 
 const cityNameFor = (id) => cities.get(id)?.name;
@@ -824,14 +942,20 @@ function draftFromRailRequest(draft, request) {
 }
 
 function applyAiDraft(candidate, { draft, request, receipt }) {
+  const { planVersion } = candidate;
   const selected = draftFromRailRequest(draft, request);
   const ordered = [selected.origin, ...selected.stops, selected.destination];
-  const text = formatAiRailResult({ receipt, reason: "goal_reached", applied: true }, cityNameFor);
+  const number = draft.targetTrip;
+  const text = formatAiRailResult({ receipt, reason: "goal_reached", applied: true,
+    recommendation: draft.recommendation }, cityNameFor);
+  const trip = trips.get(number);
 
+  selectVisibleTrip(number);
   planRequest?.abort();
   planRequest = undefined;
   nodes.splice(0, nodes.length, ...ordered.map((node) => node.id ? node : { ...node, id: nextNodeId++ }));
-  aiPreference = selected.preference;
+  Object.assign(trip, { preference: selected.tripPreference, transfer: selected.tripTransfer,
+    window: selected.window });
   appliedSuggestion = selected.suggestion && { ...selected.suggestion, node: nodes.at(-1) };
   aiDraft = undefined;
   aiQueryDraft = undefined;
@@ -840,7 +964,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   departure.value = selected.departureDate;
   reference.value = selected.referenceDate;
   transfer.value = selected.minimumTransferMinutes;
-  plan = { ...candidate.plan, planVersion: candidate.planVersion };
+  plan = { ...candidate.plan, planVersion };
   geometry = candidate.geometry;
   selectedTrain = undefined;
   status.textContent = "行程已匹配，以下时间为北京时间。";
@@ -850,10 +974,27 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   renderResults();
   renderMap();
   for (const { city } of nodes) if (!stationLists.has(city.cityId)) loadStations(city.cityId);
-  const reply = addAiMessage("assistant", text, button("查看路线", () => {
+  expireAiRoute(trip.routeAction);
+  const routeAction = button("查看路线", () => {
+    const currentPlan = visibleTrip === number ? plan : trip.route?.plan;
+    if (currentPlan?.planVersion !== planVersion) {
+      expireAiRoute(routeAction);
+      return;
+    }
+    if (visibleTrip !== number || targetTrip !== number) {
+      invalidateAi();
+      selectAiTarget(number);
+      selectVisibleTrip(number);
+      renderNodes();
+      renderResults();
+      renderMap();
+      renderAiSummary();
+    }
     showTab("route", true);
-  }, { "data-ai-route": "" }));
-  reply.dataset.planVersion = candidate.planVersion;
+  }, { "data-ai-route": "" });
+  trip.routeAction = routeAction;
+  const reply = addAiMessage("assistant", trips.size > 1 ? `第 ${number} 趟\n${text}` : text, routeAction);
+  reply.dataset.planVersion = planVersion;
 }
 
 const acceptAiPlan = createAiPlanApplication({
@@ -863,9 +1004,11 @@ const acceptAiPlan = createAiPlanApplication({
   apply: applyAiDraft,
 });
 
-function settleAiRailResult(turn, draft, { action, reason, request, receipt }) {
+function settleAiRailResult(turn, draft, result) {
+  const { action, reason, request, receipt, recommendation } = result;
   const authorization = { operation: draft.operation, boundary: draft.boundary };
-  if (typeof reason !== "string" || !reason) throw invalidRailReceipt();
+  if (typeof reason !== "string" || !reason || result.targetTrip !== draft.targetTrip || targetTrip !== draft.targetTrip ||
+      !matchesRailDispatch(result, draft.dispatch)) throw invalidRailReceipt();
   if (receipt && (receipt.requestId !== turn.state.id || receipt.itineraryVersion !== turn.state.routeVersion ||
       receipt.operation !== authorization.operation || receipt.boundary !== authorization.boundary ||
       receipt.datasetVersion !== context.dataset.version)) throw invalidRailReceipt();
@@ -873,11 +1016,18 @@ function settleAiRailResult(turn, draft, { action, reason, request, receipt }) {
     if (reason !== "goal_reached" || action !== (draft.boundary === "QUERY_ONLY" ? "PREVIEW" : "APPLY")) {
       throw invalidRailReceipt();
     }
+    const segmentIds = Array.isArray(receipt?.geometries) && receipt.geometries.map(({ segment }) =>
+      [segment?.tripId, segment?.referenceServiceDate, segment?.boardSequence, segment?.alightSequence]);
+    if (draft.previewSegments && JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments)) {
+      throw new AiTurnError("invalid_receipt", "这次核对的车次与原候选不同，请重新查询后再确认。");
+    }
+    draft.recommendation = recommendation;
     const accepted = acceptAiPlan({ turn, receipt, authorization, request, draft });
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
-      aiPreview = draftFromRailRequest(draft, request);
-      const reply = addAiMessage("assistant", formatAiRailResult({ receipt, reason }, cityNameFor));
+      aiPreview = { ...draftFromRailRequest(draft, request), previewSegments: segmentIds, previewVersion: routeVersion };
+      const text = formatAiRailResult({ receipt, reason, recommendation }, cityNameFor);
+      const reply = addAiMessage("assistant", trips.size > 1 ? `第 ${targetTrip} 趟\n${text}` : text);
       reply.dataset.planVersion = accepted.candidate.planVersion;
     }
     turn.complete();
@@ -890,7 +1040,8 @@ function settleAiRailResult(turn, draft, { action, reason, request, receipt }) {
   }
   const needsInput = action === "ASK";
   if (!needsInput && action !== "EXPLAIN" && action !== "END") throw invalidRailReceipt();
-  const message = formatAiRailResult({ receipt, reason, needsInput }, cityNameFor);
+  const details = formatAiRailResult({ receipt, reason, needsInput, conditions: draft.dispatch.primary }, cityNameFor);
+  const message = trips.size > 1 ? `第 ${targetTrip} 趟\n${details}` : details;
   if (needsInput) {
     addAiMessage("assistant", message);
     turn.needsInput(reason);
@@ -927,9 +1078,17 @@ async function runAi(message, acceptedDraft) {
   if (message) lastUnanswered = message;
   try {
     if (!draft) {
-      const known = aiQueryDraft ?? aiDraft ?? currentAiDraft();
+      const known = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
       const response = await turn.call("intent", (signal) => api.aiIntent({ message, context: {
-        intentRouting: true, operation: known.operation, boundary: known.boundary,
+        intentRouting: true, railPreferencesEnabled: true, targetTrip,
+        trips: [...trips].map(([number, entry]) => {
+          const route = number === visibleTrip ? nodes : entry.route?.nodes;
+          const draft = number === targetTrip ? known : entry.aiQueryDraft ?? entry.aiDraft;
+          return { number, origin: describeAiNode(draft?.origin ?? route?.[0]),
+            destination: describeAiNode(draft?.destination ?? route?.at(-1)) };
+        }),
+        firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
+        operation: known.operation, boundary: known.boundary,
         continueWhen: known.continueWhen, alternatives: known.alternatives,
         origin: describeAiNode(known.origin), destination: describeAiNode(known.destination),
         stops: known.stops.map((node) => ({ place: describeAiNode(node), stayDays: node.stayDays ?? 1 })),
@@ -947,10 +1106,13 @@ async function runAi(message, acceptedDraft) {
     } else {
       aiDraft = draft;
     }
-    const result = draft ? await requestAiDraft(draft, turn) : null;
+    const result = draft && !draft.inputRequired && !draft.collectOnly ? await requestAiDraft(draft, turn) : null;
     if (!current()) return;
     if (result) settleAiRailResult(turn, draft, result);
-    else if (draft) turn.needsInput();
+    else if (draft?.collectOnly) {
+      addAiMessage("assistant", `已记录第 ${draft.targetTrip} 趟的行程条件。需要查车时告诉我。`);
+      turn.complete();
+    } else if (draft) turn.needsInput();
     else turn.complete();
     if (turn.state.status === "cancelled") return;
     if (message && aiInput.value === inputValue) aiInput.value = "";
@@ -1136,7 +1298,14 @@ $("#ai-form").addEventListener("submit", (event) => {
 for (const [input, field] of [[departure, "departureDate"], [reference, "referenceDate"], [transfer, "minimumTransferMinutes"]]) {
   input.addEventListener("input", () => {
     if (input === departure) departureEdited = true;
-    invalidateAi({ [field]: currentAiDraft()[field] }, { patchQuery: true });
+    if (input === transfer) {
+      const value = transfer.validity.valid ? transfer.valueAsNumber : undefined;
+      trips.get(visibleTrip).transfer = value;
+      invalidateAi({ tripTransfer: value, minimumTransferMinutes: value ?? sessionTransfer,
+        transferConflict: false }, { patchQuery: true });
+    } else {
+      invalidateAi({ [field]: currentAiDraft()[field] }, { patchQuery: true });
+    }
   });
   input.addEventListener("change", () => recalculate());
 }

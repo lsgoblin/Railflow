@@ -93,6 +93,25 @@ class AiIntentServiceTest {
     }
 
     @Test
+    void decodesTargetLocalWindowAndStrictlyValidatesTimeAndScopeFields() throws IOException {
+        var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
+        String valid = """
+                {"operation":"QUERY","boundary":"QUERY_ONLY","minimumTransferMinutes":40,
+                 "railPreferences":{"targetTrip":2,"earliest":"10:00","latest":"10:00"}}
+                """;
+        var intent = service.decode(response("stop", valid), LocalDate.now(BEIJING));
+        assertEquals(2, intent.railPreferences().targetTrip());
+        assertEquals(40, intent.minimumTransferMinutes());
+        assertEquals("10:00", intent.railPreferences().earliest());
+        for (String invalid : List.of(valid.replace("10:00", "24:00"),
+                valid.replace("\"targetTrip\":2", "\"targetTrip\":2.5"),
+                valid.replace("\"targetTrip\":2", "\"sessionTransfer\":\"true\""))) {
+            assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                    () -> service.decode(response("stop", invalid), LocalDate.now(BEIJING))).code());
+        }
+    }
+
+    @Test
     void keepsFirstQuerySeparateFromAuthorizedAlternatives() throws IOException {
         var service = new AiIntentService("", null, "fixture", mapper, BEIJING, Duration.ofSeconds(1));
         var intent = service.decode(response("stop", """

@@ -6,7 +6,7 @@
 <p role="status">正在运行…</p>
 <script type="module">
 import { createAiTurn } from "../ai-turn.js";
-import { createAiPlanApplication, verifyAiPlanReceipt } from "../ai-plan-receipt.js";
+import { createAiPlanApplication, matchesRailDispatch, verifyAiPlanReceipt } from "../ai-plan-receipt.js";
 
 const datasetVersion = "fixture";
 const date = "2026-11-16";
@@ -75,6 +75,22 @@ try {
     { calls: [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: { ...request, minimumTransferMinutes: 10 } }] }]) {
     check(!verifyAiPlanReceipt({ ...change, receipt: { ...change.receipt, ...mismatch } }), "拒绝不匹配的回执");
   }
+  const bounded = { ...request, firstDepartureWindow: { earliest: "08:00", latest: "08:00" } };
+  const boundedCalls = [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: bounded }];
+  check(verifyAiPlanReceipt({ ...change, request: bounded, receipt: { ...change.receipt, calls: boundedCalls } }),
+    "首班 08:00 满足包含边界的精确窗口");
+  const outside = { ...bounded, firstDepartureWindow: { earliest: "08:01" } };
+  check(!verifyAiPlanReceipt({ ...change, request: outside, receipt: { ...change.receipt,
+    calls: [{ ...boundedCalls[0], planRequest: outside }] } }), "符合派发参数的回执仍必须满足实际发车时间");
+  const dispatch = { primary: bounded, continueWhen: "NO_MATCH", alternatives: [{ departureDate: "2026-11-17" }] };
+  const nextDay = { ...bounded, departureDate: "2026-11-17", referenceDate: "2026-11-17" };
+  const afterMiss = [{ ...boundedCalls[0], outcome: "NO_MATCH" }, { ...boundedCalls[0], planRequest: nextDay }];
+  check(matchesRailDispatch({ request: nextDay, calls: afterMiss }, dispatch), "只在无匹配后接受保持硬条件的授权备选");
+  const relaxed = { ...nextDay, firstDepartureWindow: undefined };
+  check(!matchesRailDispatch({ request: relaxed, calls: [afterMiss[0], { ...afterMiss[1], planRequest: relaxed }] },
+    dispatch), "拒绝放宽时间窗的备选即使其派发与回执自洽");
+  check(!matchesRailDispatch({ request: nextDay, calls: [boundedCalls[0], afterMiss[1]] }, dispatch),
+    "首查有解时拒绝派发授权备选");
   activeDataset = "new";
   check(accept(change).reason === "dataset_changed", "数据版本变化时停止应用");
   activeDataset = datasetVersion;

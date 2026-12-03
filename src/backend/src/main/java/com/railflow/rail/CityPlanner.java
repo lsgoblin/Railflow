@@ -1,5 +1,6 @@
 package com.railflow.rail;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
@@ -9,6 +10,7 @@ import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.model.DatasetRow;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
@@ -38,14 +41,14 @@ public class CityPlanner {
     }
 
     public Plan plan(Request request) {
-        return plan(request, false).plan();
+        return plan(request, false, false, null).plan();
     }
 
-    DetailedPlan planForTool(Request request) {
-        return plan(request, true);
+    DetailedPlan planForTool(Request request, boolean recommend, Runnable checkActive) {
+        return plan(request, true, recommend, checkActive);
     }
 
-    private DetailedPlan plan(Request request, boolean diagnoseConnection) {
+    private DetailedPlan plan(Request request, boolean diagnoseConnection, boolean recommend, Runnable checkActive) {
         if (request == null || request.nodes() == null || request.nodes().size() < 2) {
             throw invalid("行程至少需要两个城市节点");
         }
@@ -56,6 +59,8 @@ public class CityPlanner {
             throw invalid("departureDate 年份超出范围");
         }
         int minimumTransfer = positiveInteger(request.minimumTransferMinutes(), "minimumTransferMinutes");
+        DepartureWindow window = request.firstDepartureWindow();
+        if (window != null) window.validate();
         var resolved = datasets.resolve(version);
         DatasetRow dataset = resolved.row();
         datasets.requireCoverage(dataset, reference);
@@ -84,13 +89,34 @@ public class CityPlanner {
         var schedule = timetable.load(dataset.id);
         var groups = directory.stopCodesByGroup();
         var crossStation = CrossStationTransfers.load(resolved, directory);
-        var search = new Search(schedule, nodes, dataset.coverageEnd, minimumTransfer * 60L, groups, crossStation);
+        var search = new Search(schedule, nodes, dataset.coverageEnd, minimumTransfer * 60L, groups, crossStation, window);
         Attempt attempt = search.from(0, reference);
         // Diagnostic only: an onward chain from the arrival day can prove that connections blocked this query.
         boolean blockedConnection = diagnoseConnection && NO_ROUTE.equals(attempt.reason())
                 && attempt.paths().isEmpty()
-                && new Search(schedule, nodes.subList(0, 2), dataset.coverageEnd, 0, groups, crossStation, true)
+                && new Search(schedule, nodes.subList(0, 2), dataset.coverageEnd, 0, groups, crossStation, true,
+                        window, null, null)
                         .from(0, reference).reason() == null;
+        Plan primary = describe(attempt, version, departure, reference, offset, nodes, directory, search);
+        Plan alternative = null;
+        if (recommend && attempt.reason() == null) {
+            // A second valid option seeks more transfer slack, or a later first train for a direct itinerary.
+            var slack = primary.legs().stream().flatMap(leg -> leg.connections().stream())
+                    .mapToLong(connection -> connection.availableSeconds() - connection.transferSeconds()).min();
+            var comparison = new Search(schedule, nodes, dataset.coverageEnd,
+                    slack.isPresent() ? slack.getAsLong() + 1 : minimumTransfer * 60L, groups, crossStation,
+                    false, window, slack.isPresent() ? null : attempt.paths().get(0).firstDeparture(), checkActive)
+                    .from(0, reference);
+            if (comparison.reason() == null) {
+                // Report the user's transfer threshold, not the stricter search used to find this option.
+                alternative = describe(comparison, version, departure, reference, offset, nodes, directory, search);
+            }
+        }
+        return new DetailedPlan(primary, blockedConnection, alternative);
+    }
+
+    private static Plan describe(Attempt attempt, String version, LocalDate departure, LocalDate reference,
+                                 long offset, List<Visit> nodes, CityCatalog.Snapshot directory, Search search) {
         List<Leg> legs = new ArrayList<>();
         for (int i = 0; i < attempt.paths().size(); i++) {
             Path path = attempt.paths().get(i);
@@ -113,8 +139,8 @@ public class CityPlanner {
             legs.add(new Leg(i, nodes.get(i).node().cityId(), nodes.get(i + 1).node().cityId(),
                     connections.size(), List.copyOf(trains), List.copyOf(connections)));
         }
-        return new DetailedPlan(new Plan(version, departure, reference, offset, nodes.stream().map(Visit::node).toList(),
-                List.copyOf(legs), attempt.failureIndex(), attempt.reason()), blockedConnection);
+        return new Plan(version, departure, reference, offset, nodes.stream().map(Visit::node).toList(),
+                List.copyOf(legs), attempt.failureIndex(), attempt.reason());
     }
 
     private static List<String> candidates(CityCatalog.CityDetail city, String requested) {
@@ -154,17 +180,28 @@ public class CityPlanner {
         private final Map<String, List<String>> codesByGroup;
         private final Map<String, Map<String, Integer>> crossStationSeconds;
         private final boolean probeConnections;
+        private final DepartureWindow firstDepartureWindow;
+        private final Long afterFirstDeparture;
+        private final Runnable checkActive;
         private final Map<String, String> groupsByCode = new HashMap<>();
         private final Map<Step, Attempt> memo = new HashMap<>();
 
         Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
                Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds) {
-            this(schedule, nodes, coverageEnd, transferSeconds, codesByGroup, crossStationSeconds, false);
+            this(schedule, nodes, coverageEnd, transferSeconds, codesByGroup, crossStationSeconds, null);
+        }
+
+        Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
+               Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds,
+               DepartureWindow firstDepartureWindow) {
+            this(schedule, nodes, coverageEnd, transferSeconds, codesByGroup, crossStationSeconds, false,
+                    firstDepartureWindow, null, null);
         }
 
         private Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
                        Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds,
-                       boolean probeConnections) {
+                       boolean probeConnections, DepartureWindow firstDepartureWindow, Long afterFirstDeparture,
+                       Runnable checkActive) {
             this.schedule = schedule;
             this.nodes = nodes;
             this.coverageEnd = coverageEnd;
@@ -172,6 +209,9 @@ public class CityPlanner {
             this.codesByGroup = codesByGroup;
             this.crossStationSeconds = crossStationSeconds;
             this.probeConnections = probeConnections;
+            this.firstDepartureWindow = firstDepartureWindow;
+            this.afterFirstDeparture = afterFirstDeparture;
+            this.checkActive = checkActive;
             codesByGroup.forEach((group, codes) -> {
                 if (codes.size() > 1) {
                     codes.forEach(code -> groupsByCode.put(code, group));
@@ -198,6 +238,11 @@ public class CityPlanner {
             }
             long start = RailTimetable.midnight(day);
             long end = RailTimetable.midnight(day.plusDays(1));
+            if (index == 0 && firstDepartureWindow != null) {
+                end = start + firstDepartureWindow.endSecond();
+                start += firstDepartureWindow.startSecond();
+            }
+            if (index == 0 && afterFirstDeparture != null) start = Math.max(start, afterFirstDeparture + 1);
             List<String> origins = nodes.get(index).departure();
             Map<String, Integer> targets = new HashMap<>();
             List<String> arrivals = nodes.get(index + 1).arrival();
@@ -280,6 +325,7 @@ public class CityPlanner {
                           Map<Destination, Path> options, Frontier frontier) {
             String originGroup = groupOf(frontier == null ? from : frontier.origin);
             for (Boarding board : schedule.departures(from, start)) {
+                if (checkActive != null) checkActive.run();
                 if (board.departure() >= end || board.departure() > query.lastArrival()) {
                     break;
                 }
@@ -415,7 +461,35 @@ public class CityPlanner {
     }
 
     public record Request(String datasetVersion, String departureDate, String referenceDate,
-                          BigDecimal minimumTransferMinutes, List<NodeInput> nodes) {
+                          BigDecimal minimumTransferMinutes, List<NodeInput> nodes,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) DepartureWindow firstDepartureWindow) {
+        public Request(String datasetVersion, String departureDate, String referenceDate,
+                       BigDecimal minimumTransferMinutes, List<NodeInput> nodes) {
+            this(datasetVersion, departureDate, referenceDate, minimumTransferMinutes, nodes, null);
+        }
+    }
+
+    public record DepartureWindow(String earliest, String latest) {
+        private static final Pattern CLOCK = Pattern.compile("(?:[01][0-9]|2[0-3]):[0-5][0-9]");
+
+        void validate() {
+            if ((earliest == null && latest == null) || !validClock(earliest) || !validClock(latest)
+                    || (earliest != null && latest != null && earliest.compareTo(latest) > 0)) {
+                throw invalid("首班车时间窗须为同一自然日内的北京时间 HH:mm");
+            }
+        }
+
+        private static boolean validClock(String value) {
+            return value == null || CLOCK.matcher(value).matches();
+        }
+
+        int startSecond() {
+            return earliest == null ? 0 : LocalTime.parse(earliest).toSecondOfDay();
+        }
+
+        int endSecond() {
+            return latest == null ? 86400 : LocalTime.parse(latest).toSecondOfDay() + 60;
+        }
     }
 
     public record Train(LocalDate referenceServiceDate, String fromCityId, String toCityId, MvpDtos.TripSummary trip,
@@ -435,6 +509,6 @@ public class CityPlanner {
                        List<Node> nodes, List<Leg> legs, Integer failedLegIndex, String emptyReason) {
     }
 
-    record DetailedPlan(Plan plan, boolean blockedConnection) {
+    record DetailedPlan(Plan plan, boolean blockedConnection, Plan alternative) {
     }
 }

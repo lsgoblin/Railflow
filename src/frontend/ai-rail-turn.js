@@ -1,6 +1,6 @@
 import { requireAiResponse } from "./ai-turn.js";
 
-export function requestAiRailTurn(api, turn, { operation, boundary, primary, continueWhen, alternatives }) {
+export function requestAiRailTurn(api, turn, request) {
   const { id: requestId, routeVersion: itineraryVersion } = turn.state;
   return turn.runBatch("rail", async (signal, budget) => {
     const notifyCancellation = () => queueMicrotask(() => {
@@ -13,7 +13,7 @@ export function requestAiRailTurn(api, turn, { operation, boundary, primary, con
     signal.addEventListener("abort", notifyCancellation, { once: true });
     try {
       return requireAiResponse(await api.aiRailTurn({
-        requestId, itineraryVersion, operation, boundary, primary, continueWhen, alternatives, ...budget,
+        requestId, itineraryVersion, ...request, ...budget,
       }, signal));
     } finally {
       signal.removeEventListener("abort", notifyCancellation);

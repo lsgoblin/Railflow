@@ -42,6 +42,7 @@ let pending;
 let railCalls = 0;
 let legacyCalls = 0;
 let railBody;
+let intentContext;
 let clears = 0;
 const deletes = [];
 const stop = (cityId) => stations.find((entry) => entry.cityId === cityId).station;
@@ -77,7 +78,7 @@ function fixedResult(body, request, type = "complete") {
     DATE_OUTSIDE_COVERAGE: "date_outside_coverage" }[outcome] ?? "goal_reached";
   const action = { NO_MATCH: "ASK", UNCONNECTABLE: "EXPLAIN", PARTIAL: "EXPLAIN", TIMEOUT: "END",
     DATE_OUTSIDE_COVERAGE: "EXPLAIN" }[outcome] ?? (boundary === "QUERY_ONLY" ? "PREVIEW" : "APPLY");
-  return { requestId, dispatchedCalls: calls.length, request: type === "invalid" ? { ...request, minimumTransferMinutes: 1 } : request,
+  return { requestId, targetTrip: body.targetTrip, dispatchedCalls: calls.length, request: type === "invalid" ? { ...request, minimumTransferMinutes: 1 } : request,
     action, reason, receipt, calls };
 }
 window.fixtureTimeout = (ms) => {
@@ -93,6 +94,7 @@ window.fixtureFetch = (url, options) => {
   if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
   if (pathname.endsWith("/geometry")) return json({ status: "READY", points: [[116, 36], [117, 35]] });
   if (pathname === "/api/ai/intent") {
+    intentContext = JSON.parse(options.body).context;
     if (mode === "timeout") return json({ error: { code: "AI_TIMEOUT" } }, 504);
     if (mode === "error") return json({ error: { code: "AI_UNAVAILABLE" } }, 502);
     if (mode === "header-timeout") return new Promise((_, reject) => {
@@ -106,6 +108,15 @@ window.fixtureFetch = (url, options) => {
     if (mode === "greeting") return json({ operation: "GREETING", stops: [] });
     if (mode === "apply-preview") return json({ operation: "MODIFY", boundary: "ITINERARY_CHANGE", stops: [] });
     const change = { operation: "MODIFY", boundary: "ITINERARY_CHANGE" };
+    const query = { operation: "QUERY", boundary: "QUERY_ONLY", stops: [] };
+    if (mode === "trip-two") return json({ ...change, operation: "CREATE", origin: "STOP-1", destination: "STOP-3", departureDate: date,
+      referenceDate: date, minimumTransferMinutes: 40, stops: [], railPreferences: { targetTrip: 2 } });
+    if (mode === "explain-first") return json({ operation: "EXPLAIN", stops: [], railPreferences: { targetTrip: 1 } });
+    if (mode === "trip-unclear") return json({ ...query, minimumTransferMinutes: 35, railPreferences: { targetTrip: -1 } });
+    if (mode === "trip-transfer") return json({ ...query, minimumTransferMinutes: 35 });
+    if (mode === "query-second") return json({ ...query, railPreferences: { targetTrip: 2 } });
+    if (mode === "redate-first") return json({ ...change, departureDate: "2026-12-06", stops: [],
+      railPreferences: { targetTrip: 1 } });
     if (mode === "multi-first") return json({ ...change, origin: "STOP-0", destination: "STOP-2", departureDate: "2026-12-02",
       referenceDate: "2026-11-17", minimumTransferMinutes: 30, stops: [
         { place: "天津", action: "UNCLEAR", position: "BEFORE", relativeTo: "济南" },
@@ -325,7 +336,46 @@ try {
     legs.nodes[0].departureStopId === "STOP-0" && legs.nodes[3].arrivalStopId === "STOP-2" &&
     legs.nodes[1].stayDays === 1 && legs.nodes[2].stayDays === 1 && legs.departureDate === "2026-12-05" &&
     legs.referenceDate === "2026-11-20" && legs.minimumTransferMinutes === 30, "停留顺序、指定车站、日期锚点及换乘保持");
-  output.textContent = "通过：回合预算、五种状态、六类失败、重试、手动编辑和迟到回执隔离。";
+  const latestReply = () => ui("#ai-log").lastElementChild;
+  const routeAction = () => latestReply().querySelector("[data-ai-route]");
+  const visibleVersion = () => ui("#replay-results").dataset.planVersion;
+  const firstReply = latestReply();
+  const firstAction = routeAction();
+  send("新增第二趟", "trip-two");
+  await waitFor(() => state() === "completed", "第二趟已确认");
+  const secondAction = routeAction();
+  const secondVersion = visibleVersion();
+  const secondRoute = route();
+  const beforeExplain = railCalls;
+  send("解释第一趟", "explain-first");
+  await waitFor(() => state() === "completed", "第一趟只读解释");
+  check(railCalls === beforeExplain && visibleVersion() === secondVersion && route() === secondRoute, "解释不切换可见路线或查车");
+  send("你好", "greeting");
+  await waitFor(() => state() === "completed", "插入普通问候");
+  send("换乘留35分钟", "trip-transfer");
+  await waitFor(() => state() === "completed", "省略趟次的续答完成");
+  check(intentContext.targetTrip === 1 && railBody.targetTrip === 1 && railBody.primary.minimumTransferMinutes === 35 &&
+    visibleVersion() === secondVersion && route() === secondRoute, "解释后的目标延续到意图与铁路查询");
+  send("有一趟换乘留35分钟", "trip-unclear");
+  await waitFor(() => state() === "needs_input", "不确定目标先补问");
+  check(railCalls === beforeExplain + 1 && latestReply().textContent.includes("哪一趟"), "目标歧义零铁路派发");
+  send("第二趟只查", "query-second");
+  await waitFor(() => state() === "completed", "显式指定的第二趟完成");
+  check(intentContext.targetTrip === 1 && railBody.targetTrip === 2 && railBody.primary.minimumTransferMinutes === 40 &&
+    visibleVersion() === secondVersion, "显式目标覆盖上下文，第二趟保留自身条件");
+  send("第一趟改到12月6日", "redate-first");
+  await waitFor(() => state() === "completed", "第一趟改期完成");
+  const updatedAction = routeAction();
+  const updatedVersion = latestReply().dataset.planVersion;
+  secondAction.click();
+  check(visibleVersion() === secondVersion && route() === secondRoute, "第二趟原入口可恢复路线");
+  firstAction.click();
+  check(firstReply.dataset.planVersion !== updatedVersion && firstAction.disabled && firstAction.textContent === "方案已更新" &&
+    visibleVersion() === secondVersion, "旧回复保留原版本且入口失效");
+  updatedAction.click();
+  check(visibleVersion() === updatedVersion && ui("#map-canvas").dataset.planVersion === updatedVersion &&
+    ui("#departure-date").value === "2026-12-06", "新版入口恢复同版路线、地图和日期");
+  output.textContent = "通过：回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答和路线版本。";
 } catch (error) {
   output.textContent = `失败：${error.message}`;
   throw error;

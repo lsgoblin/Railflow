@@ -2,6 +2,7 @@ package com.railflow.rail;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.railflow.rail.mapper.TimetableMapper.ScheduledStop;
 import com.railflow.rail.mapper.TimetableMapper.ServiceDay;
@@ -17,6 +18,40 @@ class CityPlannerTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 16);
     private final List<ScheduledStop> stops = new ArrayList<>();
     private final List<ServiceDay> calendar = new ArrayList<>();
+
+    @Test
+    void firstWindowFiltersBeforeRankingAtTheBoardingStopAndIncludesBothBoundaries() {
+        train("earlier", DAY, "A", 599, "B", 640);
+        train("middle", DAY.minusDays(1), "ORIGIN", 1420, "A", 2040);
+        stop("middle", "B", 3, 2060);
+        train("later", DAY, "A", 601, "B", 641);
+        var from = visit(0, "A");
+        var to = visit(0, "B");
+
+        assertEquals(List.of("earlier"), trains(search(30, DAY, from, to), 0));
+        assertEquals(List.of("earlier"), trains(window(null, "09:59", from, to), 0));
+        assertEquals(List.of("middle"), trains(window("10:00", null, from, to), 0));
+        var exact = window("10:00", "10:00", from, to);
+        assertEquals(List.of("middle"), trains(exact, 0));
+        assertEquals(DAY.minusDays(1), exact.paths().get(0).rides().get(0).boarding().run().serviceDate());
+        assertEquals("NO_ROUTE", window("10:02", null, from, to).reason());
+        assertThrows(com.railflow.common.ApiException.class,
+                () -> new CityPlanner.DepartureWindow("23:00", "02:00").validate());
+    }
+
+    @Test
+    void minimumTransferIsInclusiveAndCheckedAtEveryConnection() {
+        train("first", DAY, "A", 600, "X", 630);
+        train("39-at-first", DAY, "X", 669, "Y", 700);
+        train("40-at-first", DAY, "X", 670, "Y", 701);
+        train("39-at-second", DAY, "Y", 740, "B", 770);
+        train("40-at-second", DAY, "Y", 741, "B", 771);
+        var from = visit(0, "A");
+        var to = visit(0, "B");
+        assertEquals(List.of("first", "39-at-first", "39-at-second"), trains(search(39, DAY, from, to), 0));
+        assertEquals(List.of("first", "40-at-first", "40-at-second"), trains(search(40, DAY, from, to), 0));
+        assertEquals("NO_ROUTE", search(41, DAY, from, to).reason());
+    }
 
     @Test
     void triesArrivalCandidatesBeforeChangingDepartureAndPrefersDirect() {
@@ -246,6 +281,12 @@ class CityPlannerTest {
     private CityPlanner.Attempt search(int transferMinutes, LocalDate date, CityPlanner.Visit... visits) {
         return new CityPlanner.Search(RailTimetable.index(1, stops, calendar), List.of(visits),
                 DAY.plusDays(5), transferMinutes * 60L, Map.of(), Map.of()).from(0, date);
+    }
+
+    private CityPlanner.Attempt window(String earliest, String latest, CityPlanner.Visit... visits) {
+        return new CityPlanner.Search(RailTimetable.index(1, stops, calendar), List.of(visits),
+                DAY.plusDays(5), 1800, Map.of(), Map.of(), new CityPlanner.DepartureWindow(earliest, latest))
+                .from(0, DAY);
     }
 
     private static CityPlanner.Visit visit(int stayDays, String... stations) {

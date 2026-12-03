@@ -21,17 +21,58 @@ function matchesNode(node, expected, stayDays) {
     (node.departureStopId ?? null) === (expected.departureStopId ?? null);
 }
 
-function matchesQuery(calls, request) {
-  const lastPlan = Array.isArray(calls) && calls.findLast((call) => call?.tool === "RAIL_PLAN");
-  const actual = lastPlan?.planRequest;
-  return lastPlan?.outcome === "COMPLETE" && actual?.datasetVersion === request.datasetVersion &&
+function sameRequest(actual, request) {
+  return actual?.datasetVersion === request.datasetVersion &&
     actual.departureDate === request.departureDate && actual.referenceDate === request.referenceDate &&
     Number.isInteger(request.minimumTransferMinutes) && request.minimumTransferMinutes > 0 &&
-    actual.minimumTransferMinutes === request.minimumTransferMinutes && Array.isArray(actual.nodes) &&
+    actual.minimumTransferMinutes === request.minimumTransferMinutes &&
+    (actual.firstDepartureWindow?.earliest ?? null) === (request.firstDepartureWindow?.earliest ?? null) &&
+    (actual.firstDepartureWindow?.latest ?? null) === (request.firstDepartureWindow?.latest ?? null) &&
+    Array.isArray(actual.nodes) &&
     actual.nodes.length === request.nodes.length && request.nodes.every((node, index) => {
       const actualNode = actual.nodes[index];
       return matchesNode({ ...actualNode, stayDays: actualNode?.stayDays ?? null }, node, node?.stayDays ?? null);
     });
+}
+
+function matchesQuery(calls, request) {
+  const lastPlan = Array.isArray(calls) && calls.findLast((call) => call?.tool === "RAIL_PLAN");
+  return lastPlan?.outcome === "COMPLETE" && sameRequest(lastPlan.planRequest, request);
+}
+
+export function matchesRailDispatch(result, dispatch) {
+  const { primary, continueWhen, alternatives } = dispatch;
+  const allowed = [primary];
+  for (const alternative of continueWhen === "NO_MATCH" ? alternatives : []) {
+    const nodes = primary.nodes.map((node) => ({ ...node }));
+    if (alternative.origin) {
+      const { cityId, stopId } = alternative.origin;
+      const first = nodes[0];
+      if (cityId !== first.cityId) first.arrivalStopId = null;
+      first.cityId = cityId;
+      first.departureStopId = stopId;
+    }
+    if (alternative.destination) {
+      const { cityId, stopId } = alternative.destination;
+      const last = nodes.at(-1);
+      if (cityId !== last.cityId) last.departureStopId = null;
+      last.cityId = cityId;
+      last.arrivalStopId = stopId;
+    }
+    const departureDate = alternative.departureDate ?? primary.departureDate;
+    const iso = (date) => Date.parse(`${date}T00:00:00Z`);
+    const referenceDate = new Date(iso(primary.referenceDate) + iso(departureDate) - iso(primary.departureDate))
+      .toISOString().slice(0, 10);
+    const candidate = { ...primary, nodes, departureDate, referenceDate };
+    if (!allowed.some((request) => sameRequest(candidate, request))) allowed.push(candidate);
+  }
+  const log = result.receipt?.calls ?? result.calls ?? [];
+  if (!Array.isArray(log)) return false;
+  const calls = log.filter((call) => call?.tool === "RAIL_PLAN");
+  if (calls.length > allowed.length || calls.some((call, index) =>
+    !sameRequest(call.planRequest, allowed[index]) || (index > 0 && calls[index - 1].outcome !== "NO_MATCH"))) return false;
+  return result.request == null ? result.receipt == null :
+    calls.length > 0 && sameRequest(result.request, allowed[calls.length - 1]);
 }
 
 function plannedSegments(plan, request) {
@@ -59,8 +100,24 @@ function plannedSegments(plan, request) {
           !matchesStation(train.toStation, trip.to.stopId) || !Number.isInteger(trip.boardSequence) ||
           !Number.isInteger(trip.alightSequence) || trip.boardSequence >= trip.alightSequence ||
           typeof train.departureDateTime !== "string" || typeof train.arrivalDateTime !== "string" ||
-          !dateTime.test(train.departureDateTime) || !dateTime.test(train.arrivalDateTime) ||
-          (trainIndex > 0 && typeof leg.connections[trainIndex - 1]?.crossStation !== "boolean")) return null;
+          !dateTime.test(train.departureDateTime) || !dateTime.test(train.arrivalDateTime)) return null;
+      if (!index && !trainIndex && request.firstDepartureWindow) {
+        const { earliest, latest } = request.firstDepartureWindow;
+        const local = train.departureDateTime.slice(11, 16);
+        if (train.departureDateTime.slice(0, 10) !== request.departureDate ||
+            (earliest && local < earliest) || (latest && local > latest)) return null;
+      }
+      if (trainIndex > 0) {
+        const connection = leg.connections[trainIndex - 1];
+        const previous = leg.trains[trainIndex - 1];
+        const available = (Date.parse(train.departureDateTime) - Date.parse(previous.arrivalDateTime)) / 1000;
+        if (typeof connection?.crossStation !== "boolean" || connection.arrivalStopId !== previous.trip.to.stopId ||
+            connection.departureStopId !== trip.from.stopId ||
+            connection.availableSeconds !== available || !Number.isInteger(connection.transferSeconds) ||
+            connection.transferSeconds < 0 || (!connection.crossStation && connection.transferSeconds !== 0) ||
+            connection.bufferSeconds !== request.minimumTransferMinutes * 60 ||
+            available < connection.transferSeconds + connection.bufferSeconds) return null;
+      }
       segments.push({ key: `${index}-${trainIndex}`, legIndex: index, tripId: trip.tripId,
         referenceServiceDate: train.referenceServiceDate, fromStopId: trip.from.stopId, toStopId: trip.to.stopId,
         boardSequence: trip.boardSequence, alightSequence: trip.alightSequence });

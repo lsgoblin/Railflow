@@ -20,6 +20,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -105,7 +106,7 @@ public class AiRailTools {
             var first = new Request(datasetVersion,
                     dateText(Params.requireIsoDate(primary.departureDate(), "departureDate"), "departureDate"),
                     dateText(Params.requireIsoDate(primary.referenceDate(), "referenceDate"), "referenceDate"),
-                    primary.minimumTransferMinutes(), List.copyOf(primary.nodes()));
+                    primary.minimumTransferMinutes(), List.copyOf(primary.nodes()), primary.firstDepartureWindow());
             var plans = new ArrayList<Request>();
             plans.add(first);
             if (continueWhen == ContinueWhen.NO_MATCH) {
@@ -162,10 +163,14 @@ public class AiRailTools {
 
         /** Index 0 is the primary query. The server constructs each later query from one authorized group. */
         public synchronized Receipt plan(int index) {
+            return plan(index, null);
+        }
+
+        public synchronized Receipt plan(int index, ToIntFunction<List<Plan>> choose) {
             Request query = railRequestForDispatch(index);
             prepareDispatch(Tool.RAIL_PLAN);
             nextPlan++;
-            var result = execute(() -> planner.planForTool(query));
+            var result = execute(() -> planner.planForTool(query, choose != null, this::requireCurrent));
             Plan plan = result.value() == null ? null : result.value().plan();
             FailedLeg failedLeg = result.failure() == Outcome.DATE_OUTSIDE_COVERAGE
                     ? new FailedLeg(0, query.nodes().get(0).cityId(), query.nodes().get(1).cityId(), result.failure())
@@ -177,6 +182,13 @@ public class AiRailTools {
             requireCurrent();
             if (plan == null || plan.legs().isEmpty()) {
                 return receipt(outcome, result.errorCode(), query, plan, failedLeg, List.of(), List.of(), null);
+            }
+            if (outcome == Outcome.COMPLETE && choose != null) {
+                Plan alternative = result.value().alternative();
+                List<Plan> candidates = alternative == null ? List.of(plan) : List.of(plan, alternative);
+                int selected = choose.applyAsInt(candidates);
+                requireCurrent();
+                if (selected >= 0 && selected < candidates.size()) plan = candidates.get(selected);
             }
 
             var geometries = new ArrayList<GeometryFact>();
@@ -262,7 +274,7 @@ public class AiRailTools {
         }
         if (alternative.departureDate() == null) {
             return new Request(primary.datasetVersion(), primary.departureDate(), primary.referenceDate(),
-                    primary.minimumTransferMinutes(), List.copyOf(nodes));
+                    primary.minimumTransferMinutes(), List.copyOf(nodes), primary.firstDepartureWindow());
         }
         String departure = dateText(alternative.departureDate(), "departureDate");
         LocalDate first = LocalDate.parse(primary.departureDate());
@@ -270,7 +282,7 @@ public class AiRailTools {
         long shift = ChronoUnit.DAYS.between(first, alternative.departureDate());
         LocalDate nextReference = reference.plusDays(shift);
         return new Request(primary.datasetVersion(), departure, dateText(nextReference, "referenceDate"),
-                primary.minimumTransferMinutes(), List.copyOf(nodes));
+                primary.minimumTransferMinutes(), List.copyOf(nodes), primary.firstDepartureWindow());
     }
 
     private static String dateText(LocalDate date, String parameter) {

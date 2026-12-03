@@ -13,11 +13,12 @@ const outcomeText = {
   time_budget: "本轮规划达到时间上限，可重试或调整条件。",
 };
 
-export function formatAiRailResult({ receipt, reason, needsInput, applied }, cityName) {
+export function formatAiRailResult({ receipt, reason, needsInput, applied, conditions, recommendation }, cityName) {
   const message = reason === "goal_reached" ? (applied ? "已应用铁路行程。" : "历史铁路候选。")
     : outcomeText[reason] ?? "暂时无法完成本轮铁路查询，可重试。";
   if (reason === "invalid_receipt") return message;
   const lines = [message];
+  if (recommendation && reason === "goal_reached") lines.push(recommendation);
   if (receipt?.departureDate && receipt.referenceDate && receipt.datasetVersion) {
     const first = receipt.calls?.find(({ tool }) => tool === "RAIL_PLAN");
     if (first?.outcome === "NO_MATCH" && first.planRequest?.departureDate &&
@@ -37,6 +38,15 @@ export function formatAiRailResult({ receipt, reason, needsInput, applied }, cit
       lines.push(`${trip.trainName} ${trip.from.stopName} ${departureDateTime.slice(11, 16)} → ${trip.to.stopName} ${arrivalDateTime.slice(11, 16)}。`);
     }
   }
+  if (conditions && ["no_match", "alternatives_exhausted", "no_connection", "partial_result"].includes(reason)) {
+    const window = conditions.firstDepartureWindow;
+    const timing = [window?.earliest && `不早于 ${window.earliest}`, window?.latest && `不晚于 ${window.latest}`]
+      .filter(Boolean).join("、");
+    lines.push(`已保留${timing ? `首班${timing}、` : ""}最短换乘 ${conditions.minimumTransferMinutes} 分钟。`);
+  }
   if (needsInput) lines.push("你希望调整日期、车站还是路线？");
+  else if (conditions && ["alternatives_exhausted", "no_connection", "partial_result"].includes(reason)) {
+    lines.push("请确认下一步要调整的条件。");
+  }
   return lines.join("\n");
 }

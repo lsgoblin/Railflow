@@ -2,11 +2,13 @@ package com.railflow.ai;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
+import com.railflow.rail.CityPlanner.Plan;
 import com.railflow.common.Params;
 import com.railflow.rail.AiRailTools.Receipt;
 import java.io.IOException;
@@ -42,7 +44,7 @@ public class AiIntentService {
             你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，使用下面的字段，未知或本轮未改字段填 null。
             {"origin":null,"destination":null,"region":null,"suggestedCity":null,"departureDate":null,
              "departureOffsetDays":null,"referenceDate":null,"minimumTransferMinutes":null,"preference":null,"stops":[],
-             "operation":null,"boundary":null,"continueWhen":null,"alternatives":null}
+             "operation":null,"boundary":null,"continueWhen":null,"alternatives":null,"railPreferences":null}
             operation 必填：CREATE 新建行程、MODIFY 明确要求修改行程、QUERY 查询或仅预览、COMPARE 比较、
             EXPLAIN 解释已有方案、ATTRACTIONS 查询停留景点、GREETING 问候、OUT_OF_SCOPE 超出范围。
             纯问候和无关请求只填 operation。解释和景点也不提取铁路条件。包含实际铁路任务的消息按铁路任务分类。
@@ -75,6 +77,15 @@ public class AiIntentService {
             仅明确要求更换历史参考日时填写 referenceDate，单独提及出发日期不能填参考日。
             minimumTransferMinutes 是用户明确的最短换乘分钟数，偏好是短字符串，例如“慢节奏铁路出行”，
             不把“慢摇”转换成车型、席别或换乘约束。明确取消偏好用空字符串，无修改用 null。
+            context.railPreferencesEnabled 为 true 时，可填 railPreferences 对象，字段为：
+            targetTrip（会话中的正整数趟次；明确新开一趟用 0；目标指代不清用 -1；明确指向当前或待补这趟可为 null），
+            earliest、latest（本轮明确的首班上车北京时间 HH:mm，未知用 null），clearWindow、clearTransfer（明确撤销条件用 true），
+            sessionTransfer、sessionPreference（只有用户明确说该值适用于会话中各趟时才为 true），
+            clarification（硬条件冲突、时段跨午夜或所指日期不清用 WINDOW；换乘下限冲突或无有效正整数用 TRANSFER）。
+            不把当前时窗、已确认换乘或会话值复制到本轮输出。第二趟的条件不可指派给第一趟。
+            撤销会话设置时同时标明会话范围。跨午夜先确认具体日期和该日时段，不猜测是哪一天。
+            EXPLAIN 可只填目标趟次，其他普通对话将 railPreferences 留空。
+            用户只说明软偏好或补充信息且尚未要求查车时，collectOnly 为 true。已进入查询、正在补答查询条件时为 false。
             中间停靠变更填 stops 数组，字段为 place、action、stayDays、position、relativeTo。
             动作为 STOP（加停或修改停留天数）、REMOVE（移除中间节点）、PASS（仅经过）、TRANSFER（指定换乘）、
             UNCLEAR（只说途经或经由，需问经过、换乘或停留）、CLEAR（撤销待补条件，保留已有行程节点）。
@@ -98,7 +109,10 @@ public class AiIntentService {
             """;
     private static final Set<String> FIELDS = Set.of("origin", "destination", "region", "suggestedCity", "departureDate",
             "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops",
-            "operation", "boundary", "continueWhen", "alternatives");
+            "operation", "boundary", "continueWhen", "alternatives", "railPreferences");
+    private static final Set<String> RAIL_PREFERENCE_FIELDS = Set.of(
+            "targetTrip", "earliest", "latest", "clearWindow", "clearTransfer", "sessionTransfer", "sessionPreference",
+            "clarification", "collectOnly");
     private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo");
     private static final Set<String> ACTIONS = Set.of("STOP", "REMOVE", "PASS", "TRANSFER", "UNCLEAR", "CLEAR");
     private static final Set<String> ALTERNATIVE_FIELDS = Set.of("departureDate", "departureOffsetDays", "origin", "destination");
@@ -165,6 +179,53 @@ public class AiIntentService {
         } catch (IOException ex) {
             throw invalid();
         }
+    }
+
+    AiRailTurnService.Recommendation recommendRail(String preference,
+            List<Plan> candidates, Instant deadline,
+            Runnable beforeDispatch, Runnable checkActive) {
+        var facts = candidates.stream().map(AiIntentService::recommendationFacts).toList();
+        String prompt = """
+                根据用户偏好，从已通过铁路规则校验的候选中选择一项。
+                只输出 {"candidate":0,"fact":0}，索引均从 0 开始，fact 属于所选候选。
+                候选的事实列表包含第一班车发车时间和实际换乘间隔。使用最能支持偏好的一项。
+                对“换乘别太赶”比较可用换乘时间，结合接驳耗时，不能编造数据或放宽条件。
+                """;
+        try {
+            JsonNode result = responseContent(requestModel(prompt, Map.of("preference", preference, "candidates", facts),
+                    deadline, beforeDispatch, checkActive));
+            if (!result.isObject() || result.size() != 2) throw invalid();
+            Integer option = integer(result, "candidate", 0, facts.size() - 1);
+            if (option == null) throw invalid();
+            List<String> available = facts.get(option);
+            Integer fact = integer(result, "fact", 0, available.size() - 1);
+            if (fact == null) throw invalid();
+            return new AiRailTurnService.Recommendation(option, "按你的偏好推荐：" + available.get(fact));
+        } catch (IOException ex) {
+            throw invalid();
+        }
+    }
+
+    private static List<String> recommendationFacts(Plan plan) {
+        var facts = new ArrayList<String>();
+        var first = plan.legs().get(0).trains().get(0);
+        facts.add(first.trip().trainName() + " 从" + first.trip().from().stopName()
+                + " 于北京时间 " + first.departureDateTime().substring(11, 16) + " 出发。");
+        for (var leg : plan.legs()) {
+            for (int i = 0; i < leg.connections().size(); i++) {
+                var connection = leg.connections().get(i);
+                var arriving = leg.trains().get(i).trip();
+                var leaving = leg.trains().get(i + 1).trip();
+                facts.add(arriving.trainName() + " → " + leaving.trainName() + " 在" + arriving.to().stopName()
+                        + "换乘，可用 " + duration(connection.availableSeconds())
+                        + (connection.crossStation() ? "，接驳耗时 " + duration(connection.transferSeconds()) : "") + "。");
+            }
+        }
+        return List.copyOf(facts);
+    }
+
+    private static String duration(long seconds) {
+        return (seconds / 60) + " 分钟" + (seconds % 60 == 0 ? "" : " " + (seconds % 60) + " 秒");
     }
 
     private byte[] requestModel(String prompt, Object input, Instant deadline, Runnable beforeDispatch, Runnable checkActive) {
@@ -267,8 +328,9 @@ public class AiIntentService {
             Boundary boundary = enumValue(data, "boundary", Boundary.class);
             ContinueWhen continueWhen = enumValue(data, "continueWhen", ContinueWhen.class);
             List<Alternative> alternatives = alternatives(data, today);
+            RailPreferences railPreferences = railPreferences(data.path("railPreferences"));
             if (operation == null) {
-                if (boundary != null || continueWhen != null || alternatives != null) throw invalid();
+                if (boundary != null || continueWhen != null || alternatives != null || railPreferences != null) throw invalid();
             } else {
                 switch (operation) {
                     case CREATE, MODIFY -> {
@@ -280,15 +342,38 @@ public class AiIntentService {
                     case EXPLAIN, ATTRACTIONS, GREETING, OUT_OF_SCOPE -> {
                         if (boundary != null || continueWhen != null || alternatives != null || origin != null ||
                                 destination != null || region != null || departure != null || reference != null ||
-                                transfer != null || preference != null || !stops.isEmpty()) throw invalid();
+                                transfer != null || preference != null || !stops.isEmpty() ||
+                                (railPreferences != null && (operation != Operation.EXPLAIN ||
+                                        railPreferences.hasConditionChange()))) throw invalid();
                     }
                 }
             }
             return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
-                    preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives);
+                    preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives, railPreferences);
         } catch (IOException | DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
+    }
+
+    private static RailPreferences railPreferences(JsonNode data) {
+        if (data.isMissingNode() || data.isNull()) return null;
+        if (!data.isObject()) throw invalid();
+        checkFields(data, RAIL_PREFERENCE_FIELDS);
+        String earliest = text(data, "earliest", 5, false);
+        String latest = text(data, "latest", 5, false);
+        if ((earliest != null && !earliest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) ||
+                (latest != null && !latest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))) throw invalid();
+        return new RailPreferences(integer(data, "targetTrip", -1, Integer.MAX_VALUE), earliest, latest,
+                flag(data, "clearWindow"), flag(data, "clearTransfer"), flag(data, "sessionTransfer"),
+                flag(data, "sessionPreference"), enumValue(data, "clarification", Clarification.class),
+                flag(data, "collectOnly"));
+    }
+
+    private static boolean flag(JsonNode data, String field) {
+        JsonNode value = data.path(field);
+        if (value.isMissingNode() || value.isNull()) return false;
+        if (!value.isBoolean()) throw invalid();
+        return value.booleanValue();
     }
 
     private static List<Alternative> alternatives(JsonNode data, LocalDate today) {
@@ -370,7 +455,19 @@ public class AiIntentService {
 
     public record Intent(String origin, String destination, String region, String suggestedCity, LocalDate departureDate,
                          LocalDate referenceDate, Integer minimumTransferMinutes, String preference, List<Stop> stops,
-                         Operation operation, Boundary boundary, ContinueWhen continueWhen, List<Alternative> alternatives) {}
+                         Operation operation, Boundary boundary, ContinueWhen continueWhen, List<Alternative> alternatives,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) RailPreferences railPreferences) {}
+
+    public record RailPreferences(Integer targetTrip, String earliest, String latest, boolean clearWindow,
+                                  boolean clearTransfer, boolean sessionTransfer, boolean sessionPreference,
+                                  Clarification clarification, boolean collectOnly) {
+        boolean hasConditionChange() {
+            return earliest != null || latest != null || clearWindow || clearTransfer
+                    || sessionTransfer || sessionPreference || clarification != null || collectOnly;
+        }
+    }
+
+    public enum Clarification { WINDOW, TRANSFER }
 
     public record Stop(String place, String action, Integer stayDays, String position, String relativeTo) {}
 
