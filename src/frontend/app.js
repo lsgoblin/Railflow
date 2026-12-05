@@ -8,6 +8,7 @@ import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
+import { renderRouteComparison } from "./route-comparison.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -40,6 +41,8 @@ let context;
 let map;
 let nextNodeId = 1;
 let plan;
+let comparisonGroup;
+let routePreview;
 let geometry = new Map();
 let planRequest;
 let searchRequest;
@@ -476,8 +479,10 @@ function planBody(orderedNodes, departureDate, referenceDate, minimumTransferMin
 
 async function recalculate() {
   planRequest?.abort();
+  clearRoutePreview();
   expireAiRoute(trips.get(visibleTrip).routeAction);
   plan = undefined;
+  comparisonGroup = undefined;
   geometry = new Map();
   selectedTrain = undefined;
   renderResults();
@@ -505,36 +510,102 @@ async function recalculate() {
   const body = planBody(nodes, departure.value, reference.value, transfer.valueAsNumber);
   const { window } = trips.get(visibleTrip);
   if (window) body.firstDepartureWindow = window;
-  const response = await api.replayPlan(body, request.signal);
+  const response = await api.replayCandidates(body, request.signal);
   if (request.signal.aborted) return;
   if (!response.ok) {
     status.textContent = errorText(response.error);
     status.append(" ", button("重试", () => recalculate()));
     return;
   }
-  plan = response.data;
+  const { candidates, ...primary } = response.data;
+  if (candidates?.length) {
+    comparisonGroup = { candidates, selectedId: candidates[0].candidateId, checked: new Set() };
+  }
+  plan = comparisonGroup?.candidates[0].plan ?? primary;
   status.textContent = plan.emptyReason ? "部分行程未匹配。" : "行程已匹配，以下时间为北京时间。";
   renderResults();
   renderMap();
-  const requests = plan.legs.flatMap((leg) => leg.trains.map(async ({ trip, referenceServiceDate }, index) => {
+  await loadPlanGeometry(plan, request);
+}
+
+async function readPlanGeometry(selected, signal) {
+  const requests = selected.legs.flatMap((leg) => leg.trains.map(async ({ trip, referenceServiceDate }, index) => {
     const entry = await api.loadGeometry({
-      datasetVersion: context.dataset.version,
+      datasetVersion: selected.datasetVersion,
       tripId: trip.tripId, referenceServiceDate,
       fromStopId: trip.from.stopId, toStopId: trip.to.stopId,
       boardSequence: trip.boardSequence, alightSequence: trip.alightSequence,
-    }, request.signal);
+    }, signal);
     return [trainKey(leg, index), entry.ok ? entry.data : { status: "ERROR", error: entry.error }];
   }));
-  const shapes = await Promise.all(requests);
-  if (request.signal.aborted) return;
-  geometry = new Map(shapes);
+  return new Map(await Promise.all(requests));
+}
+
+async function loadPlanGeometry(selected, request) {
+  const shapes = await readPlanGeometry(selected, request.signal);
+  if (request.signal.aborted || selected !== plan) return;
+  geometry = shapes;
   renderGeometryStatuses();
   renderMap();
 }
 
+function clearRoutePreview() {
+  routePreview?.request.abort();
+  routePreview = undefined;
+}
+
+function invalidateComparison() {
+  planRequest?.abort();
+  if (!comparisonGroup) return;
+  clearRoutePreview();
+  comparisonGroup = undefined;
+  renderResults();
+  renderMap();
+}
+
+async function previewComparisonPlan(group, candidateId) {
+  if (group !== comparisonGroup || candidateId === group.selectedId) return;
+  const candidate = group.candidates.find((item) => item.candidateId === candidateId);
+  if (!candidate) return;
+  clearRoutePreview();
+  const preview = routePreview = { candidate, request: new AbortController(), geometry: new Map() };
+  refreshComparison("preview");
+  renderMap();
+  const shapes = await readPlanGeometry(candidate.plan, preview.request.signal);
+  if (preview !== routePreview) return;
+  preview.geometry = shapes;
+  renderGeometryStatuses();
+  renderMap();
+}
+
+function refreshComparison(key) {
+  renderResults();
+  results.querySelector(`[data-comparison-focus="${key}"]`)?.focus();
+}
+
+function adoptComparisonPlan(group, preview) {
+  if (group !== comparisonGroup || preview !== routePreview) return;
+  const { candidate, geometry: previewGeometry, selectedTrain: previewTrain } = preview;
+  clearRoutePreview();
+  invalidateAi();
+  planRequest?.abort();
+  group.selectedId = candidate.candidateId;
+  group.comparing = false;
+  plan = candidate.plan;
+  geometry = previewGeometry;
+  selectedTrain = previewTrain;
+  refreshComparison(`use-${candidate.candidateId}`);
+  renderMap();
+  if (!geometry.size) {
+    planRequest = new AbortController();
+    void loadPlanGeometry(plan, planRequest);
+  }
+}
+
 function renderGeometryStatuses() {
+  const shapes = routePreview?.geometry ?? geometry;
   for (const label of results.querySelectorAll("[data-geometry]")) {
-    const shape = geometry.get(label.dataset.geometry);
+    const shape = shapes.get(label.dataset.geometry);
     label.textContent = !shape ? "正在读取铁路轨迹…" : shape.status === "READY" && shape.points?.length > 1
       ? shape.accuracy === "APPROXIMATE" ? "铁路轨迹（近似截取）" : "铁路轨迹可用"
       : shape.status === "ERROR" ? `轨迹加载失败（${errorText(shape.error)}）`
@@ -543,6 +614,11 @@ function renderGeometryStatuses() {
 }
 
 function showTab(name, focus = false) {
+  if (name !== "route" && routePreview) {
+    clearRoutePreview();
+    renderResults();
+    renderMap();
+  }
   setCollapsed(false);
   for (const tab of [$("#route-tab"), $("#ai-tab")]) {
     const active = tab.id === `${name}-tab`;
@@ -583,6 +659,7 @@ function renderAiTurn(state, retry) {
 }
 
 function editAiNode(node, field) {
+  invalidateComparison();
   const update = (candidate) => ({ ...candidate, [field]: node[field] });
   let changes;
   if (aiDraft) {
@@ -630,7 +707,7 @@ function expireAiRoute(action) {
 }
 
 function visibleRoute() {
-  return { nodes: [...nodes], plan, geometry, selectedTrain, appliedSuggestion, departureEdited,
+  return { nodes: [...nodes], plan, comparisonGroup, geometry, selectedTrain, appliedSuggestion, departureEdited,
     departureDate: departure.value, referenceDate: reference.value, transferValue: transfer.value, status: status.textContent };
 }
 
@@ -645,6 +722,7 @@ function selectAiTarget(number) {
 function selectVisibleTrip(number) {
   if (number === visibleTrip) return;
   planRequest?.abort();
+  clearRoutePreview();
   planRequest = undefined;
   clearSelectedPlace();
   trips.get(visibleTrip).route = visibleRoute();
@@ -652,6 +730,7 @@ function selectVisibleTrip(number) {
   const route = trips.get(number).route;
   nodes.splice(0, nodes.length, ...(route?.nodes ?? []));
   plan = route?.plan;
+  comparisonGroup = route?.comparisonGroup;
   geometry = route?.geometry ?? new Map();
   selectedTrain = route?.selectedTrain;
   appliedSuggestion = route?.appliedSuggestion;
@@ -952,6 +1031,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
 
   selectVisibleTrip(number);
   planRequest?.abort();
+  clearRoutePreview();
   planRequest = undefined;
   nodes.splice(0, nodes.length, ...ordered.map((node) => node.id ? node : { ...node, id: nextNodeId++ }));
   Object.assign(trip, { preference: selected.tripPreference, transfer: selected.tripTransfer,
@@ -965,6 +1045,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   reference.value = selected.referenceDate;
   transfer.value = selected.minimumTransferMinutes;
   plan = { ...candidate.plan, planVersion };
+  comparisonGroup = undefined;
   geometry = candidate.geometry;
   selectedTrain = undefined;
   status.textContent = "行程已匹配，以下时间为北京时间。";
@@ -1134,18 +1215,39 @@ function renderResults() {
   else delete results.dataset.planVersion;
   results.replaceChildren();
   if (!plan) return;
+  const group = comparisonGroup;
+  const preview = routePreview;
+  const shownPlan = preview?.candidate.plan ?? plan;
+  if (group?.candidates.length > 1) {
+    results.append(renderRouteComparison(group, {
+      previewId: preview?.candidate.candidateId,
+      view: (id) => previewComparisonPlan(group, id),
+      adopt: () => adoptComparisonPlan(group, preview),
+      back: () => {
+        if (preview !== routePreview) return;
+        clearRoutePreview();
+        const prefix = group.comparing ? "view-compared-" : "use-";
+        refreshComparison(`${prefix}${preview.candidate.candidateId}`);
+        renderMap();
+      },
+      refresh: (key) => {
+        if (group === comparisonGroup) refreshComparison(key);
+      },
+    }));
+    if (group.comparing && !preview) return;
+  }
   for (let index = 0; index < nodes.length - 1; index++) {
-    const leg = plan.legs[index];
+    const leg = shownPlan.legs[index];
     const section = el("section", { class: "replay-leg" },
       el("h2", { text: `${nodes[index].city.name} → ${nodes[index + 1].city.name}` }));
     results.append(section);
     if (!leg) {
-      const message = index !== plan.failedLegIndex ? "等待前段匹配"
-        : plan.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出参考日期覆盖范围" : "未找到可行铁路区间";
+      const message = index !== shownPlan.failedLegIndex ? "等待前段匹配"
+        : shownPlan.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出参考日期覆盖范围" : "未找到可行铁路区间";
       section.append(el("p", { class: "field-error", text: message }));
       continue;
     }
-    if (index > 0) section.append(el("p", { class: "replay-connection", text: `停留 ${plan.nodes[index].stayDays} 天后续程` }));
+    if (index > 0) section.append(el("p", { class: "replay-connection", text: `停留 ${shownPlan.nodes[index].stayDays} 天后续程` }));
     leg.trains.forEach((train, trainIndex) => {
       const { trip } = train;
       const key = trainKey(leg, trainIndex);
@@ -1171,14 +1273,21 @@ function renderMap() {
   const canvas = $("#map-canvas");
   if (plan?.planVersion) canvas.dataset.planVersion = plan.planVersion;
   else delete canvas.dataset.planVersion;
+  if (comparisonGroup) canvas.dataset.candidateId = comparisonGroup.selectedId;
+  else delete canvas.dataset.candidateId;
+  if (routePreview) canvas.dataset.previewCandidateId = routePreview.candidate.candidateId;
+  else delete canvas.dataset.previewCandidateId;
   if (!map) return;
+  const shownPlan = routePreview?.candidate.plan ?? plan;
+  const shapes = routePreview?.geometry ?? geometry;
+  const focusedTrain = routePreview ? routePreview.selectedTrain : selectedTrain;
   const markers = [];
   const lines = [];
   nodes.forEach((node, index) => {
     const first = index === 0;
     const last = index === nodes.length - 1;
-    const arrival = plan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
-    const departure = plan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
+    const arrival = shownPlan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
+    const departure = shownPlan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
     const station = first ? departure : last ? arrival : null;
     markers.push({
       kind: first ? "start" : last ? "end" : "waypoint",
@@ -1193,12 +1302,12 @@ function renderMap() {
       }
     }
   });
-  for (const leg of plan?.legs ?? []) {
+  for (const leg of shownPlan?.legs ?? []) {
     leg.trains.forEach((train, index) => {
       const key = trainKey(leg, index);
-      const shape = geometry.get(key);
+      const shape = shapes.get(key);
       if (shape?.status === "READY" && shape.points.length > 1) {
-        lines.push({ key, candidateId: key, role: key === selectedTrain ? "selected" : "current", points: shape.points });
+        lines.push({ key, candidateId: key, role: key === focusedTrain ? "selected" : "current", points: shape.points });
       }
       if (index > 0) {
         const previous = leg.trains[index - 1];
@@ -1297,6 +1406,7 @@ $("#ai-form").addEventListener("submit", (event) => {
 });
 for (const [input, field] of [[departure, "departureDate"], [reference, "referenceDate"], [transfer, "minimumTransferMinutes"]]) {
   input.addEventListener("input", () => {
+    invalidateComparison();
     if (input === departure) departureEdited = true;
     if (input === transfer) {
       const value = transfer.validity.valid ? transfer.valueAsNumber : undefined;
@@ -1357,8 +1467,13 @@ $(".map-tools").addEventListener("click", (event) => {
 
 const mapParams = new URLSearchParams(location.search);
 function focusTrain(key) {
-  selectedTrain = key;
+  if (routePreview) routePreview.selectedTrain = key;
+  else selectedTrain = key;
   showTab("route");
+  if (comparisonGroup?.comparing && !routePreview) {
+    comparisonGroup.comparing = false;
+    renderResults();
+  }
   document.getElementById(`train-${key}`)?.focus();
   renderMap();
 }

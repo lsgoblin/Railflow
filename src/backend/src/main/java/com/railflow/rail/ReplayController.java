@@ -69,6 +69,11 @@ public class ReplayController {
         return planner.plan(request);
     }
 
+    @PostMapping(path = "/plans", params = "candidates=true")
+    public CityPlanner.ComparablePlans comparablePlans(@RequestBody CityPlanner.Request request) {
+        return planner.comparablePlans(request);
+    }
+
     public record Cities(String datasetVersion, List<CityCatalog.City> items, int stationCount) {
     }
 

@@ -1691,6 +1691,74 @@ svg {
   white-space: nowrap;
 }
 
+.route-comparison {
+  margin-block: var(--space-4);
+}
+
+.comparison-options {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+}
+
+.comparison-option {
+  padding: var(--space-3);
+}
+
+.comparison-option-head,
+.comparison-option-head label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.comparison-option-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.comparison-option p {
+  margin: var(--space-1) 0;
+}
+
+.route-comparison .compare-table {
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.comparison-mobile-label {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .route-comparison .compare-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .route-comparison .compare-table,
+  .route-comparison .compare-table tbody,
+  .route-comparison .compare-table tr {
+    display: grid;
+  }
+
+  .route-comparison .compare-table th[scope="row"] {
+    background: var(--color-surface-sunken);
+    font-weight: var(--font-weight-strong);
+  }
+
+  .comparison-mobile-label {
+    display: inline-block;
+    margin-inline-end: var(--space-2);
+    color: var(--color-text-muted);
+  }
+}
+
 .more-plans {
   margin-top: var(--space-2);
 }
