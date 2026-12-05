@@ -15,6 +15,10 @@ public enum ErrorCode {
     DATE_OUTSIDE_COVERAGE(HttpStatus.UNPROCESSABLE_ENTITY, "参考服务日超出数据覆盖范围"),
     SEGMENT_ORDER_INVALID(HttpStatus.UNPROCESSABLE_ENTITY, "所乘区间序号或站点不匹配"),
 
+    AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "请登录"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "账号或密码错误"),
+    FORBIDDEN(HttpStatus.FORBIDDEN, "无法访问此内容"),
+
     DATASET_NOT_FOUND(HttpStatus.NOT_FOUND, "数据版本不存在"),
     STATION_NOT_FOUND(HttpStatus.NOT_FOUND, "站点在该数据版本中不存在"),
     TRIP_NOT_FOUND(HttpStatus.NOT_FOUND, "车次在该数据版本中不存在"),

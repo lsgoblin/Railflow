@@ -8,6 +8,7 @@ import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
+import { mountAccount } from "./auth.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -1077,6 +1078,8 @@ async function runAi(message, acceptedDraft) {
   if (message && lastUnanswered !== message) addAiMessage("user", message);
   if (message) lastUnanswered = message;
   try {
+    await accountUi.refresh();
+    if (!current()) return;
     if (!draft) {
       const known = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
       const response = await turn.call("intent", (signal) => api.aiIntent({ message, context: {
@@ -1362,6 +1365,34 @@ function focusTrain(key) {
   document.getElementById(`train-${key}`)?.focus();
   renderMap();
 }
+
+function discardAccountWorkspace() {
+  invalidateAi();
+  aiTurn = aiDraft = aiQueryDraft = aiPreview = lastUnanswered = undefined;
+  sessionTransfer = sessionPreference = appliedSuggestion = undefined;
+  trips.clear();
+  trips.set(1, {});
+  visibleTrip = targetTrip = 1;
+  departureEdited = false;
+  nodes.length = 0;
+  search.value = aiInput.value = transfer.value = "";
+  departure.value = reference.value = context?.defaultReferenceServiceDate ?? "";
+  clearSearchResults();
+  aiLog.replaceChildren();
+  renderAiTurn();
+  renderAiSummary();
+  renderNodes();
+  recalculate();
+}
+
+const accountUi = mountAccount({
+  api,
+  entry: $("#account-entry"),
+  hasChanges: () => nodes.length > 0 || aiLog.childElementCount > 0 || aiInput.value.length > 0
+    || trips.size > 1 || departureEdited || transfer.value !== "",
+  discardChanges: discardAccountWorkspace,
+  identityChanging: () => invalidateAi(),
+});
 
 initMapController({
   container: $("#map-canvas"), sourceEl: $("#map-source"), noticeEl: $("#map-status"),

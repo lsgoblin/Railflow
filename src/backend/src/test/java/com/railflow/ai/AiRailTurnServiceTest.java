@@ -208,7 +208,7 @@ class AiRailTurnServiceTest {
                 .initializers(context -> context.getBeanFactory().registerSingleton("aiRailTurnController", controller)).run()) {
             int port = ((ServletWebServerApplicationContext) application).getWebServer().getPort();
             URI endpoint = URI.create("http://127.0.0.1:" + port + "/api/ai/rail-turn");
-            var client = HttpClient.newHttpClient();
+            var client = HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
 
             var query = input(mapper, SERVICE_DAY.minusDays(1), 5);
             var planned = client.send(post(endpoint, query), HttpResponse.BodyHandlers.ofString());
@@ -221,6 +221,12 @@ class AiRailTurnServiceTest {
             assertEquals(result.path("request"), result.path("calls").get(1).path("planRequest"));
             assertEquals("QUERY_ONLY", result.path("receipt").path("boundary").asText());
             assertEquals(2, result.path("receipt").path("geometries").get(0).path("geometry").path("points").size());
+            assertEquals(429, client.send(post(endpoint, query), HttpResponse.BodyHandlers.discarding()).statusCode());
+            var otherGuest = HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
+            assertEquals(204, cancel(otherGuest, endpoint, query, "user_cancelled"));
+            var otherResult = otherGuest.send(post(endpoint, query), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, otherResult.statusCode(), otherResult.body());
+            assertEquals("user_cancelled", mapper.readTree(otherResult.body()).path("reason").asText());
             assertEquals(429, client.send(post(endpoint, query), HttpResponse.BodyHandlers.discarding()).statusCode());
 
             var first = mapper.readTree(client.send(post(endpoint, input(mapper, SERVICE_DAY, 5)),

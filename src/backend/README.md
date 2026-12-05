@@ -57,7 +57,7 @@ $mvn='D:\test\RailFlow\output\tools\apache-maven-3.9.9\bin\mvn.cmd'
 
 离线构建依赖 `output/.m2/repository` 中已有依赖；`mvn clean` 需要的插件未缓存，删产物请直接删 `target/` 下文件。
 
-## 4. 运行（三个 profile）
+## 4. 运行
 
 普通 Web 启动不会自动建表、下载或导入。`schema` 与 `import` 必须先取得命名锁，且所有写入、校验、清理和激活都在**同一物理 JDBC 连接**上完成。
 
@@ -79,7 +79,26 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 #   --railflow.frontend.dir=D:/test/RailFlow/src/frontend
 ```
 
-`web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/rail/**` 同源，保持 ES Modules 无构建。`schema`/`import` 仍为非 Web 进程，不挂载静态文件。
+`web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/rail/**` 同源，保持 ES Modules 无构建。`schema`、`import` 和 `account-create` 均为非 Web 进程，不挂载静态文件。
+
+### 预建账户与身份接口
+
+在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构与账号迁移，总计 15 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号：
+
+```powershell
+$accountName = Read-Host '账号'
+& $java -jar $jar --spring.profiles.active=account-create "--railflow.account.name=$accountName"
+```
+
+在密码提示处输入密码。非交互运行可由调用方通过进程环境变量 `RAILFLOW_ACCOUNT_PASSWORD` 供给并在退出后清除。账号最多 64 字符，去首尾空白后区分大小写。密码原样校验，允许 1–72 个 UTF-8 字节。重复账号返回 `ACCOUNT_EXISTS`，退出码 2。运行摘要仅输出结果或错误码。应用保留 BCrypt 哈希。
+
+| HTTP 接口 | 成功 | 主要错误 |
+| --- | --- | --- |
+| `GET /api/auth/session` | 200，`{ "id": "…", "account": "…" }` | 401 `AUTH_REQUIRED`。为浏览器的访客回合建立独立 Session。 |
+| `POST /api/auth/login`，JSON `{ "account": "…", "password": "…" }` | 200，本人身份与新 Session Cookie | 401 `INVALID_CREDENTIALS`，422 `VALIDATION_FAILED`，403 `FORBIDDEN` |
+| `POST /api/auth/logout` | 204，服务端 Session 失效 | 403 `FORBIDDEN` |
+
+登录和退出要求与服务请求一致的 `Origin`（协议、主机和端口）。Session Cookie 使用 HttpOnly、SameSite=Lax 及 Cookie-only 跟踪，空闲超时默认为 30 分钟。对外通过 HTTPS，确保应用识别为 HTTPS 请求并发送 Secure Cookie。为私有资源用 Session 取得用户 ID，读写条件同时带资源 ID 和属主 ID。不存在或不属于当前账号的对象统一返回 404。规划师运行中的请求状态按账号或独立访客 Session 与请求 ID 组合隔离，取消未知 ID 只记录当前身份自己的提前取消。
 
 `/api/replay/cities`、`/api/replay/cities/{cityId}`、`/api/replay/locations` 查询全量目录，`POST /api/replay/plans` 生成历史行程。目录种子随 JAR 发布，首次查询与已激活 GTFS 的全部站码对账，初始化完成后按数据集缓存。规划首次调用加载同一数据集的停站和开行日历，复用现有 schema 和导入产物。参数、示例和归属来源见 [城市行程历史回放](../../docs/design/city-replay.md)。
 

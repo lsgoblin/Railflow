@@ -7,12 +7,12 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * RailFlow MVP backend.
  *
- * <p>Three run modes, selected by Spring profile (see docs/design/mvp-contract.md §4):
+ * <p>Run modes are selected by Spring profile (see the backend README):
  * {@code schema} creates migration 1 on the authorised local database, {@code import}
- * performs the one-off fixed GTFS import, {@code web} serves the read-only /api/rail API.
+ * performs the fixed GTFS import, and {@code web} serves the UI and its APIs.
  */
 @SpringBootApplication
-@MapperScan("com.railflow.rail.mapper")
+@MapperScan({"com.railflow.rail.mapper", "com.railflow.auth.mapper"})
 public class RailFlowApplication {
 
     public static void main(String[] args) {

@@ -25,7 +25,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code --spring.profiles.active=schema}: applies migration 1 on the authorised local database.
+ * {@code --spring.profiles.active=schema}: applies migrations on the authorised local database.
  *
  * <p>Runs while holding the same named lock as the importer, on the same physical connection.
  * Idempotent: existing tables are never altered or dropped, and an existing {@code dataset_active}
@@ -67,24 +67,34 @@ public class SchemaCommand implements ApplicationRunner {
                 try {
                     ScriptUtils.executeSqlScript(connection,
                             new ClassPathResource("db/migration/V1__mvp_schema.sql"));
-                    List<String> violations = SchemaGuard.check(loadTableInfo(connection));
+                    var railwayTables = SchemaGuard.expectedTables();
+                    List<String> violations = SchemaGuard.check(loadTableInfo(connection, railwayTables));
+                    var accountTables = SchemaGuard.accountTables();
+                    if (violations.isEmpty()) {
+                        ScriptUtils.executeSqlScript(connection,
+                                new ClassPathResource("db/migration/V2__accounts.sql"));
+                        violations = SchemaGuard.check(loadTableInfo(connection, accountTables), accountTables);
+                        if (violations.isEmpty() && !accountIdIsGenerated(connection)) {
+                            violations = List.of("railflow_account.id 必须自动生成");
+                        }
+                    }
                     if (!violations.isEmpty()) {
-                        log.error("schema structure incompatible with migration 1: {}", violations);
+                        log.error("schema structure incompatible with migrations: {}", violations);
                         summary.put("result", "FAILED");
                         summary.put("errorCode", CliError.SCHEMA_NOT_READY.name());
-                        summary.put("message", "既有结构与迁移 1 不兼容，未登记迁移成功；未知表已保留");
+                        summary.put("message", "既有结构与迁移不兼容，未登记迁移成功；未知表已保留");
                         summary.put("violations", summarize(violations));
                         exitCode = CliError.SCHEMA_NOT_READY.exitCode();
                     } else {
                         registerMigration(connection);
                         Long activePointer = readActivePointer(connection);
                         summary.put("result", "SCHEMA_READY");
-                        summary.put("migration", 1);
+                        summary.put("migration", 2);
                         summary.put("database", databaseName(connection));
-                        summary.put("applicationTables", SchemaGuard.expectedTables().size());
+                        summary.put("applicationTables", railwayTables.size() + accountTables.size());
                         summary.put("activeDatasetId", activePointer);
                         summary.put("elapsedMs", System.currentTimeMillis() - startedAt);
-                        summary.put("message", "迁移 1 已应用（幂等），既有 active 指针保持不变");
+                        summary.put("message", "迁移已应用（幂等），既有 active 指针保持不变");
                     }
                 } finally {
                     NamedLock.release(connection);
@@ -107,10 +117,11 @@ public class SchemaCommand implements ApplicationRunner {
         CliOutput.emit(objectMapper, summary, exitCode);
     }
 
-    /** Records migration 1 and ensures the singleton pointer row exists without touching it. */
+    /** Registers validated migrations without moving the active dataset pointer. */
     private void registerMigration(Connection connection) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
-                "INSERT INTO schema_version (version, applied_at) VALUES (1, UTC_TIMESTAMP(3)) "
+                "INSERT INTO schema_version (version, applied_at) VALUES "
+                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)) "
                         + "ON DUPLICATE KEY UPDATE version = version")) {
             ps.executeUpdate();
         }
@@ -121,9 +132,19 @@ public class SchemaCommand implements ApplicationRunner {
         }
     }
 
-    private Map<String, SchemaGuard.TableInfo> loadTableInfo(Connection connection) throws SQLException {
+    private boolean accountIdIsGenerated(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT EXTRA FROM information_schema.columns WHERE table_schema = DATABASE() "
+                        + "AND table_name = 'railflow_account' AND column_name = 'id'");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && "auto_increment".equalsIgnoreCase(rs.getString(1));
+        }
+    }
+
+    private Map<String, SchemaGuard.TableInfo> loadTableInfo(Connection connection,
+            List<SchemaGuard.TableSpec> expectedTables) throws SQLException {
         Set<String> expected = new LinkedHashSet<>();
-        for (SchemaGuard.TableSpec spec : SchemaGuard.expectedTables()) {
+        for (SchemaGuard.TableSpec spec : expectedTables) {
             expected.add(spec.table());
         }
         Map<String, String> engines = new LinkedHashMap<>();

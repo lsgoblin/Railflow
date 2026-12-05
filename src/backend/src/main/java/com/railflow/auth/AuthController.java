@@ -1,0 +1,73 @@
+package com.railflow.auth;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.railflow.common.ApiException;
+import com.railflow.common.ErrorBody;
+import com.railflow.common.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@Profile("web")
+@RequestMapping("/api/auth")
+class AuthController {
+    private final Accounts accounts;
+
+    AuthController(Accounts accounts) {
+        this.accounts = accounts;
+    }
+
+    @PostMapping(path = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Identity login(@RequestBody JsonNode body, HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        SameOrigin.require(request);
+        SessionAccess.Account account = accounts.authenticate(body.path("account").textValue(),
+                body.path("password").textValue());
+        SessionAccess.signIn(request, account);
+        return Identity.from(account);
+    }
+
+    @GetMapping("/session")
+    Identity session(HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        request.getSession();
+        return Identity.from(SessionAccess.requireAccount(request));
+    }
+
+    @PostMapping("/logout")
+    ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        SameOrigin.require(request);
+        SessionAccess.signOut(request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<ErrorBody.Envelope> unreadable() {
+        var code = ErrorCode.VALIDATION_FAILED;
+        return ResponseEntity.status(code.httpStatus()).cacheControl(CacheControl.noStore())
+                .body(ErrorBody.of(code, code.defaultMessage()));
+    }
+
+    private static void noStore(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
+    }
+
+    record Identity(String id, String account) {
+        static Identity from(SessionAccess.Account account) {
+            return new Identity(Long.toString(account.id()), account.account());
+        }
+    }
+}

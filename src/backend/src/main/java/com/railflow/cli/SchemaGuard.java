@@ -196,13 +196,25 @@ public final class SchemaGuard {
         return EXPECTED;
     }
 
+    static List<TableSpec> accountTables() {
+        return List.of(new TableSpec("railflow_account",
+                List.of(col("id", "bigint", false),
+                        new ColumnSpec("login_name", "varchar(64)", false, "utf8mb4_0900_bin", "utf8mb4"),
+                        bin("password_hash", "char(60)", "ascii_bin")),
+                List.of("id"), List.of(new IndexSpec(true, List.of("login_name"))), List.of()));
+    }
+
     /**
      * @param actual table metadata from information_schema (engine, columns, indexes, check constraints)
      * @return human readable violations; empty when migration 1 structure is satisfied
      */
     public static List<String> check(Map<String, TableInfo> actual) {
+        return check(actual, EXPECTED);
+    }
+
+    static List<String> check(Map<String, TableInfo> actual, List<TableSpec> expected) {
         List<String> violations = new ArrayList<>();
-        for (TableSpec spec : EXPECTED) {
+        for (TableSpec spec : expected) {
             TableInfo info = actual.get(spec.table());
             if (info == null) {
                 violations.add("缺少表 " + spec.table());

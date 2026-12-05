@@ -1,0 +1,52 @@
+.auth-entry {
+  flex: none;
+  max-width: min(10rem, 35vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-dialog {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 20px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.auth-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.auth-dialog h2 {
+  margin: 0;
+}
+
+.auth-dialog form,
+.auth-field {
+  display: grid;
+  gap: 8px;
+}
+
+.auth-dialog form {
+  gap: 12px;
+}
+
+.auth-dialog [hidden] {
+  display: none;
+}
+
+.auth-field input {
+  font: inherit;
+  width: 100%;
+  padding: 8px;
+}
+
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+}

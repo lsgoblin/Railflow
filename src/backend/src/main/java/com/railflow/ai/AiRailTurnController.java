@@ -1,6 +1,7 @@
 package com.railflow.ai;
 
 import com.railflow.ai.AiRailTurnService.AuthorizedTurn;
+import com.railflow.auth.SessionAccess;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.rail.AiRailTools.Alternative;
@@ -35,7 +36,7 @@ class AiRailTurnController {
     private final AiRailTurnService.Advisor advisor;
     private final AiRailTurnService.Recommender recommender;
     private final Clock clock;
-    private final ConcurrentHashMap<UUID, Control> turns = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TurnKey, Control> turns = new ConcurrentHashMap<>();
 
     @Autowired
     AiRailTurnController(AiRailTurnService service, AiIntentService model) {
@@ -67,8 +68,9 @@ class AiRailTurnController {
         }
         Instant now = clock.instant();
         discardExpired(now);
+        var key = new TurnKey(SessionAccess.requestOwner(connection), id);
         var control = new Control(now.plusSeconds(AiRailTurnBudget.MAX_DURATION_SECONDS));
-        Control previous = turns.putIfAbsent(id, control);
+        Control previous = turns.putIfAbsent(key, control);
         if (previous != null) {
             String stopped = previous.reason().get();
             if (stopped == null) throw new ApiException(ErrorCode.AI_BUSY);
@@ -96,8 +98,10 @@ class AiRailTurnController {
         }
         Instant now = clock.instant();
         discardExpired(now);
-        turns.computeIfAbsent(id, ignored -> new Control(now.plusSeconds(AiRailTurnBudget.MAX_DURATION_SECONDS)))
-                .reason().compareAndSet(null, reason);
+        var key = new TurnKey(SessionAccess.requestOwner(connection), id);
+        Control control = turns.computeIfAbsent(key, ignored ->
+                new Control(now.plusSeconds(AiRailTurnBudget.MAX_DURATION_SECONDS)));
+        control.reason().compareAndSet(null, reason);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -116,6 +120,8 @@ class AiRailTurnController {
         }
         throw new ApiException(ErrorCode.VALIDATION_FAILED);
     }
+
+    private record TurnKey(String owner, UUID id) {}
 
     private record Control(Instant expiresAt, AtomicReference<String> reason) {
         Control(Instant expiresAt) { this(expiresAt, new AtomicReference<>()); }

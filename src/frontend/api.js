@@ -19,6 +19,7 @@ import {
 export const ERROR_MESSAGES = {
   INVALID_CREDENTIALS: "账号或密码错误",
   AUTH_REQUIRED: "请登录",
+  INVALID_CREDENTIALS: "账号或密码错误",
   FORBIDDEN: "无法访问此内容",
   NOT_FOUND: "内容不存在或不可访问",
   PLAN_VERSION_CONFLICT: "行程已在其他窗口更新",
@@ -183,7 +184,7 @@ export function createApi({ live = false } = {}) {
       : window.setTimeout(() => controller.abort("timeout"), options.timeoutMs ?? 10000);
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
     try {
-      const response = await fetch(`${apiBase}${path}`, {
+      const response = await fetch(`${options.sameOrigin ? "" : apiBase}${path}`, {
         method: options.method ?? "GET",
         headers: {
           Accept: "application/json",
@@ -209,7 +210,7 @@ export function createApi({ live = false } = {}) {
       return { ok: true, data: payload };
     } catch (error) {
       if (error && typeof error === "object" && "httpStatus" in error) {
-        return { ok: false, error: normalizeError(error), offline: false };
+        return { ok: false, error: normalizeError(error), httpStatus: error.httpStatus, offline: false };
       }
       if (signal.aborted) {
         return { ok: false, error: normalizeError({ code: "REQUEST_TIMEOUT" }), offline: false };
@@ -454,6 +455,11 @@ export function createApi({ live = false } = {}) {
   return {
     mode,
     synthetic,
+    authSession: () => request("/api/auth/session", { sameOrigin: true }),
+    authLogin: (account, password) => request("/api/auth/login", {
+      sameOrigin: true, method: "POST", body: { account, password },
+    }),
+    authLogout: () => request("/api/auth/logout", { sameOrigin: true, method: "POST" }),
     setScenario,
     loadContext,
     searchStations,
