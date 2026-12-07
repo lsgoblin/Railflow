@@ -20,6 +20,76 @@ class CityPlannerTest {
     private final List<ServiceDay> calendar = new ArrayList<>();
 
     @Test
+    void duplicateRoutesFromDifferentExclusionsKeepBothSearchBranches() {
+        train("early", DAY, "A", 600, "B", 720);
+        train("late", DAY, "A", 600, "B", 1500);
+        train("early-direct", DAY.plusDays(1), "B", 700, "C", 800);
+        train("late-direct", DAY.plusDays(2), "B", 700, "C", 800);
+        train("early-transfer-in", DAY.plusDays(1), "B", 750, "X", 810);
+        train("early-transfer-out", DAY.plusDays(1), "X", 850, "C", 940);
+        assertComparisonBranches(List.of(0, 0, 1));
+
+        train("late-transfer-in", DAY.plusDays(2), "B", 740, "Y", 800);
+        train("late-transfer-mid", DAY.plusDays(2), "Y", 840, "Z", 900);
+        train("late-transfer-out", DAY.plusDays(2), "Z", 940, "C", 1000);
+        assertComparisonBranches(List.of(0, 0, 1, 2));
+    }
+
+    private void assertComparisonBranches(List<Integer> transfers) {
+        var visits = List.of(visit(0, "A"), visit(1, "B"), visit(0, "C"));
+        var search = new CityPlanner.Search(RailTimetable.index(1, stops, calendar), visits, DAY.plusDays(3),
+                2400, Map.of(), Map.of(), new CityPlanner.DepartureWindow("10:00", "10:00"));
+        var primary = search.from(0, DAY);
+        var results = new ArrayList<>(List.of(primary));
+        results.addAll(search.alternatives(DAY, primary));
+        assertEquals(transfers, results.stream().map(CityPlanner.Attempt::transfers).toList());
+        assertEquals(List.of("early-direct"), trains(results.get(0), 1));
+        assertEquals(List.of("late-direct"), trains(results.get(1), 1));
+        assertEquals(List.of("early"), trains(results.get(2), 0));
+        assertEquals(List.of("early-transfer-in", "early-transfer-out"), trains(results.get(2), 1));
+        assertEquals(results.subList(1, results.size()), search.alternatives(DAY, primary));
+    }
+
+    @Test
+    void comparisonFindsDifferentOnwardTrainsUnderTheSameWindowAndTransferThreshold() {
+        train("first", DAY, "A", 600, "X", 630);
+        train("too-early", DAY, "A", 599, "B", 620);
+        train("too-late", DAY, "A", 601, "B", 620);
+        train("too-short", DAY, "X", 659, "B", 700);
+        train("second-a", DAY, "X", 660, "B", 710);
+        train("second-b", DAY, "X", 661, "B", 700);
+        train("second-c", DAY, "X", 662, "B", 690);
+        train("second-d", DAY, "X", 663, "B", 680);
+        train("second-e", DAY, "X", 664, "B", 670);
+        var search = new CityPlanner.Search(RailTimetable.index(1, stops, calendar),
+                List.of(visit(0, "A"), visit(0, "B")), DAY, 1800, Map.of(), Map.of(),
+                new CityPlanner.DepartureWindow("10:00", "10:00"));
+        var primary = search.from(0, DAY);
+        assertEquals(List.of("first", "second-a"), trains(primary, 0));
+        var alternatives = search.alternatives(DAY, primary);
+        assertEquals(List.of(List.of("first", "second-b"), List.of("first", "second-c"), List.of("first", "second-d")),
+                alternatives.stream().map(attempt -> trains(attempt, 0)).toList());
+        assertEquals(List.of(1, 1, 1), alternatives.stream().map(CityPlanner.Attempt::transfers).toList());
+    }
+
+    @Test
+    void comparisonKeepsACompleteOnwardPlanAndOrdersByTotalTransfers() {
+        train("direct-first", DAY, "A", 700, "B", 900);
+        train("direct-second", DAY, "A", 720, "B", 930);
+        train("connection-first", DAY, "A", 600, "X", 630);
+        train("connection-second", DAY, "X", 660, "B", 750);
+        train("after-stay", DAY.plusDays(1), "B", 600, "C", 720);
+        var search = new CityPlanner.Search(RailTimetable.index(1, stops, calendar),
+                List.of(visit(0, "A"), visit(1, "B"), visit(0, "C")), DAY.plusDays(1), 1800, Map.of(), Map.of());
+        var primary = search.from(0, DAY);
+        assertEquals(List.of("direct-first"), trains(primary, 0));
+        var alternatives = search.alternatives(DAY, primary);
+        assertEquals(List.of(0, 1), alternatives.stream().map(CityPlanner.Attempt::transfers).toList());
+        assertEquals(List.of("direct-second"), trains(alternatives.get(0), 0));
+        assertEquals(List.of("after-stay"), trains(alternatives.get(1), 1));
+    }
+
+    @Test
     void firstWindowFiltersBeforeRankingAtTheBoardingStopAndIncludesBothBoundaries() {
         train("earlier", DAY, "A", 599, "B", 640);
         train("middle", DAY.minusDays(1), "ORIGIN", 1420, "A", 2040);

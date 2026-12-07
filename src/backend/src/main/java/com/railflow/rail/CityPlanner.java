@@ -1,6 +1,7 @@
 package com.railflow.rail;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
@@ -9,6 +10,7 @@ import com.railflow.rail.RailTimetable.Ride;
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.model.DatasetRow;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
@@ -16,10 +18,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
@@ -27,7 +35,9 @@ import org.springframework.stereotype.Service;
 @Profile("web")
 public class CityPlanner {
 
+    private static final Logger LOG = LoggerFactory.getLogger(CityPlanner.class);
     private static final String NO_ROUTE = "NO_ROUTE";
+    private static final int COMPARISON_LIMIT = 4;
     private static final Comparator<Path> PATH_ORDER = Comparator.comparingInt(Path::targetRank)
             .thenComparingLong(Path::firstDeparture);
     private final DatasetResolver datasets;
@@ -41,14 +51,20 @@ public class CityPlanner {
     }
 
     public Plan plan(Request request) {
-        return plan(request, false, false, null).plan();
+        return plan(request, false, false, false, null).plan();
+    }
+
+    public ComparablePlans comparablePlans(Request request) {
+        var result = plan(request, false, false, true, null);
+        return new ComparablePlans(result.plan(), result.candidates());
     }
 
     DetailedPlan planForTool(Request request, boolean recommend, Runnable checkActive) {
-        return plan(request, true, recommend, checkActive);
+        return plan(request, true, recommend, false, checkActive);
     }
 
-    private DetailedPlan plan(Request request, boolean diagnoseConnection, boolean recommend, Runnable checkActive) {
+    private DetailedPlan plan(Request request, boolean diagnoseConnection, boolean recommend, boolean compare,
+                              Runnable checkActive) {
         if (request == null || request.nodes() == null || request.nodes().size() < 2) {
             throw invalid("行程至少需要两个城市节点");
         }
@@ -112,7 +128,27 @@ public class CityPlanner {
                 alternative = describe(comparison, version, departure, reference, offset, nodes, directory, search);
             }
         }
-        return new DetailedPlan(primary, blockedConnection, alternative);
+        var candidates = new ArrayList<Candidate>();
+        if (compare && attempt.reason() == null) {
+            candidates.add(candidate(primary, attempt));
+            for (Attempt option : search.alternatives(reference, attempt)) {
+                candidates.add(candidate(describe(option, version, departure, reference, offset, nodes, directory, search), option));
+            }
+        }
+        return new DetailedPlan(primary, blockedConnection, alternative, List.copyOf(candidates));
+    }
+
+    private static Candidate candidate(Plan plan, Attempt attempt) {
+        var key = new StringBuilder().append(plan.datasetVersion().length()).append(':').append(plan.datasetVersion())
+                .append('|').append(plan.departureDate()).append('|').append(plan.referenceDate());
+        for (var leg : attempt.rideKeys()) {
+            key.append('|');
+            for (RideKey part : leg) {
+                key.append(part.tripId().length()).append(':').append(part.tripId()).append(':')
+                        .append(part.serviceDate()).append(':').append(part.board()).append(':').append(part.alight()).append(';');
+            }
+        }
+        return new Candidate(UUID.nameUUIDFromBytes(key.toString().getBytes(StandardCharsets.UTF_8)).toString(), plan);
     }
 
     private static Plan describe(Attempt attempt, String version, LocalDate departure, LocalDate reference,
@@ -183,6 +219,7 @@ public class CityPlanner {
         private final DepartureWindow firstDepartureWindow;
         private final Long afterFirstDeparture;
         private final Runnable checkActive;
+        private final Set<RideKey> excluded;
         private final Map<String, String> groupsByCode = new HashMap<>();
         private final Map<Step, Attempt> memo = new HashMap<>();
 
@@ -202,6 +239,14 @@ public class CityPlanner {
                        Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds,
                        boolean probeConnections, DepartureWindow firstDepartureWindow, Long afterFirstDeparture,
                        Runnable checkActive) {
+            this(schedule, nodes, coverageEnd, transferSeconds, codesByGroup, crossStationSeconds, probeConnections,
+                    firstDepartureWindow, afterFirstDeparture, checkActive, Set.of());
+        }
+
+        private Search(RailTimetable.Snapshot schedule, List<Visit> nodes, LocalDate coverageEnd, long transferSeconds,
+                       Map<String, List<String>> codesByGroup, Map<String, Map<String, Integer>> crossStationSeconds,
+                       boolean probeConnections, DepartureWindow firstDepartureWindow, Long afterFirstDeparture,
+                       Runnable checkActive, Set<RideKey> excluded) {
             this.schedule = schedule;
             this.nodes = nodes;
             this.coverageEnd = coverageEnd;
@@ -212,11 +257,49 @@ public class CityPlanner {
             this.firstDepartureWindow = firstDepartureWindow;
             this.afterFirstDeparture = afterFirstDeparture;
             this.checkActive = checkActive;
+            this.excluded = excluded;
             codesByGroup.forEach((group, codes) -> {
                 if (codes.size() > 1) {
                     codes.forEach(code -> groupsByCode.put(code, group));
                 }
             });
+        }
+
+        List<Attempt> alternatives(LocalDate reference, Attempt primary) {
+            var results = new ArrayList<Attempt>();
+            var chosen = new HashSet<List<List<RideKey>>>();
+            var explored = new HashSet<Set<RideKey>>();
+            var pending = new PriorityQueue<>(Comparator
+                    .comparingInt((Variation branch) -> branch.attempt().transfers())
+                    .thenComparingInt(Variation::sequence));
+            pending.add(new Variation(primary, Set.of(), 0));
+            chosen.add(primary.rideKeys());
+            int expanded = 0;
+            while (!pending.isEmpty()) {
+                var current = pending.remove();
+                var key = current.attempt().rideKeys();
+                if (chosen.add(key)) {
+                    results.add(current.attempt());
+                    if (results.size() == COMPARISON_LIMIT - 1) break;
+                }
+                // A duplicate route can still have different successors under this branch's exclusions.
+                expanded++;
+                for (var leg : key) {
+                    for (RideKey ride : leg) {
+                        var blocked = new HashSet<>(current.excluded());
+                        blocked.add(ride);
+                        if (!explored.add(blocked)) continue;
+                        var option = new Search(schedule, nodes, coverageEnd, transferSeconds, codesByGroup,
+                                crossStationSeconds, false, firstDepartureWindow, null, null, blocked).from(0, reference);
+                        if (option.reason() == null) {
+                            pending.add(new Variation(option, blocked, explored.size()));
+                        }
+                    }
+                }
+            }
+            LOG.debug("Rail comparison: candidates={}, expandedBranches={}, replans={}", results.size() + 1, expanded,
+                    explored.size());
+            return results;
         }
 
         Attempt from(int index, LocalDate day) {
@@ -347,6 +430,10 @@ public class CityPlanner {
                     if (groupOf(alight.stopId).equals(originGroup)) {
                         continue;
                     }
+                    if (!excluded.isEmpty() && excluded.contains(new RideKey(board.stop().tripId,
+                            board.run().serviceDate(), board.stop().stopSequence, alight.stopSequence))) {
+                        continue;
+                    }
                     Integer rank = query.targets().get(alight.stopId);
                     if (rank != null) {
                         if (options != null) {
@@ -401,6 +488,17 @@ public class CityPlanner {
     private record Query(Map<String, Integer> targets, long lastArrival) {
     }
 
+    private record Variation(Attempt attempt, Set<RideKey> excluded, int sequence) {
+    }
+
+    private record RideKey(String tripId, LocalDate serviceDate, int board, int alight) {
+        static RideKey of(Ride ride) {
+            var boarding = ride.boarding();
+            return new RideKey(boarding.stop().tripId, boarding.run().serviceDate(), boarding.stop().stopSequence,
+                    ride.to().stopSequence);
+        }
+    }
+
     private record TransferPoint(String group, String crossStationArrival) {
     }
 
@@ -446,6 +544,10 @@ public class CityPlanner {
     }
 
     record Attempt(List<Path> paths, Integer failureIndex, String reason, int transfers) {
+        List<List<RideKey>> rideKeys() {
+            return paths.stream().map(path -> path.rides().stream().map(RideKey::of).toList()).toList();
+        }
+
         Attempt prepend(Path path, int legTransfers) {
             List<Path> parts = new ArrayList<>();
             parts.add(path);
@@ -509,6 +611,12 @@ public class CityPlanner {
                        List<Node> nodes, List<Leg> legs, Integer failedLegIndex, String emptyReason) {
     }
 
-    record DetailedPlan(Plan plan, boolean blockedConnection, Plan alternative) {
+    public record Candidate(String candidateId, Plan plan) {
+    }
+
+    public record ComparablePlans(@JsonUnwrapped Plan plan, List<Candidate> candidates) {
+    }
+
+    record DetailedPlan(Plan plan, boolean blockedConnection, Plan alternative, List<Candidate> candidates) {
     }
 }

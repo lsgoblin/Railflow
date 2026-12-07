@@ -51,8 +51,11 @@
 | `GET /stations` | `datasetVersion` | `datasetVersion` 与 `items[]`。按 `stop_id` 升序返回同一目录内的全部站码、所属城市与 WGS84 坐标，条目结构同 `GET /cities/{cityId}` 的 `item.stations[]`。用于高德铁路站热点匹配及等距投影的站点标记。 |
 | `GET /locations` | `datasetVersion`、`q`，可选 `offset`、`limit` | 按城市名、站名、站码字面包含检索。`items[]` 先列 `CITY` 再列 `STATION`，站点项携带所属城市，分页返回 `total`、`offset`、`limit` 和 `hasMore`。 |
 | `POST /plans` | JSON 对象，见下文 | 有序 `nodes[]`、各段 `legs[]`、`dateOffsetDays`、可空 `failedLegIndex` 和 `emptyReason`。 |
+| `POST /plans?candidates=true` | 同一 JSON 请求体 | 保留单方案字段，另含 `candidates[]`。每项有 `candidateId` 和同结构的完整 `plan`。 |
 
 规划请求包含 `datasetVersion`、行程首日 `departureDate`、对应参考自然日 `referenceDate`、正整数 `minimumTransferMinutes` 和至少两个有序 `nodes[]`。节点包括 `cityId`，可选 `arrivalStopId`、`departureStopId` 和 `stayDays`。中间节点 `stayDays` 为正整数，缺省为 1；起终点归一为 0。显式指定站码必须属于节点城市。参考日超覆盖返回 422，未知城市返回 404，库不可用返回 503。若起始日有效但某段无法匹配，返回 200 并保留节点和已匹配的前缀，标识首个未完成段与 `NO_ROUTE` 或 `DATE_OUTSIDE_COVERAGE`。
+
+比较请求最多返回四个同条件下可续程的完整方案。首项为默认规划结果，后续按全程换乘次数及同分发现顺序返回。不同乘车区间排除集合分别扩展，输出按实际乘车区间去重。`candidateId` 由数据版本、行程与参考日期、分段实际运行实例和乘降序号确定，同一方案重复请求保持一致。部分结果或无解时 `candidates` 为空，仍按原契约展示已匹配前缀和原因。历史票价缺失时比较显示未知及缺失乘车段数。
 
 规划先搜索可续程的直达，再搜索仍可能减少全程换乘次数的同站及有据跨站换乘方案。按各候选的可续程日期计算后续方案，比较本段与后续各段的换乘次数合计。同等换乘数沿用现有候选遍历顺序。用户指定的停留城市可使用不同的到发站，仍按停留规则续程。系统同站换乘（包括相同 `stationGroupId` 的站码）按调用方传入的最短时间校验。列车是否开行由自身 `referenceServiceDate` 决定，首次上车和停留后续程的自然日由累计时刻计算。每段 `trains[]` 含实际到发城市、车次区间 `trip`、参考服务日及按统一偏移换算的发到日期时刻。各段实际站码、序号、车次和参考服务日可直接请求既有停站和轨迹接口。`fromStation` 和 `toStation` 为实际站点的 WGS84 详情，用于标注地图。
 

@@ -472,6 +472,7 @@ export function createApi({ live = false } = {}) {
     replayLocations: (datasetVersion, q, offset, signal) => request(`/api/replay/locations?${new URLSearchParams({ datasetVersion, q, offset, limit: 10 })}`, { signal }),
     searchAmapPlaces: (q, signal) => request(`/api/places?${new URLSearchParams({ q })}`, { signal }),
     replayPlan: (body, signal) => request("/api/replay/plans", { method: "POST", body, signal }),
+    replayCandidates: (body, signal) => request("/api/replay/plans?candidates=true", { method: "POST", body, signal, timeoutMs: 30000 }),
     aiIntent: (body, signal) => request("/api/ai/intent", { method: "POST", body, signal, timeoutMs: 24000 }),
     aiRailTurn: (body, signal) => request("/api/ai/rail-turn", { method: "POST", body, signal, timeoutMs: null }),
     cancelAiRailTurn: (id, reason) => request(
