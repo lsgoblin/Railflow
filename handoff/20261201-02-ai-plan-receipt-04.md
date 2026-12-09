@@ -1,0 +1,9 @@
+# 02 铁路回合 HTTP 传输接入
+
+- 日期与时区：2026-12-01 / Asia/Shanghai。关联 [02](<D:/test/RailFlow/tasks/20261201-tasks.md#20261201-02>)、[05](<D:/test/RailFlow/tasks/20261201-tasks.md#20261201-05>)。开发 → 协调与 05 开发。接续 [02 页面接入说明](20261201-02-ai-plan-receipt-03.md)，使用获审 [09 本地提交](20261201-09-ai-turn-timeout-dispatch-commit.md) 对应生命周期语义。
+- 独立增量树 `40a6b727688704ae0a3b94da3732e98035d0cf3f`，父树 `3607d02c23088c6c07804f2e7555cb7f201fe70b`。补丁 `C:/Users/李/AppData/Local/Temp/railflow-34-02-transport-5d51fc8a-da5a-4828-b91b-32300af3c411/02-rail-turn-transport.patch`，SHA-256 `6364933DA965850910B7B6A7788D8DC88728B77B66B506D73C4CF9A7214CFF7A`。差异范围为 `api.js`、`ai-rail-turn.js`、`ai-plan-receipt.js` 与新 HTTP 夹具，正式 `app.js` 接入等待联合候选。
+- 页面调用 `requestAiRailTurn(api, turn, {operation, boundary, primary, continueWhen, alternatives})`。内部通过 `turn.runBatch` 发 `POST /api/ai/rail-turn`，填入本轮 `requestId`、起始 `itineraryVersion`、实际剩余 `remainingCalls` 和 `deadlineEpochMs`，沿用本轮中止信号。POST 使用整轮时限；归并由 `runBatch` 按响应的 `dispatchedCalls` 完成一次。意图请求仍按一次实际派发计入本轮。
+- 在途回合被取消或手动改线时，POST 先中止。中止监听在微任务中读取已写入的回合终态，以与 POST 独立的请求发送 `DELETE /api/ai/rail-turn/{requestId}?reason=...`。两种合法终止原因分别是 `user_cancelled`、`route_changed`。DELETE 沿用 API 层普通请求时限，无需等待它才更新页面或开启新回合。整轮到期以已传给服务端的截止和本地 `time_budget` 收尾。工作函数尚未派发时不发 DELETE。
+- 收到应用类响应后，页面再次核对同一回合对象和起始行程版本，使用本轮授权与 05 `result.request` 调用 `accept`。02 门禁交叉核对授权、同轮标识与当前版本、最后一次实际铁路调用记录及完整方案和轨迹。缺少请求时返回 `ignored/invalid_receipt`。`PREVIEW` 只展示候选，`APPLY` 只有通过授权与回执门禁才同步写入一次；终态与晚到结果由既有身份、版本和预算门禁隔离。
+- 复跑：用 `python -I <上述隔离目录>/server.py` 启动回环夹具，读取同目录 `endpoint.txt`，打开 `/tests/ai-rail-turn-http-check.html`。简单回环服务按真实 HTTP 方法收取 POST 和 DELETE，可受控释放已中止的 POST。`server.py` SHA-256 `DF62A4987028D98E941036E4410250BA3B81BBA9C5C2F54F136DC4370E100767`。前端 25 个文件与固定树 blob 一一匹配。
+- 验证：五个浏览器夹具通过。新增夹具核对真实 POST 字段、无通用 10 秒请求定时器、仅入账服务端实际派发、POST 中止后两类独立 DELETE、过期和派发前取消、改版后的旧回执、新回合完成后逆序释放旧响应、应用去重与缺少授权快照拒绝。也复跑生命周期、预算桥、预览和原 HTTP 应用夹具。`git diff --check` 通过。05 Java 后端及正式页面的共同端到端测试留待 11/05 固定基线。
