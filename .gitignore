@@ -23,13 +23,8 @@ target/
 # PPT build workspace (project sources, renders, review screenshots)
 /PPT/
 
-# Local working notes
-/Notes/
-
-# Process records kept local only (engineering checklists, task ledger, role handoffs)
+# Local engineering checklists
 /docs/step/
-/tasks/
-/handoff/
 
 # Local agent tooling (installed skills and lock file)
 /.agents/
