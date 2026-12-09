@@ -13,6 +13,8 @@ export default {
   jsApiKey: "",
   securityCode: "",
   mapVersion: "2.0",
+  // 已发布的高德「铁路图册」样式 ID，留空时使用远山黛和本地调色。
+  amapMapStyleId: "",
   // 可选：数据模式 "live" | "fixture"；缺省 live。
   // ?dev=1 始终强制 fixture（仅开发检查），优先于这里的设置。
   // dataMode: "live",

@@ -1,7 +1,7 @@
 /* 统一城市行程。所有选站、时刻和区间结果均以历史回放 API 为准。 */
 import config from "./config.js";
 import { createApi, errorText } from "./api.js";
-import { gcj02ToWgs84, initMapController } from "./map.js";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=20261208-motion";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
@@ -26,6 +26,7 @@ const placeDetails = $("#place-details");
 const departure = $("#departure-date");
 const reference = $("#reference-date");
 const transfer = $("#transfer-minutes");
+const routeMotionButton = $("#route-motion");
 const toggle = $("#panel-toggle");
 const aiInput = $("#ai-input");
 const aiSend = $("#ai-send");
@@ -1322,6 +1323,7 @@ function renderMap() {
       }
     });
   }
+  routeMotionButton.hidden = lines.length === 0;
   const selected = new Set(nodes.map(({ city }) => city.cityId));
   const place = selectedPlace && { name: selectedPlace.place.name, coord: selectedPlace.coord };
   map.render({ markers, lines, gaps: [], catalogStations, place,
@@ -1331,7 +1333,7 @@ function renderMap() {
 function mapPadding() {
   const rect = panel.getBoundingClientRect();
   return window.matchMedia("(max-width: 767px)").matches
-    ? { top: rect.bottom + 16, left: 16, right: 48, bottom: 48 }
+    ? { top: rect.bottom + 16, left: 16, right: 68, bottom: 48 }
     : { left: rect.right + 24, top: 84, right: 80, bottom: 56 };
 }
 
@@ -1457,6 +1459,17 @@ $(".replay-search").addEventListener("keydown", (event) => {
   event.preventDefault();
   (next ?? input).focus();
 });
+
+function setRouteMotion(playing) {
+  $("#map-region").dataset.routeMotion = playing ? "playing" : "paused";
+  routeMotionButton.setAttribute("aria-pressed", String(playing));
+  routeMotionButton.title = playing ? "暂停路线动画" : "播放路线动画";
+}
+
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+setRouteMotion(!motionPreference.matches);
+motionPreference.addEventListener("change", (event) => setRouteMotion(!event.matches));
+routeMotionButton.addEventListener("click", () => setRouteMotion(routeMotionButton.getAttribute("aria-pressed") !== "true"));
 
 $(".map-tools").addEventListener("click", (event) => {
   const action = event.target.closest("button")?.dataset.mapAction;

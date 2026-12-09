@@ -9,11 +9,15 @@ const CHINA_BOUNDS = [
   [135.2, 53.8],
 ];
 
+const ROUTE_COLORS = ["var(--color-route-outline)", "var(--color-route-main)"];
 const ROUTE_STYLE = {
-  current: { widths: [16, 12, 8], colors: ["#ffffff", "#0b8655", "#00c86e"] },
-  selected: { widths: [18, 14, 10], colors: ["#ffffff", "#0b8655", "#00c86e"] },
-  alt: { widths: [12, 8, 5], colors: ["#ffffff", "#568b74", "#b8decf"] },
-  preview: { widths: [12, 8, 5], colors: ["#ffffff", "#0b8655", "#00c86e"], dash: "12 8" },
+  current: { widths: [4.6, 2.7], colors: ROUTE_COLORS, flowWidth: 2.5 },
+  selected: { widths: [5.8, 3.5], colors: ROUTE_COLORS, flowWidth: 3.2 },
+  alt: {
+    widths: [4.4, 3.4, 2.4],
+    colors: ["var(--color-route-halo)", "var(--color-route-alternative-outline)", "var(--color-route-alternative)"],
+  },
+  preview: { widths: [4.6, 2.7], colors: ROUTE_COLORS, dash: "10 8" },
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -245,12 +249,12 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
   const groupAlt = svgEl("g");
   const groupCities = svgEl("g");
   const groupMain = svgEl("g");
-  const groupArrows = svgEl("g", { "aria-hidden": "true" });
+  const groupFlow = svgEl("g", { "aria-hidden": "true" });
   const groupHits = svgEl("g");
   const groupStations = svgEl("g");
   const groupMarkers = svgEl("g");
   const groupLabels = svgEl("g");
-  svg.append(groupCities, groupAlt, groupMain, groupArrows, groupHits, groupStations, groupMarkers, groupLabels);
+  svg.append(groupCities, groupAlt, groupMain, groupFlow, groupHits, groupStations, groupMarkers, groupLabels);
 
   const projected = (coord) => {
     const point = project(coord[0], coord[1]);
@@ -307,102 +311,37 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     }
   }
 
-  const drawLayerLine = (group, points, style, dash, className) => {
-    const path = svgEl("path", {
-      d: points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(" "),
-      fill: "none",
-      "stroke-linejoin": "round",
-      "stroke-linecap": "round",
-      "stroke-dasharray": dash ?? null,
-      class: className ?? null,
-    });
-    group.append(path);
-    return path;
-  };
-
-  const drawRule = (group, points, style, dash) => {
-    style.widths.forEach((strokeWidth, index) => {
-      const path = drawLayerLine(group, points, style, dash);
-      path.setAttribute("stroke", style.colors[index]);
-      path.setAttribute("stroke-width", String(strokeWidth));
-    });
-  };
-
-  const drawArrows = (lines, dashSkip) => {
-    for (const line of lines) {
-      const points = line.points.map(projected).filter(Boolean);
-      if (points.length < 2 || dashSkip) continue;
-      const total = pathLength(points);
-      if (total < 46) continue;
-      const interval = Math.max(80, Math.min(120, total / Math.max(1, Math.ceil(total / 100))));
-      const arrows = [];
-      for (let distance = 52; distance < total - 34; distance += interval) {
-        const spot = pointAtDistance(points, distance);
-        if (!spot) continue;
-        arrows.push(spot);
-      }
-      for (const arrow of arrows) {
-        const degree = (Math.atan2(arrow.dy, arrow.dx) * 180) / Math.PI;
-        const group = svgEl("g", { transform: `translate(${arrow.x.toFixed(1)} ${arrow.y.toFixed(1)}) rotate(${degree.toFixed(1)})` });
-        group.append(
-          svgEl("path", {
-            d: "M -5.4 -4.6 L 5.2 0 L -5.4 4.6",
-            fill: "none",
-            stroke: "#064c34",
-            "stroke-width": "3.2",
-            "stroke-linejoin": "round",
-            "stroke-linecap": "round",
-          }),
-          svgEl("path", {
-            d: "M -5.4 -4.6 L 5.2 0 L -5.4 4.6",
-            fill: "none",
-            stroke: "#ffffff",
-            "stroke-width": "2",
-            "stroke-linejoin": "round",
-            "stroke-linecap": "round",
-          })
-        );
-        groupArrows.append(group);
-      }
-    }
-  };
-
   const altLines = (view.lines ?? []).filter((line) => line.role === "alt");
-  const mainLines = (view.lines ?? []).filter((line) => line.role !== "alt" && line.points.length > 1);
-  const previewLines = mainLines.filter((line) => line.role === "preview");
+  const mainLines = (view.lines ?? []).filter((line) => line.role !== "alt");
 
-  for (const line of altLines) {
-    const points = line.points.map(projected).filter(Boolean);
-    if (points.length < 2) continue;
-    drawRule(groupAlt, points, ROUTE_STYLE.alt, null);
-    const hit = drawLayerLine(groupHits, points, ROUTE_STYLE.alt, null, "overlay-hit");
-    hit.setAttribute("stroke", "transparent");
-    hit.setAttribute("stroke-width", "24");
-    hit.dataset.candidateId = line.candidateId;
-    hit.dataset.legId = line.legId;
-    hit.addEventListener("click", (event) => {
-      event.stopPropagation();
-      callbacks.onLineClick?.(line.candidateId);
-    });
-  }
-
-  for (const line of mainLines) {
+  for (const line of [...altLines, ...mainLines]) {
     const points = line.points.map(projected).filter(Boolean);
     if (points.length < 2) continue;
     const style = ROUTE_STYLE[line.role] ?? ROUTE_STYLE.current;
-    drawRule(groupMain, points, style, style.dash ?? null);
-    const hit = drawLayerLine(groupHits, points, style, null, "overlay-hit");
-    hit.setAttribute("stroke", "transparent");
-    hit.setAttribute("stroke-width", "24");
+    const group = line.role === "alt" ? groupAlt : groupMain;
+    const path = {
+      d: points.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" "),
+      fill: "none",
+      "stroke-linejoin": "round",
+      "stroke-linecap": "round",
+    };
+    style.widths.forEach((width, index) => {
+      group.append(svgEl("path", {
+        ...path, stroke: style.colors[index], "stroke-width": width, "stroke-dasharray": style.dash,
+      }));
+    });
+    if (style.flowWidth) {
+      groupFlow.append(svgEl("path", { ...path, class: "map-route-flow", "stroke-width": style.flowWidth }));
+    }
+    const hit = svgEl("path", { ...path, class: "overlay-hit", stroke: "transparent", "stroke-width": 24 });
     hit.dataset.candidateId = line.candidateId;
     hit.dataset.legId = line.legId;
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
       callbacks.onLineClick?.(line.candidateId);
     });
+    groupHits.append(hit);
   }
-
-  drawArrows(mainLines.filter((line) => line.role !== "preview"));
 
   const label = (x, y, text, options = {}) => {
     const fontSize = options.fontSize ?? 12;
@@ -454,23 +393,24 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
 
     if (marker.kind === "start" || marker.kind === "end") {
       const isStart = marker.kind === "start";
-      const drop = svgEl("path", {
-        d: "M 0 0 C -3 -6 -15 -14 -15 -22 C -15 -30 -8 -36 0 -36 C 8 -36 15 -30 15 -22 C 15 -14 3 -6 0 0 Z",
-        fill: isStart ? "#00856a" : "#c92e49",
-        stroke: "#ffffff",
-        "stroke-width": "3",
-        "stroke-linejoin": "round",
-      });
-      const text = svgEl("text", { x: "0", y: "-19", class: "map-drop-text", "font-size": "14", "font-weight": "600" });
-      text.textContent = isStart ? "起" : "终";
-      group.append(drop, text);
+      group.dataset.endpoint = marker.kind;
+      group.append(
+        svgEl("circle", { r: 22, fill: "transparent" }),
+        svgEl("circle", { r: 5.5, class: "map-endpoint-dot" }),
+      );
+      const name = marker.stationName ?? marker.cityName;
+      group.setAttribute("aria-label", `${isStart ? "起点" : "终点"}，查看${name}`);
       groupMarkers.append(group);
-      const labelY = point.y - 46;
-      label(point.x, labelY, marker.cityName, { fontSize: 12, weight: "600" });
-      if (marker.stationName) {
-        label(point.x, labelY - 18, marker.stationName, { fontSize: 11, weight: "400", textClass: "map-label map-label--muted" });
-      } else if (marker.pendingStation) {
-        label(point.x, labelY - 18, "待匹配车站", { fontSize: 11, weight: "400", textClass: "map-label map-label--muted" });
+      if (isVisible(point)) {
+        const caption = marker.pendingStation ? `${name} · 待匹配车站` : name;
+        const inset = textLength(caption, 14) / 2 + 5;
+        const x = Math.min(Math.max(point.x, inset), Math.max(inset, width - inset));
+        const above = point.y - 16;
+        const below = point.y + 25;
+        const y = (isStart && above >= 15) || below > height - 4 ? above : below;
+        const text = svgEl("text", { x, y, class: "map-endpoint-label", "text-anchor": "middle" });
+        text.textContent = caption;
+        groupLabels.append(text);
       }
       continue;
     }
@@ -510,35 +450,6 @@ function textLength(text, fontSize) {
     length += /[\u4e00-\u9fff]/.test(char) ? fontSize : fontSize * 0.58;
   }
   return length;
-}
-
-function pathLength(points) {
-  let total = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    total += Math.hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y);
-  }
-  return total;
-}
-
-function pointAtDistance(points, distance) {
-  let travelled = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const previous = points[index - 1];
-    const current = points[index];
-    const segment = Math.hypot(current.x - previous.x, current.y - previous.y);
-    if (segment === 0) continue;
-    if (travelled + segment >= distance) {
-      const ratio = (distance - travelled) / segment;
-      return {
-        x: previous.x + (current.x - previous.x) * ratio,
-        y: previous.y + (current.y - previous.y) * ratio,
-        dx: current.x - previous.x,
-        dy: current.y - previous.y,
-      };
-    }
-    travelled += segment;
-  }
-  return null;
 }
 
 /* ---------- OfflineAdapter ---------- */
@@ -805,10 +716,12 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       const AMap = await loadAmapSdk({ key: config.jsApiKey, securityCode: config.securityCode, version: config.mapVersion });
       width = container.clientWidth;
       height = container.clientHeight;
+      const styleId = config.amapMapStyleId?.trim();
       map = new AMap.Map(container, {
         zoom: 4,
         center: [104, 35],
-        mapStyle: "amap://styles/whitesmoke",
+        mapStyle: `amap://styles/${styleId || "whitesmoke"}`,
+        features: ["bg", "road", "point"],
         viewMode: "2D",
         dragRotate: false,
         resizeEnable: true,
@@ -841,6 +754,7 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       svg = svgEl("svg", { class: "map-overlay" });
       overlay.append(svg);
       container.classList.add("amap-ready");
+      container.classList.toggle("amap-atlas", !styleId);
     },
     render(view) {
       lastView = view;
@@ -953,7 +867,7 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
     degraded = Boolean(isDegraded);
     state = degraded ? "degraded" : "ready";
     container.replaceChildren();
-    container.classList.remove("amap-ready");
+    container.classList.remove("amap-ready", "amap-atlas");
     adapter = createOfflineAdapter({ container, callbacks });
     await adapter.mount();
     if (degraded) {

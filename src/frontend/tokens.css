@@ -11,8 +11,9 @@
   --color-surface-hover: #f2f6fa;
   --color-surface-pressed: #e8eff7;
   --color-surface-sunken: #f6f8fa;
-  --color-map-land: #eff3f6;
-  --color-map-water: #80dfff;
+  --color-map-land: #f1eee5;
+  --color-map-control: #fbf9f3;
+  --color-map-control-border: #d8d1c3;
   --color-primary: #145fe0;
   --color-primary-hover: #104db8;
   --color-primary-pressed: #0b3d92;
@@ -32,13 +33,14 @@
   --color-label-backing: rgba(255, 255, 255, 0.94);
 
   /* 路线令牌（与成功/错误语义无关） */
-  --color-route-main: #00c86e;
-  --color-route-outline: #0b8655;
-  --color-route-arrow-outline: #064c34;
+  --color-route-main: #26cf63;
+  --color-route-outline: #1d5a38;
+  --color-route-flow: #9bff9e;
+  --color-route-halo: #fbf9f3;
   --color-route-alternative: #b8decf;
   --color-route-alternative-outline: #568b74;
-  --color-route-start: #00856a;
-  --color-route-end: #c92e49;
+  --color-route-start: #137e4b;
+  --color-route-end: #d13e40;
   --color-route-waypoint: #f2c94c;
   --color-route-waypoint-ink: #5f4b0b;
   --color-route-label: #17212b;
