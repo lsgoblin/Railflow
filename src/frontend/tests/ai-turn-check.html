@@ -25,12 +25,16 @@ async function waitFor(test, label) {
 
 const date = "2026-11-16";
 const dataset = { version: "test-ai-turn", coverageStart: "2026-11-01", coverageEnd: "2026-11-30" };
-const cities = ["北京", "天津", "南京", "济南"].map((name, i) => ({
+const cities = ["北京", "天津", "南京", "济南", "广州", "南宁", "深圳"].map((name, i) => ({
   cityId: `city-${i}`, name, stationCount: 1, longitude: 116 + i, latitude: 36 - i,
 }));
 const stations = cities.map((city, i) => ({ cityId: city.cityId, station: {
   stopId: `STOP-${i}`, stopName: `${city.name}站`, longitude: city.longitude, latitude: city.latitude,
 } }));
+stations[4].station.stopName = "广州南";
+stations[6].station.stopName = "深圳北";
+let questionBody;
+let delayedQuestion;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const train = (from, to, name) => ({
   fromStation: from, toStation: to, referenceServiceDate: date,
@@ -94,6 +98,14 @@ window.fixtureFetch = (url, options) => {
   if (pathname === "/api/replay/stations") return json({ items: stations });
   if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
   if (pathname.endsWith("/geometry")) return json({ status: "READY", points: [[116, 36], [117, 35]] });
+  if (pathname === "/api/ai/question") {
+    questionBody = JSON.parse(options.body);
+    if (mode === "slow-question") return new Promise((resolve) => {
+      delayedQuestion = () => resolve(json({ reply: "已取消的问题" }));
+    });
+    if (mode === "bad-question") return json({ error: { code: "AI_INVALID_RESPONSE" } }, 502);
+    return json({ reply: "模型补问：" + questionBody.question });
+  }
   if (pathname === "/api/ai/intent") {
     intentContext = JSON.parse(options.body).context;
     if (mode === "timeout") return json({ error: { code: "AI_TIMEOUT" } }, 504);
@@ -106,14 +118,27 @@ window.fixtureFetch = (url, options) => {
         options.signal.addEventListener("abort", () => controller.error(options.signal.reason), { once: true });
       },
     }));
-    if (mode === "greeting") return json({ operation: "GREETING", stops: [] });
+    if (mode === "greeting") return json({ operation: "GREETING", stops: [],
+      reply: intentContext.pendingQuestion ? "你好呀，去南宁从哪里走？" : "你好，很高兴见到你。" });
+    if (mode === "chat") return json({ operation: "GREETING", stops: [], reply: "没关系，想好再告诉我。" });
+    if (mode === "scope") return json({ operation: "OUT_OF_SCOPE", stops: [], reply: "只能按历史数据规划，不能查实时余票。" });
     if (mode === "apply-preview") return json({ operation: "MODIFY", boundary: "ITINERARY_CHANGE", stops: [] });
     const change = { operation: "MODIFY", boundary: "ITINERARY_CHANGE" };
     const query = { operation: "QUERY", boundary: "QUERY_ONLY", stops: [] };
+    if (["nanning", "slow-question", "bad-question"].includes(mode)) return json({ ...query, destination: "南宁" });
+    if (mode === "short-city") return json({ ...query, origin: "广州" });
+    if (mode === "short-city-create") return json({ ...change, operation: "CREATE", origin: "广州", stops: [] });
+    if (mode === "short-date") return json({ ...query, departureDate: date });
+    if (mode === "correct") return json({ ...query, origin: "深圳北", departureDate: date, reply: "明白，从深圳北出发。" });
+    if (mode === "combined") return json({ ...change, operation: "CREATE", origin: "广州南", departureDate: date, stops: [] });
+    if (mode === "new-nanning") return json({ ...change, operation: "CREATE", destination: "南宁", stops: [] });
     if (mode === "trip-two") return json({ ...change, operation: "CREATE", origin: "STOP-1", destination: "STOP-3", departureDate: date,
       referenceDate: date, minimumTransferMinutes: 40, stops: [], railPreferences: { targetTrip: 2 } });
     if (mode === "explain-first") return json({ operation: "EXPLAIN", stops: [], railPreferences: { targetTrip: 1 } });
     if (mode === "trip-unclear") return json({ ...query, minimumTransferMinutes: 35, railPreferences: { targetTrip: -1 } });
+    if (mode === "trip-unclear-38") return json({ ...query, operation: "COMPARE", minimumTransferMinutes: 38, railPreferences: { targetTrip: -1 } });
+    if (mode === "trip-resume") return json({ ...query, operation: "COMPARE", resumeTrip: true, railPreferences: { targetTrip: 1 } });
+    if (mode === "trip-escalate") return json({ ...change, stops: [], resumeTrip: true, railPreferences: { targetTrip: 2 } });
     if (mode === "trip-transfer") return json({ ...query, minimumTransferMinutes: 35 });
     if (mode === "query-second") return json({ ...query, railPreferences: { targetTrip: 2 } });
     if (mode === "session-transfer") return json({ ...change, stops: [], minimumTransferMinutes: 45,
@@ -246,6 +271,51 @@ try {
     ui("#ai-input").dispatchEvent(new Event("input"));
     return !ui("#ai-send").disabled;
   }, "目录加载");
+  const lastText = () => ui("#ai-log").lastElementChild.textContent;
+  send("你好", "greeting");
+  await waitFor(() => state() === "completed", "新会话问候");
+  check(lastText() === "你好，很高兴见到你。" && !intentContext.pendingQuestion, "使用模型问候");
+  send("只查去南宁的车", "slow-question");
+  await waitFor(() => delayedQuestion, "等待补问");
+  ui("#ai-cancel").click();
+  delayedQuestion();
+  await delay(15);
+  check(state() === "cancelled" && !lastText().includes("已取消的问题"), "取消后丢弃迟到补问");
+  send("还是查去南宁的车", "bad-question");
+  await waitFor(() => state() === "failed", "补问异常可重试");
+  mode = "nanning";
+  ui("#ai-recovery button").click();
+  await waitFor(() => state() === "needs_input", "重试补问起点");
+  check(lastText() === "模型补问：从哪个城市出发？" && questionBody.destination === "南宁", "只问起点");
+  send("你好", "greeting");
+  await waitFor(() => state() === "completed", "待答时问候");
+  check(lastText() === "你好呀，去南宁从哪里走？" && intentContext.naturalDialogue, "问候带回原问题");
+  send("能查实时余票吗？", "scope");
+  await waitFor(() => state() === "completed", "能力说明");
+  check(lastText().includes("历史数据") && intentContext.destination === "南宁", "能力说明保留目的地");
+  send("广州", "short-city");
+  await waitFor(() => state() === "needs_input", "省略表达补起点");
+  check(intentContext.pendingQuestion.includes("出发") && questionBody.origin === "广州" &&
+    lastText() === "模型补问：计划哪天出发？", "一次只问日期");
+  send("哈哈，我还没想好", "chat");
+  await waitFor(() => state() === "completed", "等日期时闲聊");
+  check(railCalls === 0 && lastText().includes("想好再告诉我"), "闲聊不查车");
+  send("明天", "short-date");
+  await waitFor(() => state() === "completed", "补日期后只查车");
+  check(railCalls === 1 && intentContext.pendingQuestion.includes("哪天") &&
+    railBody.primary.nodes.map(n => n.cityId).join() === "city-4,city-5" && railBody.boundary === "QUERY_ONLY", "续查广州南宁");
+  const previewRoute = route();
+  send("说错了，从深圳北走，明天", "correct");
+  await waitFor(() => state() === "completed", "纠正后只读查询");
+  check(!intentContext.pendingQuestion && intentContext.boundary === "QUERY_ONLY" && route() === previewRoute &&
+    railBody.primary.nodes[0].departureStopId === "STOP-6" && railBody.primary.nodes[1].cityId === "city-5" &&
+    ui("#ai-log").textContent.includes("明白，从深圳北出发。"), "纠正回复与实际起点一致且不应用");
+  send("想去南宁", "new-nanning");
+  await waitFor(() => state() === "needs_input", "新行程缺起点");
+  send("你好，明天从广州南走", "combined");
+  await waitFor(() => state() === "completed", "混合问候与补答");
+  check(railCalls === 3 && railBody.primary.nodes[0].departureStopId === "STOP-4" &&
+    railBody.primary.departureDate === date && railBody.primary.minimumTransferMinutes === 30, "给齐条件直接查车");
   send("缺少目的地", "input");
   await waitFor(() => state() === "needs_input", "待补充状态");
   send("去天津", "initial");
@@ -372,11 +442,21 @@ try {
   await waitFor(() => state() === "completed", "省略趟次的续答完成");
   check(intentContext.targetTrip === 1 && railBody.targetTrip === 1 && railBody.primary.minimumTransferMinutes === 35 &&
     visibleVersion() === secondVersion && route() === secondRoute, "解释后的目标延续到意图与铁路查询");
-  send("有一趟换乘留35分钟", "trip-unclear");
+  send("有一趟换乘留38分钟", "trip-unclear-38");
   await waitFor(() => state() === "needs_input", "不确定目标先补问");
   check(railCalls === beforeExplain + 1 && latestReply().textContent.includes("哪一趟"), "目标歧义零铁路派发");
+  send("第二趟", "trip-escalate");
+  await waitFor(() => state() === "failed", "只补趟次不能升级为改线");
+  check(railCalls === beforeExplain + 1 && route() === secondRoute, "错误补答不派发也不丢失原请求");
+  send("第一趟", "trip-resume");
+  await waitFor(() => state() === "completed", "只补目标趟次");
+  check(intentContext.operation === "COMPARE" && railBody.targetTrip === 1 && railBody.primary.minimumTransferMinutes === 38 &&
+    railBody.boundary === "QUERY_ONLY" && route() === secondRoute, "补趟次保留原请求参数和权限");
+  send("有一趟换乘留35分钟", "trip-unclear");
+  await waitFor(() => state() === "needs_input", "允许改为独立查询");
   send("第二趟只查", "query-second");
   await waitFor(() => state() === "completed", "显式指定的第二趟完成");
+  check(intentContext.pendingTripRequest === "有一趟换乘留35分钟", "补答携带未明确目标的原始请求");
   check(intentContext.targetTrip === 1 && railBody.targetTrip === 2 && railBody.primary.minimumTransferMinutes === 40 &&
     visibleVersion() === secondVersion, "显式目标覆盖上下文，第二趟保留自身条件");
   send("第一趟改到12月6日", "redate-first");
@@ -423,7 +503,17 @@ try {
   send("第三趟只查", "query-third");
   await waitFor(() => state() === "completed", "手动清空后的同趟 AI 查询");
   check(railBody.primary.minimumTransferMinutes === 30, "手动清空覆盖会话值和非当前 AI 目标的旧查询草稿");
-  output.textContent = "通过：回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答、路线版本与默认换乘。";
+  const beforeManualDate = railCalls;
+  send("想去南宁", "new-nanning");
+  await waitFor(() => state() === "needs_input", "重新补起点");
+  send("广州", "short-city-create");
+  await waitFor(() => state() === "needs_input" && lastText().includes("哪天"), "等待手动补日期");
+  ui("#departure-date").value = date;
+  ui("#departure-date").dispatchEvent(new Event("input"));
+  send("你好", "greeting");
+  await waitFor(() => state() === "completed", "手动补日期后问候");
+  check(!intentContext.pendingQuestion && intentContext.departureDate === date && railCalls === beforeManualDate, "旧补问不再带回");
+  output.textContent = "通过：自然对话、分步补问、只读纠正、回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答、路线版本与默认换乘。";
 } catch (error) {
   output.textContent = `失败：${error.message}`;
   throw error;

@@ -16,6 +16,7 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 
 ## 当前状态
 
+- AI 助手支持[多轮自然对话](docs/design/design-spec.md#自然对话与主动识别)。例如先说“想去南宁”，中途打个招呼，再答“广州”“明天”，助手会沿用目的地并按历史数据查车。条件一次给齐时可直接查询。
 - 两站直达 MVP 包含固定 GTFS 整包导入、站点对直达车次查询与实际铁路区间轨迹。功能定义见 [功能清单](docs/design/feature-list.md)，设计口径见 [MVP 契约](docs/design/mvp-contract.md)。
 - 旧 `docs/design/`、`src/frontend/` 与后端初始化工程 `src/backend/` 已原样归档到 [archive/20261116/](archive/20261116/README.md)，不再作为新版默认实现依据。
 - 两站直达 MVP 已完成 11 月 19 日的独立审核和用户验收，记录为本机任务 `20261119-10`。后端提供 schema、import、web 三种运行入口，前端默认使用真实历史数据。见 [后端运行说明](src/backend/README.md)。

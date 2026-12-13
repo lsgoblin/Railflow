@@ -7,6 +7,7 @@ import com.railflow.common.Params;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -34,6 +35,14 @@ public class AiController {
         }
         String text = Params.requireText(Params.trimUnicodeWhitespace(message.textValue()), "message", 1000);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(intents.parse(text, context));
+    }
+
+    @PostMapping(path = "/api/ai/question", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, String>> question(@RequestBody JsonNode request, HttpServletRequest connection) {
+        requireLocal(connection);
+        if (!request.path("question").isTextual() || Params.trimUnicodeWhitespace(request.path("question").asText()).isEmpty()
+                || request.toString().length() > 6000) throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("reply", intents.question(request)));
     }
 
     static void requireLocal(HttpServletRequest connection) {

@@ -18,7 +18,7 @@ src/backend/
     │   ├── geometry/              # 顺序投影与区间裁剪算法（契约 §7）
     │   ├── rail/                  # 铁路基础查询、日期回放、区间几何服务及 DTO、Mapper、查询行
     │   ├── places/                # 高德普通地点查询
-    │   ├── ai/                    # AI 意图解析
+    │   ├── ai/                    # AI 意图解析、对话补问和铁路回合
     │   └── web/                   # 静态资源配置与 JSON 字符集过滤器
     └── resources/
         ├── application.yml / application-{schema,import,web}.yml
@@ -101,6 +101,8 @@ $accountName = Read-Host '账号'
 登录和退出要求与服务请求一致的 `Origin`（协议、主机和端口）。Session Cookie 使用 HttpOnly、SameSite=Lax 及 Cookie-only 跟踪，空闲超时默认为 30 分钟。对外通过 HTTPS，确保应用识别为 HTTPS 请求并发送 Secure Cookie。为私有资源用 Session 取得用户 ID，读写条件同时带资源 ID 和属主 ID。不存在或不属于当前账号的对象统一返回 404。规划师运行中的请求状态按账号或独立访客 Session 与请求 ID 组合隔离，取消未知 ID 只记录当前身份自己的提前取消。
 
 `/api/replay/cities`、`/api/replay/cities/{cityId}`、`/api/replay/locations` 查询全量目录，`POST /api/replay/plans` 生成历史行程。目录种子随 JAR 发布，首次查询与已激活 GTFS 的全部站码对账，初始化完成后按数据集缓存。规划首次调用加载同一数据集的停站和开行日历，复用现有 schema 和导入产物。参数、示例和归属来源见 [城市行程历史回放](../../docs/design/city-replay.md)。
+
+前端与后端需使用同一版本。更新自然对话功能后请重新打包并启动 Web 服务，旧进程缺少 `POST /api/ai/question`。浏览器打开同源 `/tests/ai-turn-check.html` 可用固定响应检查多轮补问、取消和纠正。真实对话需配置下述模型服务，缺少必要条件时会额外调用一次模型生成补问。
 
 AI 助手使用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 配置模型服务。`web` 从仓库根目录启动时读取本机 `.env` 的 `KEY=VALUE`，进程环境变量优先。开发启动时加 `--server.address=127.0.0.1`，保持预览仅在本机可访问。AI 请求会把输入和当前行程条件发给配置的服务，密钥保存在服务端。部署其他入口时需保留同等访问控制，避免通过本地反向代理公开 AI 路由。参见 [AI 会话接口](../../docs/design/ai-intent.md)。
 

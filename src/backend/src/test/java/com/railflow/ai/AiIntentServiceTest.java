@@ -217,6 +217,86 @@ class AiIntentServiceTest {
                 () -> controller.intent(blank, connection)).code());
     }
 
+    @Test
+    void preservesPendingQuestionAcrossSocialIntent() throws Exception {
+        var request = new AtomicReference<JsonNode>();
+        var service = fixture(200, """
+                {"operation":"GREETING","reply":"  你好呀，去南宁这趟从哪出发？  "}
+                """, Duration.ofSeconds(3), request);
+        var context = mapper.createObjectNode().put("naturalDialogue", true)
+                .put("pendingQuestion", "从哪个城市出发？").put("boundary", "QUERY_ONLY");
+        var intent = service.parse("你好", context);
+        assertEquals("你好呀，去南宁这趟从哪出发？", intent.reply());
+        assertNull(intent.boundary());
+        var input = mapper.readTree(request.get().path("messages").get(1).path("content").asText());
+        assertEquals(context, input.path("context"));
+        assertEquals(false, request.get().path("messages").get(0).path("content").asText().contains("resumeTrip"));
+    }
+
+    @Test
+    void enablesTripSelectionOnlyForAnUnresolvedTarget() throws Exception {
+        var request = new AtomicReference<JsonNode>();
+        var service = fixture(200, """
+                {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","resumeTrip":true,"railPreferences":{"targetTrip":2}}
+                """, Duration.ofSeconds(3), request);
+        var context = mapper.createObjectNode().put("pendingTripRequest", "其中一趟改到明天")
+                .put("operation", "MODIFY").put("boundary", "ITINERARY_CHANGE");
+        var intent = service.parse("第二趟", context);
+        assertEquals(true, intent.resumeTrip());
+        assertEquals(2, intent.railPreferences().targetTrip());
+        assertEquals(true, request.get().path("messages").get(0).path("content").asText().contains("resumeTrip"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"operation\":\"GREETING\"}", "{\"operation\":\"OUT_OF_SCOPE\",\"reply\":\" \"}",
+            "{\"operation\":\"GREETING\",\"reply\":\"你好\",\"origin\":\"广州\"}",
+            "{\"operation\":\"GREETING\",\"reply\":42}", "{\"operation\":\"ATTRACTIONS\",\"reply\":\"a\\nb\"}",
+            "{\"operation\":\"GREETING\",\"reply\":\"a\\u2028b\"}", "{\"operation\":\"GREETING\",\"reply\":\"a\\u2029b\"}",
+            "{\"operation\":\"QUERY\",\"boundary\":\"QUERY_ONLY\",\"resumeTrip\":true,\"railPreferences\":{\"targetTrip\":2}}"})
+    void rejectsInvalidSocialReplies(String content) throws Exception {
+        var service = fixture(200, content, Duration.ofSeconds(3), new AtomicReference<>());
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                () -> service.parse("你好", mapper.createObjectNode().put("naturalDialogue", true))).code());
+    }
+
+    @Test
+    void questionOnlyReturnsTextWithNoStore() throws Exception {
+        var request = new AtomicReference<JsonNode>();
+        var service = fixture(200, "{\"reply\":\"去南宁这趟，你从哪儿出发？\"}", Duration.ofSeconds(3), request);
+        var input = mapper.createObjectNode().put("question", "从哪个城市出发？").put("destination", "南宁");
+        var result = new AiController(service).question(input, new MockHttpServletRequest());
+        assertEquals(Map.of("reply", "去南宁这趟，你从哪儿出发？"), result.getBody());
+        assertEquals("no-store", result.getHeaders().getCacheControl());
+        assertEquals(input, mapper.readTree(request.get().path("messages").get(1).path("content").asText()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"reply\":null}", "{\"reply\":\"a\\nb\"}",
+            "{\"reply\":\"从哪走？\",\"operation\":\"MODIFY\"}", "{\"reply\":\"a\",\"reply\":\"b\"}"})
+    void rejectsMalformedQuestionsAndExtraActions(String content) throws Exception {
+        var service = fixture(200, content, Duration.ofSeconds(3), new AtomicReference<>());
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                () -> service.question(mapper.createObjectNode().put("question", "从哪里出发？"))).code());
+    }
+
+    @Test
+    void questionsAreLocalAndBounded() {
+        var controller = new AiController(null);
+        var connection = new MockHttpServletRequest();
+        var data = mapper.createObjectNode().put("question", "　");
+        assertEquals(ErrorCode.VALIDATION_FAILED, assertThrows(ApiException.class,
+                () -> controller.question(data, connection)).code());
+        data.put("question", "\u00a0\u202f");
+        assertEquals(ErrorCode.VALIDATION_FAILED, assertThrows(ApiException.class,
+                () -> controller.question(data, connection)).code());
+        data.put("question", "a".repeat(6000));
+        assertEquals(ErrorCode.VALIDATION_FAILED, assertThrows(ApiException.class,
+                () -> controller.question(data, connection)).code());
+        connection.setRemoteAddr("192.0.2.1");
+        assertEquals(ErrorCode.AI_LOCAL_ONLY, assertThrows(ApiException.class,
+                () -> controller.question(data, connection)).code());
+    }
+
     private AiIntentService fixture(int status, String content, Duration timeout,
                                     AtomicReference<JsonNode> request) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
