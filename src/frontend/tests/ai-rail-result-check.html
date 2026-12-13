@@ -50,7 +50,12 @@
     assert(render(null, "call_budget").includes("调用次数上限") && render(null, "time_budget").includes("时间上限"), "预算与服务故障有独立文案");
     const invalidText = render(first, "invalid_receipt");
     assert(invalidText.includes("校验失败") && !invalidText.includes("G531") && !invalidText.includes(firstDay), "无效回执不呈现业务事实");
-    report.textContent = "PASS 8 checks";
+    const leg = first.plan.legs[0];
+    leg.trains.push(leg.trains[0], leg.trains[0]);
+    leg.connections = [{ crossStation: false, bufferSeconds: 1800 }, { crossStation: true, bufferSeconds: 1200 }];
+    const transferText = render(first, "goal_reached");
+    assert(transferText.includes("同站换乘最短间隔 30 分钟") && transferText.includes("跨站换乘额外缓冲 20 分钟"), "显示实际采用的换乘门槛");
+    report.textContent = "PASS 9 checks";
   } catch (error) {
     report.textContent = `FAIL: ${error.message}`;
     throw error;

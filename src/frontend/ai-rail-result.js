@@ -34,7 +34,12 @@ export function formatAiRailResult({ receipt, reason, needsInput, applied, condi
     if (from && to) lines.push(`受影响区间 ${from} → ${to}。`);
   }
   for (const leg of receipt?.plan?.legs ?? []) {
-    for (const { trip, departureDateTime, arrivalDateTime } of leg.trains) {
+    for (const [index, { trip, departureDateTime, arrivalDateTime }] of leg.trains.entries()) {
+      const connection = leg.connections?.[index - 1];
+      if (connection) {
+        const rule = connection.crossStation ? "跨站换乘额外缓冲" : "同站换乘最短间隔";
+        lines.push(`${rule} ${connection.bufferSeconds / 60} 分钟。`);
+      }
       lines.push(`${trip.trainName} ${trip.from.stopName} ${departureDateTime.slice(11, 16)} → ${trip.to.stopName} ${arrivalDateTime.slice(11, 16)}。`);
     }
   }

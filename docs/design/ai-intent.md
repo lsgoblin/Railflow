@@ -68,7 +68,7 @@
 
 首版偏好接线按 [OPEN-17](feature-list.md#3-决定与待确认事项) 实现。正式页面在意图上下文中传 `railPreferencesEnabled`、当前目标趟次与页面会话中的趟次概要。模型的可选 `railPreferences` 只表达本轮增量，`targetTrip` 为现有趟次编号、`0`（明确新开）或 `-1`（指代不清）。`earliest`、`latest` 为可选 `HH:mm`，`clearWindow`、`clearTransfer` 表示撤销，`sessionTransfer`、`sessionPreference` 表示用户明确的会话范围。`clarification` 可为 `WINDOW` 或 `TRANSFER`，`collectOnly` 记录条件但不派发。
 
-铁路回合可附 `targetTrip` 和适用的软 `preference`。铁路请求的 `firstDepartureWindow` 可含单侧或双侧边界，服务端在首段选车前按实际首个上车时刻筛选，包含边界所在分钟。跨午夜先确认实际日期和该日时段。最短换乘沿用 `minimumTransferMinutes`，页面在派发前按本轮明确值、该趟确认值、适用会话值取用。备选只使用授权日期与站点变化，继承原窗口和换乘门槛。手动调用省略窗口时继续使用原查询规则。
+铁路回合可附 `targetTrip` 和适用的软 `preference`。铁路请求的 `firstDepartureWindow` 可含单侧或双侧边界，服务端在首段选车前按实际首个上车时刻筛选，包含边界所在分钟。跨午夜先确认实际日期和该日时段。`minimumTransferMinutes` 按本轮为该趟明确指定的值、该趟确认值和适用会话值依次取用，省略时使用服务端提供的默认 30 分钟。主动清空某趟时，该趟后续规划使用默认值，直至重新指定。用户给出的值发生冲突或无效时补问。备选只使用授权日期与站点变化，继承原窗口和换乘门槛。手动调用省略窗口时继续使用原查询规则。
 
 回执回显 `targetTrip`。页面核对目标、当前行程版本以及每次铁路派发与已授权请求的一致性，核对首班窗口、每次换乘和几何后再预览或应用。软偏好在剩余调用与截止允许时从实际有效候选推荐，模型仅返回候选与事实索引，服务端校验索引并生成 `recommendation`。先绘制所选方案的几何再显示结果。无匹配保留条件及已生效的行程，各趟方案保留在当前页面会话中。
 

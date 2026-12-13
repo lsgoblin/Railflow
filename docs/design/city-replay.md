@@ -53,7 +53,7 @@
 | `POST /plans` | JSON 对象，见下文 | 有序 `nodes[]`、各段 `legs[]`、`dateOffsetDays`、可空 `failedLegIndex` 和 `emptyReason`。 |
 | `POST /plans?candidates=true` | 同一 JSON 请求体 | 保留单方案字段，另含 `candidates[]`。每项有 `candidateId` 和同结构的完整 `plan`。 |
 
-规划请求包含 `datasetVersion`、行程首日 `departureDate`、对应参考自然日 `referenceDate`、正整数 `minimumTransferMinutes` 和至少两个有序 `nodes[]`。节点包括 `cityId`，可选 `arrivalStopId`、`departureStopId` 和 `stayDays`。中间节点 `stayDays` 为正整数，缺省为 1；起终点归一为 0。显式指定站码必须属于节点城市。参考日超覆盖返回 422，未知城市返回 404，库不可用返回 503。若起始日有效但某段无法匹配，返回 200 并保留节点和已匹配的前缀，标识首个未完成段与 `NO_ROUTE` 或 `DATE_OUTSIDE_COVERAGE`。
+规划请求包含 `datasetVersion`、行程首日 `departureDate`、对应参考自然日 `referenceDate` 和至少两个有序 `nodes[]`。`minimumTransferMinutes` 可传正整数，省略或传 `null` 时使用 30 分钟。`GET /api/rail/context` 的 `defaultMinimumTransferMinutes` 提供该默认值。节点包括 `cityId`，可选 `arrivalStopId`、`departureStopId` 和 `stayDays`。中间节点 `stayDays` 为正整数，缺省为 1；起终点归一为 0。显式指定站码必须属于节点城市。参考日超覆盖返回 422，未知城市返回 404，库不可用返回 503。若起始日有效但某段无法匹配，返回 200 并保留节点和已匹配的前缀，标识首个未完成段与 `NO_ROUTE` 或 `DATE_OUTSIDE_COVERAGE`。
 
 比较请求最多返回四个同条件下可续程的完整方案。首项为默认规划结果，后续按全程换乘次数及同分发现顺序返回。不同乘车区间排除集合分别扩展，输出按实际乘车区间去重。`candidateId` 由数据版本、行程与参考日期、分段实际运行实例和乘降序号确定，同一方案重复请求保持一致。部分结果或无解时 `candidates` 为空，仍按原契约展示已匹配前缀和原因。历史票价缺失时比较显示未知及缺失乘车段数。
 

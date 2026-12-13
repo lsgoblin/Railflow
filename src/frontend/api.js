@@ -112,6 +112,7 @@ const FIXTURE_CONTEXT = {
     warnings: ["开发夹具：仅用于 ?dev=1 界面检查，不代表真实车次、时刻或几何。"],
   },
   defaultReferenceServiceDate: "2026-11-16",
+  defaultMinimumTransferMinutes: 30,
   dateMode: "SELECTABLE_REFERENCE_SERVICE_DATE",
   timezone: "Asia/Shanghai",
   capabilities: { directOnly: true, fares: false, transfers: false, geometry: true },

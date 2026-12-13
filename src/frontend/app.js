@@ -471,12 +471,22 @@ async function findPlaces() {
 
 function planBody(orderedNodes, departureDate, referenceDate, minimumTransferMinutes) {
   return {
-    datasetVersion: context.dataset.version, departureDate, referenceDate, minimumTransferMinutes,
+    datasetVersion: context.dataset.version, departureDate, referenceDate,
+    minimumTransferMinutes: minimumTransferMinutes ?? context.defaultMinimumTransferMinutes,
     nodes: orderedNodes.map(({ city, arrivalStopId, departureStopId, stayDays }, index) => ({
       cityId: city.cityId, arrivalStopId, departureStopId,
       stayDays: index > 0 && index < orderedNodes.length - 1 ? stayDays : undefined,
     })),
   };
+}
+
+function applicableTransfer(tripTransfer) {
+  // An explicitly cleared trip uses the default even when a session preference exists.
+  return tripTransfer === undefined ? sessionTransfer : tripTransfer;
+}
+
+function syncTransferInput() {
+  transfer.value = applicableTransfer(trips.get(visibleTrip).transfer) ?? "";
 }
 
 async function recalculate() {
@@ -499,7 +509,7 @@ async function recalculate() {
     return;
   }
   if (!transfer.validity.valid) {
-    status.textContent = "请填写最短换乘间隔，行程将自动计算。";
+    status.textContent = "最短换乘间隔须为正整数分钟，也可以留空。";
     return;
   }
   if (itinerary.querySelector("input:invalid")) {
@@ -509,8 +519,9 @@ async function recalculate() {
   const request = new AbortController();
   planRequest = request;
   status.textContent = "正在计算行程…";
-  const body = planBody(nodes, departure.value, reference.value, transfer.valueAsNumber);
-  const { window } = trips.get(visibleTrip);
+  const trip = trips.get(visibleTrip);
+  const body = planBody(nodes, departure.value, reference.value, applicableTransfer(trip.transfer));
+  const { window } = trip;
   if (window) body.firstDepartureWindow = window;
   const response = await api.replayCandidates(body, request.signal);
   if (request.signal.aborted) return;
@@ -710,7 +721,7 @@ function expireAiRoute(action) {
 
 function visibleRoute() {
   return { nodes: [...nodes], plan, comparisonGroup, geometry, selectedTrain, appliedSuggestion, departureEdited,
-    departureDate: departure.value, referenceDate: reference.value, transferValue: transfer.value, status: status.textContent };
+    departureDate: departure.value, referenceDate: reference.value, status: status.textContent };
 }
 
 function selectAiTarget(number) {
@@ -739,7 +750,7 @@ function selectVisibleTrip(number) {
   departureEdited = route?.departureEdited ?? false;
   departure.value = route?.departureDate ?? context.defaultReferenceServiceDate;
   reference.value = route?.referenceDate ?? context.defaultReferenceServiceDate;
-  transfer.value = route?.transferValue ?? "";
+  syncTransferInput();
   status.textContent = route?.status ?? "";
 }
 
@@ -754,7 +765,7 @@ function currentAiDraft(newItinerary = false, number = visibleTrip) {
     pendingStops: [], unresolved: {},
     departureDate: chosenDate, referenceDate: route?.referenceDate ?? context?.defaultReferenceServiceDate,
     tripTransfer: trip.transfer, window: trip.window, tripPreference: trip.preference,
-    minimumTransferMinutes: trip.transfer ?? sessionTransfer,
+    minimumTransferMinutes: applicableTransfer(trip.transfer),
     preference: trip.preference ?? sessionPreference,
     suggestion: destination === route?.appliedSuggestion?.node ? route?.appliedSuggestion : null,
   };
@@ -929,8 +940,16 @@ function mergeAiPreferences(draft, intent, rules) {
     if (rules.sessionTransfer) {
       if (rules.clearTransfer) sessionTransfer = undefined;
       if (transferValue != null) sessionTransfer = transferValue;
+      if (trips.get(visibleTrip).transfer === undefined) syncTransferInput();
     } else {
-      if (rules.clearTransfer) clearTripRule("transfer", "tripTransfer");
+      if (rules.clearTransfer) {
+        draft.tripTransfer = null;
+        if (intent.boundary === "ITINERARY_CHANGE") {
+          trip.transfer = null;
+          if (aiDraft) aiDraft.tripTransfer = null;
+          if (targetTrip === visibleTrip) syncTransferInput();
+        }
+      }
       if (transferValue != null) draft.tripTransfer = transferValue;
     }
   }
@@ -944,8 +963,7 @@ function mergeAiPreferences(draft, intent, rules) {
   if (rules.clearTransfer || transferValue != null) draft.transferConflict = false;
   if (rules.clarification === "WINDOW") draft.windowConflict = true;
   if (rules.clarification === "TRANSFER") draft.transferConflict = true;
-  draft.minimumTransferMinutes = (rules.clarification !== "TRANSFER" ? transferValue : null)
-    ?? draft.tripTransfer ?? sessionTransfer;
+  draft.minimumTransferMinutes = applicableTransfer(draft.tripTransfer);
   draft.preference = draft.tripPreference ?? sessionPreference;
   draft.collectOnly = rules.collectOnly;
 }
@@ -1045,7 +1063,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   departureEdited = true;
   departure.value = selected.departureDate;
   reference.value = selected.referenceDate;
-  transfer.value = selected.minimumTransferMinutes;
+  syncTransferInput();
   plan = { ...candidate.plan, planVersion };
   comparisonGroup = undefined;
   geometry = candidate.geometry;
@@ -1261,7 +1279,7 @@ function renderResults() {
         const city = cities.get(train.fromCityId)?.name ?? "";
         const text = connection?.crossStation
           ? `${city}跨站换乘 · ${arrival.stopName} → ${trip.from.stopName} · 可用 ${minutes(connection.availableSeconds)} 分钟，接驳 ${minutes(connection.transferSeconds)} 分钟，额外缓冲 ${minutes(connection.bufferSeconds)} 分钟（${connection.source}）`
-          : `${city}换乘 · ${trip.from.stopName}`;
+          : `${city}换乘 · ${trip.from.stopName} · 可用 ${minutes(connection.availableSeconds)} 分钟，最短间隔 ${minutes(connection.bufferSeconds)} 分钟`;
         section.append(el("p", { class: "replay-connection", text }));
       }
       section.append(el("div", { class: "replay-train", attrs: { id: `train-${key}`, tabindex: "-1" } },
@@ -1349,6 +1367,7 @@ async function loadContext() {
   const { version, coverageStart, coverageEnd } = context.dataset;
   $("#dataset-summary").textContent = `历史回放 · ${version}`;
   departure.value = reference.value = context.defaultReferenceServiceDate;
+  transfer.placeholder = `默认 ${context.defaultMinimumTransferMinutes}`;
   reference.min = coverageStart;
   reference.max = coverageEnd;
   if (context.dataset.warnings?.length) {
@@ -1414,10 +1433,20 @@ for (const [input, field] of [[departure, "departureDate"], [reference, "referen
     invalidateComparison();
     if (input === departure) departureEdited = true;
     if (input === transfer) {
-      const value = transfer.validity.valid ? transfer.valueAsNumber : undefined;
-      trips.get(visibleTrip).transfer = value;
-      invalidateAi({ tripTransfer: value, minimumTransferMinutes: value ?? sessionTransfer,
-        transferConflict: false }, { patchQuery: true });
+      if (!transfer.validity.valid) {
+        invalidateAi();
+        return;
+      }
+      const value = transfer.value === "" ? null : transfer.valueAsNumber;
+      const trip = trips.get(visibleTrip);
+      const transferChange = { tripTransfer: value, minimumTransferMinutes: value, transferConflict: false };
+      trip.transfer = value;
+      if (visibleTrip !== targetTrip) {
+        if (trip.aiDraft) Object.assign(trip.aiDraft, transferChange);
+        if (trip.aiQueryDraft) Object.assign(trip.aiQueryDraft, transferChange);
+        trip.aiPreview = undefined;
+      }
+      invalidateAi(transferChange, { patchQuery: true });
     } else {
       invalidateAi({ [field]: currentAiDraft()[field] }, { patchQuery: true });
     }

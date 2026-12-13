@@ -23,7 +23,7 @@ public final class MvpDtos {
     }
 
     public record Context(Dataset dataset, String defaultReferenceServiceDate, String dateMode, String timezone,
-                          Capabilities capabilities, String replayLabel) {
+                          Capabilities capabilities, String replayLabel, int defaultMinimumTransferMinutes) {
     }
 
     public record Station(String stopId, String stopName, BigDecimal longitude, BigDecimal latitude,

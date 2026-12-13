@@ -2,6 +2,11 @@ package com.railflow.rail;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.NumberDeserializers.BigDecimalDeserializer;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
@@ -9,6 +14,7 @@ import com.railflow.rail.RailTimetable.Boarding;
 import com.railflow.rail.RailTimetable.Ride;
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.model.DatasetRow;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -563,11 +569,31 @@ public class CityPlanner {
     }
 
     public record Request(String datasetVersion, String departureDate, String referenceDate,
-                          BigDecimal minimumTransferMinutes, List<NodeInput> nodes,
+                          @JsonDeserialize(using = TransferMinutesDeserializer.class) BigDecimal minimumTransferMinutes,
+                          List<NodeInput> nodes,
                           @JsonInclude(JsonInclude.Include.NON_NULL) DepartureWindow firstDepartureWindow) {
+        static final int DEFAULT_TRANSFER_MINUTES = 30;
+
+        public Request {
+            if (minimumTransferMinutes == null) {
+                minimumTransferMinutes = BigDecimal.valueOf(DEFAULT_TRANSFER_MINUTES);
+            }
+        }
+
         public Request(String datasetVersion, String departureDate, String referenceDate,
                        BigDecimal minimumTransferMinutes, List<NodeInput> nodes) {
             this(datasetVersion, departureDate, referenceDate, minimumTransferMinutes, nodes, null);
+        }
+    }
+
+    static final class TransferMinutesDeserializer extends JsonDeserializer<BigDecimal> {
+        @Override
+        public BigDecimal deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            BigDecimal value = BigDecimalDeserializer.instance.deserialize(parser, context);
+            if (value == null) {
+                return context.reportInputMismatch(BigDecimal.class, "minimumTransferMinutes 必须为正整数");
+            }
+            return value;
         }
     }
 

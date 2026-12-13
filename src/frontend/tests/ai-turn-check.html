@@ -42,6 +42,7 @@ let pending;
 let railCalls = 0;
 let legacyCalls = 0;
 let railBody;
+let manualBody;
 let intentContext;
 let clears = 0;
 const deletes = [];
@@ -88,7 +89,7 @@ window.fixtureTimeout = (ms) => {
 };
 window.fixtureFetch = (url, options) => {
   const { pathname } = new URL(url, location.href);
-  if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: date });
+  if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: date, defaultMinimumTransferMinutes: 30 });
   if (pathname === "/api/replay/cities") return json({ items: cities });
   if (pathname === "/api/replay/stations") return json({ items: stations });
   if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
@@ -115,6 +116,14 @@ window.fixtureFetch = (url, options) => {
     if (mode === "trip-unclear") return json({ ...query, minimumTransferMinutes: 35, railPreferences: { targetTrip: -1 } });
     if (mode === "trip-transfer") return json({ ...query, minimumTransferMinutes: 35 });
     if (mode === "query-second") return json({ ...query, railPreferences: { targetTrip: 2 } });
+    if (mode === "session-transfer") return json({ ...change, stops: [], minimumTransferMinutes: 45,
+      railPreferences: { targetTrip: 1, sessionTransfer: true, collectOnly: true } });
+    if (mode === "inherit-transfer") return json({ ...change, operation: "CREATE", origin: "STOP-0", destination: "STOP-1",
+      departureDate: date, stops: [], railPreferences: { targetTrip: 0 } });
+    if (mode === "clear-second") return json({ ...change, stops: [], railPreferences: { targetTrip: 2, clearTransfer: true } });
+    if (mode === "session-with-replan") return json({ ...change, stops: [], minimumTransferMinutes: 45,
+      railPreferences: { targetTrip: 2, sessionTransfer: true } });
+    if (mode === "query-third") return json({ ...query, railPreferences: { targetTrip: 3 } });
     if (mode === "redate-first") return json({ ...change, departureDate: "2026-12-06", stops: [],
       railPreferences: { targetTrip: 1 } });
     if (mode === "multi-first") return json({ ...change, origin: "STOP-0", destination: "STOP-2", departureDate: "2026-12-02",
@@ -141,10 +150,15 @@ window.fixtureFetch = (url, options) => {
       alternatives: mode === "missing-alt" ? [] : [{ departureDate: "2026-11-17", destination: mode === "ambiguous" ? "未知站" : "STOP-2" }] });
     return json({ operation: "CREATE", boundary: "ITINERARY_CHANGE", origin: "北京", destination: mode === "input" ? null : mode === "initial" ? "天津" : "南京",
       stops: [{ place: "天津", action: ["connection", "partial"].includes(mode) ? "STOP" : "REMOVE", stayDays: 1 }],
-      departureDate: date, referenceDate: mode === "date" ? "2026-12-01" : date, minimumTransferMinutes: 30 });
+      departureDate: date, referenceDate: mode === "date" ? "2026-12-01" : date,
+      minimumTransferMinutes: ["input", "initial"].includes(mode) ? null : 30 });
   }
   if (pathname === "/api/replay/plans") {
     legacyCalls++;
+    if (mode === "manual-transfer") {
+      manualBody = JSON.parse(options.body);
+      return json(fixedResult({ primary: manualBody }, manualBody).receipt.plan);
+    }
     return json({ error: { code: "UNKNOWN_ERROR" } }, 500);
   }
   if (pathname.startsWith("/api/ai/rail-turn/") && options.method === "DELETE") {
@@ -236,6 +250,7 @@ try {
   await waitFor(() => state() === "needs_input", "待补充状态");
   send("去天津", "initial");
   await waitFor(() => state() === "completed" && route().includes("铁路轨迹可用"), "完整方案与轨迹");
+  check(railBody.primary.minimumTransferMinutes === 30 && ui("#transfer-minutes").value === "", "AI 直达省略换乘按默认查询");
   const original = route();
   const originalVersion = ui("#replay-results").dataset.planVersion;
   send("没有车", "no-match");
@@ -305,10 +320,11 @@ try {
   check(railCalls === beforeQuery && ui("#ai-log").textContent.includes("未能唯一匹配备选终点"), "备选不可静默放宽");
   manualTransfer("");
   send("查询候选", "query");
-  await waitFor(() => state() === "needs_input", "询问缺失换乘");
+  await waitFor(() => state() === "completed", "缺省换乘可直接查询候选");
+  check(railCalls === beforeQuery + 1 && railBody.primary.minimumTransferMinutes === 30, "清空后的 AI 查询采用默认值");
   send("你好", "greeting");
   await waitFor(() => state() === "completed", "问候正常结束");
-  check(railCalls === beforeQuery && route() === liveRoute, "问候不查询且保留行程");
+  check(railCalls === beforeQuery + 1 && route() === liveRoute, "问候不查询且保留行程");
   manualTransfer("37");
   const editVersion = ui("#ai-status").dataset.routeVersion;
   send("继续查询", "query-resume");
@@ -375,7 +391,39 @@ try {
   updatedAction.click();
   check(visibleVersion() === updatedVersion && ui("#map-canvas").dataset.planVersion === updatedVersion &&
     ui("#departure-date").value === "2026-12-06", "新版入口恢复同版路线、地图和日期");
-  output.textContent = "通过：回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答和路线版本。";
+
+  send("这次会话换乘留 45 分钟", "session-transfer");
+  await waitFor(() => state() === "completed", "会话换乘值已记录");
+  send("新增第三趟", "inherit-transfer");
+  await waitFor(() => state() === "completed", "新趟次使用会话值");
+  const thirdAction = routeAction();
+  check(railBody.primary.minimumTransferMinutes === 45 && ui("#transfer-minutes").value === "45", "第三趟采用会话值");
+  send("第二趟恢复默认换乘", "clear-second");
+  await waitFor(() => state() === "completed", "第二趟清空后重新规划");
+  check(railBody.primary.minimumTransferMinutes === 30 && ui("#transfer-minutes").value === "", "AI 清空优先于会话值");
+  send("会话设置为 45 分钟，再规划第二趟", "session-with-replan");
+  await waitFor(() => state() === "completed", "更新会话设置同时重算第二趟");
+  check(railBody.primary.minimumTransferMinutes === 30, "会话设置仍不覆盖第二趟已主动清空的条件");
+  send("第二趟只查", "query-second");
+  await waitFor(() => state() === "completed", "第二趟后续查询");
+  check(railBody.primary.minimumTransferMinutes === 30, "后续查询仍采用默认值");
+  thirdAction.click();
+  check(ui("#transfer-minutes").value === "45", "清空第二趟后第三趟继续使用会话值");
+  send("第三趟只查", "query-third");
+  await waitFor(() => state() === "completed", "第三趟保留只读草稿");
+  check(railBody.primary.minimumTransferMinutes === 45, "只读草稿使用会话值");
+  send("解释第一趟", "explain-first");
+  await waitFor(() => state() === "completed", "AI 目标切换到第一趟，路线仍为第三趟");
+  check(ui("#transfer-minutes").value === "45", "解释第一趟保留第三趟路线");
+  mode = "manual-transfer";
+  manualTransfer("");
+  ui("#transfer-minutes").dispatchEvent(new Event("change"));
+  await waitFor(() => manualBody?.minimumTransferMinutes === 30 && route().includes("铁路轨迹可用"), "路线页清空后按默认值重算");
+  ui("#ai-tab").click();
+  send("第三趟只查", "query-third");
+  await waitFor(() => state() === "completed", "手动清空后的同趟 AI 查询");
+  check(railBody.primary.minimumTransferMinutes === 30, "手动清空覆盖会话值和非当前 AI 目标的旧查询草稿");
+  output.textContent = "通过：回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答、路线版本与默认换乘。";
 } catch (error) {
   output.textContent = `失败：${error.message}`;
   throw error;

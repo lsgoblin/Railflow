@@ -39,7 +39,8 @@ public class MvpController {
         DatasetResolver.Resolved resolved = datasetResolver.resolveActive();
         return new MvpDtos.Context(datasetResolver.toDto(resolved), FixedPackage.DEFAULT_REFERENCE_SERVICE_DATE,
                 "SELECTABLE_REFERENCE_SERVICE_DATE", "Asia/Shanghai",
-                new MvpDtos.Capabilities(true, false, false, true), ServiceDateTimes.REPLAY_LABEL);
+                new MvpDtos.Capabilities(true, false, false, true), ServiceDateTimes.REPLAY_LABEL,
+                CityPlanner.Request.DEFAULT_TRANSFER_MINUTES);
     }
 
     @GetMapping("/stations")

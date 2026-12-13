@@ -81,7 +81,8 @@ public class AiIntentService {
             targetTrip（会话中的正整数趟次；明确新开一趟用 0；目标指代不清用 -1；明确指向当前或待补这趟可为 null），
             earliest、latest（本轮明确的首班上车北京时间 HH:mm，未知用 null），clearWindow、clearTransfer（明确撤销条件用 true），
             sessionTransfer、sessionPreference（只有用户明确说该值适用于会话中各趟时才为 true），
-            clarification（硬条件冲突、时段跨午夜或所指日期不清用 WINDOW；换乘下限冲突或无有效正整数用 TRANSFER）。
+            clarification（硬条件冲突、时段跨午夜或所指日期不清用 WINDOW；用户给出的换乘下限有冲突或不是有效正整数用 TRANSFER）。
+            用户未指定换乘下限时无需补问。明确说某趟恢复默认或清空换乘下限时，使用 clearTransfer=true，分钟数用 null。
             不把当前时窗、已确认换乘或会话值复制到本轮输出。第二趟的条件不可指派给第一趟。
             撤销会话设置时同时标明会话范围。跨午夜先确认具体日期和该日时段，不猜测是哪一天。
             EXPLAIN 可只填目标趟次，其他普通对话将 railPreferences 留空。

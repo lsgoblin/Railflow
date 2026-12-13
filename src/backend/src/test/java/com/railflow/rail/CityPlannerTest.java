@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.rail.mapper.TimetableMapper.ScheduledStop;
 import com.railflow.rail.mapper.TimetableMapper.ServiceDay;
 import java.io.StringReader;
@@ -18,6 +20,20 @@ class CityPlannerTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 16);
     private final List<ScheduledStop> stops = new ArrayList<>();
     private final List<ServiceDay> calendar = new ArrayList<>();
+
+    @Test
+    void omittedAndNullTransferUseTheDefaultButAnExplicitNumberIsPreserved() throws Exception {
+        var json = new ObjectMapper();
+        assertEquals(30, json.readValue("{}", CityPlanner.Request.class).minimumTransferMinutes().intValueExact());
+        assertEquals(30, json.readValue("{\"minimumTransferMinutes\":null}", CityPlanner.Request.class)
+                .minimumTransferMinutes().intValueExact());
+        assertEquals(20, json.readValue("{\"minimumTransferMinutes\":20}", CityPlanner.Request.class)
+                .minimumTransferMinutes().intValueExact());
+        for (String invalid : List.of("", " ", "null", " null ", "\0")) {
+            var body = json.createObjectNode().put("minimumTransferMinutes", invalid);
+            assertThrows(JsonMappingException.class, () -> json.treeToValue(body, CityPlanner.Request.class));
+        }
+    }
 
     @Test
     void duplicateRoutesFromDifferentExclusionsKeepBothSearchBranches() {

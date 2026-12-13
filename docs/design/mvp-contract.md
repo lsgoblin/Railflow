@@ -134,7 +134,7 @@ JSON ID、日期和原始时刻是 string；sequence/seconds/count 为非负整�
 
 - Dataset：`version:string, sha256:string, sourceUrl:string, feedVersion:string, coverageStart:string, coverageEnd:string, importedAt:string, coordinateSystem:"WGS84", attribution:string, files:DatasetFile[], warnings:string[]`；importedAt 取成功激活的 activated_at，而非下载/采集时间。warnings按§3.1提供版本级公开数据质量信息，不等于所选trip本身必然异常。
 - DatasetFile：`fileName:string, sha256:string, sourceRows:integer, importedRows:integer, uncompressedBytes:integer`。
-- Context：`dataset:Dataset, defaultReferenceServiceDate:"2026-11-16", dateMode:"SELECTABLE_REFERENCE_SERVICE_DATE", timezone:"Asia/Shanghai", capabilities:{directOnly:true,fares:false,transfers:false,geometry:true}, replayLabel:string`。
+- Context：`dataset:Dataset, defaultReferenceServiceDate:"2026-11-16", dateMode:"SELECTABLE_REFERENCE_SERVICE_DATE", timezone:"Asia/Shanghai", capabilities:{directOnly:true,fares:false,transfers:false,geometry:true}, replayLabel:string, defaultMinimumTransferMinutes:30`。
 - Station：`stopId:string, stopName:string, longitude:number, latitude:number, coordinateSystem:"WGS84", locationType:integer`。不捏造 cityId/城市归属。
 - StationPage：`datasetVersion:string, items:Station[], total:integer, offset:integer, limit:integer, hasMore:boolean`。
 - StopTime：`stopId:string, stopName:string, stopSequence:integer, arrivalTime:string, departureTime:string, arrivalSeconds:integer, departureSeconds:integer, arrivalDateTime:string, departureDateTime:string, arrivalDayOffset:integer, departureDayOffset:integer`。原时刻保留超过 24 小时数值。
