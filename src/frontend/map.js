@@ -242,7 +242,7 @@ function bindMapButton(group, activate) {
 
 function drawOverlay({ svg, view, project, width, height, callbacks, showDirectory, showStations }) {
   while (svg.firstChild) svg.removeChild(svg.firstChild);
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  // 投影单位已经是 CSS 像素，不能用取整后的容器尺寸再缩放 SVG。
   svg.setAttribute("width", String(width));
   svg.setAttribute("height", String(height));
 
@@ -251,10 +251,12 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
   const groupMain = svgEl("g");
   const groupFlow = svgEl("g", { "aria-hidden": "true" });
   const groupHits = svgEl("g");
+  const routes = svgEl("g");
+  routes.append(groupAlt, groupMain, groupFlow, groupHits);
   const groupStations = svgEl("g");
   const groupMarkers = svgEl("g");
   const groupLabels = svgEl("g");
-  svg.append(groupCities, groupAlt, groupMain, groupFlow, groupHits, groupStations, groupMarkers, groupLabels);
+  svg.append(groupCities, routes, groupStations, groupMarkers, groupLabels);
 
   const projected = (coord) => {
     const point = project(coord[0], coord[1]);
@@ -320,7 +322,8 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     const style = ROUTE_STYLE[line.role] ?? ROUTE_STYLE.current;
     const group = line.role === "alt" ? groupAlt : groupMain;
     const path = {
-      d: points.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" "),
+      d: points.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(3)} ${y.toFixed(3)}`).join(" "),
+      "vector-effect": "non-scaling-stroke",
       fill: "none",
       "stroke-linejoin": "round",
       "stroke-linecap": "round",
@@ -336,14 +339,22 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     const hit = svgEl("path", { ...path, class: "overlay-hit", stroke: "transparent", "stroke-width": 24 });
     hit.dataset.candidateId = line.candidateId;
     hit.dataset.legId = line.legId;
-    hit.addEventListener("click", (event) => {
-      event.stopPropagation();
-      callbacks.onLineClick?.(line.candidateId);
-    });
+    bindMapButton(hit, () => callbacks.onLineClick?.(line.candidateId));
     groupHits.append(hit);
   }
 
-  const label = (x, y, text, options = {}) => {
+  // 只移动标记和文字的锚点，保留屏幕像素尺寸和标签偏移。
+  const anchors = [];
+  function anchor(point, node, update) {
+    const position = (x, y) => {
+      node.setAttribute("transform", `translate(${x} ${y})`);
+      update?.(x, y);
+    };
+    position(point.x, point.y);
+    anchors.push({ point, position });
+  }
+
+  const label = (point, x, y, text, options = {}) => {
     const fontSize = options.fontSize ?? 12;
     const weight = options.weight ?? "600";
     const widthEstimate = Math.max(16, textLength(text, fontSize) + 10);
@@ -366,6 +377,7 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     const textNode = group.lastElementChild;
     textNode.setAttribute("font-size", String(fontSize));
     textNode.setAttribute("font-weight", weight);
+    anchor(point, group);
     groupLabels.append(group);
     return group;
   };
@@ -373,13 +385,14 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
   for (const gap of view.gaps ?? []) {
     const point = projected(gap.coord);
     if (!point) continue;
-    label(point.x, point.y, gap.text ?? "铁路轨迹暂不可用", { textClass: "map-gap-label", fontSize: 12, weight: "600" });
+    label(point, 0, 0, gap.text ?? "铁路轨迹暂不可用", { textClass: "map-gap-label", fontSize: 12, weight: "600" });
   }
 
   for (const marker of view.markers ?? []) {
     const point = projected(marker.coord);
     if (!point) continue;
-    const group = svgEl("g", { class: "overlay-marker", transform: `translate(${point.x.toFixed(1)} ${point.y.toFixed(1)})` });
+    const group = svgEl("g", { class: "overlay-marker" });
+    anchor(point, group);
     if (marker.nodeId !== undefined) group.dataset.nodeId = marker.nodeId;
     if (marker.nodeId !== undefined || marker.trainKey) {
       group.setAttribute("tabindex", "0");
@@ -401,17 +414,16 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
       const name = marker.stationName ?? marker.cityName;
       group.setAttribute("aria-label", `${isStart ? "起点" : "终点"}，查看${name}`);
       groupMarkers.append(group);
-      if (isVisible(point)) {
-        const caption = marker.pendingStation ? `${name} · 待匹配车站` : name;
-        const inset = textLength(caption, 14) / 2 + 5;
-        const x = Math.min(Math.max(point.x, inset), Math.max(inset, width - inset));
-        const above = point.y - 16;
-        const below = point.y + 25;
-        const y = (isStart && above >= 15) || below > height - 4 ? above : below;
-        const text = svgEl("text", { x, y, class: "map-endpoint-label", "text-anchor": "middle" });
-        text.textContent = caption;
-        groupLabels.append(text);
-      }
+      const caption = marker.pendingStation ? `${name} · 待匹配车站` : name;
+      const inset = textLength(caption, 14) / 2 + 5;
+      const text = svgEl("text", { class: "map-endpoint-label", "text-anchor": "middle" });
+      text.textContent = caption;
+      groupLabels.append(text);
+      anchor(point, text, (x, y) => {
+        text.style.display = isVisible({ x, y }) ? "" : "none";
+        text.setAttribute("x", Math.min(Math.max(x, inset), Math.max(inset, width - inset)) - x);
+        text.setAttribute("y", (isStart && y - 16 >= 15) || y + 25 > height - 4 ? -16 : 25);
+      });
       continue;
     }
 
@@ -424,24 +436,32 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
       text.textContent = String(marker.index);
       group.append(text);
       groupMarkers.append(group);
-      label(point.x + 6, point.y - 24, marker.cityName, { fontSize: 12, weight: "600", className: "map-city-label" });
+      label(point, 6, -24, marker.cityName, { fontSize: 12, weight: "600", className: "map-city-label" });
       continue;
     }
 
     group.append(svgEl("circle", { r: "5.5", fill: "#ffffff", stroke: "#17212b", "stroke-width": "2", class: "map-station-dot" }));
     groupMarkers.append(group);
-    label(point.x, point.y + 15, marker.name, { fontSize: 11, weight: "400", textClass: "map-label map-label--muted" });
+    label(point, 0, 15, marker.name, { fontSize: 11, weight: "400", textClass: "map-label map-label--muted" });
   }
 
   const placePoint = view.place && projected(view.place.coord);
-  if (isVisible(placePoint)) {
-    const group = svgEl("g", { class: "overlay-place", transform: `translate(${placePoint.x} ${placePoint.y})`, "aria-hidden": "true" });
+  if (placePoint) {
+    const group = svgEl("g", { class: "overlay-place", "aria-hidden": "true" });
     group.append(
       svgEl("path", { d: "M0 0 C-3-5-11-11-11-18 A11 11 0 0 1 11-18 C11-11 3-5 0 0Z" }),
       svgEl("circle", { cy: "-18", r: "3.5" }));
     groupMarkers.append(group);
-    label(placePoint.x, placePoint.y - 38, view.place.name, { fontSize: 12, weight: "600" });
+    const caption = label(placePoint, 0, -38, view.place.name, { fontSize: 12, weight: "600" });
+    anchor(placePoint, group, (x, y) => {
+      group.style.display = caption.style.display = isVisible({ x, y }) ? "" : "none";
+    });
   }
+
+  return (scale, dx, dy) => {
+    routes.setAttribute("transform", `matrix(${scale} 0 0 ${scale} ${dx} ${dy})`);
+    for (const { point, position } of anchors) position(point.x * scale + dx, point.y * scale + dy);
+  };
 }
 
 function textLength(text, fontSize) {
@@ -525,7 +545,6 @@ function createOfflineAdapter({ container, callbacks }) {
     if (svg) {
       svg.setAttribute("width", String(width));
       svg.setAttribute("height", String(height));
-      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     }
   }
 
@@ -643,6 +662,7 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
   let pendingFit = null;
   let readyTimer = 0;
   let adapterRef = null;
+  let syncView = null;
   const pendingHotspots = new Set();
 
   function cancelHotspots() {
@@ -675,9 +695,12 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
   }
 
   function project(lng, lat) {
-    if (!map) return null;
     const [gcjLng, gcjLat] = wgs84ToGcj02(lng, lat);
-    const pixel = map.lngLatToContainer(new window.AMap.LngLat(gcjLng, gcjLat));
+    return containerPoint(new window.AMap.LngLat(gcjLng, gcjLat));
+  }
+
+  function containerPoint(lngLat) {
+    const pixel = map.lngLatToContainer(lngLat);
     if (!pixel) return null;
     return { x: pixel.getX ? pixel.getX() : pixel.x, y: pixel.getY ? pixel.getY() : pixel.y };
   }
@@ -686,9 +709,25 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
     if (!svg || !map) return;
     width = container.clientWidth;
     height = container.clientHeight;
-    if (lastView) {
-      drawOverlay({ svg, view: lastView, project, width, height, callbacks });
-    }
+    if (!lastView) return;
+    const transform = drawOverlay({ svg, view: lastView, project, width, height, callbacks });
+    syncView = null;
+    if (!width || !height || !(lastView.lines?.length || lastView.markers?.length || lastView.place || lastView.gaps?.length)) return;
+    // 北向二维视图用同一经线上的两个参考点测量实际比例，避免动画中缩放级别取整的误差。
+    const center = map.getCenter();
+    const reference = map.containerToLngLat(new window.AMap.Pixel(width / 2, height * 0.75));
+    const origin = containerPoint(center);
+    const span = containerPoint(reference)?.y - origin?.y;
+    syncView = () => {
+      const point = containerPoint(center);
+      const scale = (containerPoint(reference)?.y - point?.y) / span;
+      if (!Number.isFinite(scale) || scale <= 0) return;
+      transform(scale, point.x - origin.x * scale, point.y - origin.y * scale);
+    };
+  }
+
+  function syncOverlay() {
+    syncView?.();
   }
 
   function boundsOf(points) {
@@ -741,8 +780,11 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       map.on("dragstart", cancelHotspots);
       map.on("zoomstart", cancelHotspots);
       map.on("complete", () => markReady());
-      map.on("moveend", () => redraw());
-      map.on("zoomend", () => redraw());
+      map.on("mapmove", syncOverlay);
+      map.on("zoomchange", syncOverlay);
+      map.on("moveend", syncOverlay);
+      map.on("zoomend", redraw);
+      map.on("resize", redraw);
       readyTimer = window.setTimeout(() => markReady(), 4000);
       try {
         scaleControl = new AMap.Scale({ position: "RB" });
@@ -812,6 +854,8 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
     },
     destroy() {
       cancelHotspots();
+      window.clearTimeout(readyTimer);
+      syncView = null;
       overlay?.remove();
       fitOverlay?.setMap?.(null);
       fitOverlay = null;

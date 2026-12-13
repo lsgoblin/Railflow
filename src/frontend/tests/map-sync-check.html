@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>地图平移与缩放同步检查</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<style>
+  #map { position: relative; width: 100%; height: 65vh; overflow: hidden; }
+  #report { padding: 12px; white-space: pre-wrap; }
+</style>
+<pre id="report">检查中…</pre>
+<div id="map" class="map-region" data-route-motion="playing"></div>
+<script type="module">
+  import { gcj02ToWgs84, initMapController } from "../map.js?v=20261213-sync";
+
+  const container = document.querySelector("#map");
+  const report = document.querySelector("#report");
+  const live = new URLSearchParams(location.search).has("live");
+  const check = (value, message) => { if (!value) throw new Error(message); };
+  let map;
+  const stops = live ? [[87.6, 43.8], [107, 34], [121.4, 31.2]] : [[104, 35], [107, 34], [110, 33]];
+  const points = stops.map(([x, y]) => gcj02ToWgs84(x, y));
+  const view = {
+    markers: points.map((coord, i) => ({ coord, kind: ["start", "waypoint", "end"][i],
+      cityName: ["起点", "途经", "终点"][i], nodeId: i, index: i + 1 })),
+    lines: [{ role: "current", points, candidateId: "test" }],
+    gaps: [], place: { coord: points[1], name: "地点" },
+  };
+
+  class TestMap {
+    constructor() { map = this; }
+    listeners = new Map();
+    zoom = 4;
+    x = 0;
+    on(event, fn) { this.listeners.set(event, fn); }
+    emit(event) { this.listeners.get(event)?.(); }
+    getCenter() { return this.containerToLngLat({ x: container.clientWidth / 2, y: container.clientHeight / 2 }); }
+    getZoom() { return Number(this.zoom.toFixed(2)); }
+    containerToLngLat({ x, y }) {
+      return new AMap.LngLat(104 + (x - 240 - this.x) / 2 ** this.zoom, 35 - (y - 150) / 2 ** this.zoom);
+    }
+    lngLatToContainer({ lng, lat }) {
+      return { x: 240 + this.x + (lng - 104) * 2 ** this.zoom, y: 150 + (35 - lat) * 2 ** this.zoom };
+    }
+    destroy() {}
+  }
+
+  const find = selector => container.querySelector(selector);
+  function errorPixels() {
+    const origin = container.getBoundingClientRect();
+    const path = find(".overlay-hit");
+    const ends = [path.getPointAtLength(0), path.getPointAtLength(path.getTotalLength())];
+    const distance = (node, p, i) => {
+      const actual = p.matrixTransform(node.getScreenCTM());
+      const expected = map.lngLatToContainer(new AMap.LngLat(...stops[i]));
+      return Math.hypot(actual.x - origin.left - expected.x, actual.y - origin.top - expected.y);
+    };
+    return Math.max(...Array.from(container.querySelectorAll(".overlay-marker"),
+      (node, i) => distance(node, new DOMPoint(), i)),
+      distance(path, ends[0], 0), distance(path, ends[1], 2),
+      distance(find(".map-route-flow"), ends[1], 2));
+  }
+
+  try {
+    const config = live ? (await import("../config.js")).default : { jsApiKey: "fixture" };
+    let clicked;
+    const options = { config, container, callbacks: { onLineClick: id => clicked = id } };
+    if (live) {
+      // 仅在明确选择实图时，复用应用的 SDK 加载和本机配置。
+      const loader = await initMapController(options);
+      check(loader.adapterName === "amap", "高德未加载");
+      loader.destroy();
+      const NativeMap = AMap.Map;
+      AMap.Map = class extends NativeMap {
+        constructor(...args) { super(...args); map = this; }
+      };
+    } else {
+      window.AMap = {
+        Map: TestMap,
+        LngLat: class { constructor(lng, lat) { Object.assign(this, { lng, lat }); } },
+        Pixel: class { constructor(x, y) { Object.assign(this, { x, y }); } },
+      };
+    }
+    const controller = await initMapController(options);
+    check(controller.adapterName === "amap", "适配器加载失败");
+    controller.render(view);
+    if (live) {
+      let moves = 0, zooms = 0, peak = 0;
+      const measure = () => {
+        peak = Math.max(peak, errorPixels());
+        report.textContent = `实图测试 · 级别 ${map.getZoom()} · 平移事件 ${moves} · 缩放事件 ${zooms} · 最大偏差 ${peak.toFixed(2)} px`;
+      };
+      map.on("mapmove", () => { moves++; measure(); });
+      map.on("zoomchange", () => { zooms++; measure(); });
+      map.on("moveend", measure);
+      map.on("zoomend", measure);
+      measure();
+      const steps = [() => controller.zoomIn(), () => controller.zoomOut(),
+        () => map.setZoomAndCenter(6, [106, 34])];
+      const next = () => {
+        const action = steps.shift();
+        if (action) requestAnimationFrame(action);
+      };
+      map.on("zoomend", next);
+      map.on("complete", next);
+    } else {
+      const path = find(".overlay-hit");
+      const label = find(".map-endpoint-label");
+      const dot = find(".map-endpoint-dot").getBoundingClientRect().width;
+      const verify = event => {
+        map.emit(event);
+        const error = errorPixels();
+        check(error < 0.1, event + " 坐标偏移 " + error + " px");
+        check(find(".map-endpoint-dot").getBoundingClientRect().width === dot, "标记尺寸变化");
+      };
+      map.x = -300;
+      verify("mapmove");
+      check(label.style.display === "none", "移出视口仍有标签");
+      map.emit("dragend");
+      map.x = 46;
+      verify("mapmove");
+      check(label.getBoundingClientRect().width > 0, "标签未恢复");
+      verify("moveend");
+      map.zoom = 4.6549;
+      map.x = -35;
+      verify("zoomchange");
+      map.zoom = 5;
+      verify("zoomchange");
+      check(path === find(".overlay-hit"), "移动过程中重建轨迹");
+      check(getComputedStyle(path).vectorEffect === "non-scaling-stroke", "命中线宽随缩放改变");
+      path.dispatchEvent(new PointerEvent("pointerdown", { clientX: 80 }));
+      path.dispatchEvent(new PointerEvent("pointermove", { clientX: 115 }));
+      path.dispatchEvent(new MouseEvent("click", { clientX: 115, detail: 1 }));
+      check(!clicked, "拖动误选线路");
+      path.dispatchEvent(new PointerEvent("pointerdown", { clientX: 80 }));
+      path.dispatchEvent(new MouseEvent("click", { clientX: 80, detail: 1 }));
+      check(clicked === "test", "线路不可点击");
+      verify("zoomend");
+      map.x = 88;
+      verify("mapmove");
+      container.style.width = "280px";
+      map.emit("resize");
+      verify("mapmove");
+      check(find(".map-endpoint-label").style.display === "none", "窄视口残留标签");
+      container.style.width = "620px";
+      map.emit("resize");
+      map.x = 95;
+      verify("mapmove");
+      check(find(".map-endpoint-label").getBoundingClientRect().width > 0, "宽视口平移后标签未恢复");
+      container.style.width = "";
+      controller.render({ ...view, lines: [], markers: [] });
+      map.emit("mapmove");
+      check(!find(".overlay-hit") && !find(".overlay-marker"), "旧行程残留");
+      controller.destroy();
+      map.emit("mapmove");
+      check(!find(".map-overlay"), "销毁后覆盖层残留");
+      const offline = await initMapController({ ...options, forceMode: "offline" });
+      offline.render(view);
+      offline.fit(50);
+      check(find(".overlay-hit") && find(".map-endpoint-label").getBoundingClientRect().width > 0, "离线绘制失败");
+      report.textContent = "PASS · 平移、惯性、连续缩放、视口标签、拖动与点击、行程清空、销毁与离线绘制";
+    }
+  } catch (error) {
+    report.textContent = "FAIL · " + error.stack;
+    throw error;
+  }
+</script>
+</html>

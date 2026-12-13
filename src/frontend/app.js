@@ -1,7 +1,7 @@
 /* 统一城市行程。所有选站、时刻和区间结果均以历史回放 API 为准。 */
 import config from "./config.js";
 import { createApi, errorText } from "./api.js";
-import { gcj02ToWgs84, initMapController } from "./map.js?v=20261208-motion";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=20261213-sync";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
