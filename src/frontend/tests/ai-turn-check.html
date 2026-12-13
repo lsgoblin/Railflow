@@ -91,8 +91,16 @@ window.fixtureTimeout = (ms) => {
   if ((mode === "header-timeout" || mode === "body-timeout") && ms === 24000) return 100;
   return ms;
 };
+let savedSelection, finishSaving;
 window.fixtureFetch = (url, options) => {
   const { pathname } = new URL(url, location.href);
+  if (pathname === "/api/auth/session") return json({ id: "1", account: "fixture" });
+  if (pathname === "/api/itineraries" && options.method === "POST") {
+    savedSelection = JSON.parse(options.body).selection;
+    return new Promise((resolve) => {
+      finishSaving = () => resolve(json({ id: crypto.randomUUID(), version: 1, updatedAt: "2026-12-13T08:41:00" }));
+    });
+  }
   if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: date, defaultMinimumTransferMinutes: 30 });
   if (pathname === "/api/replay/cities") return json({ items: cities });
   if (pathname === "/api/replay/stations") return json({ items: stations });
@@ -399,11 +407,13 @@ try {
   const editVersion = ui("#ai-status").dataset.routeVersion;
   send("继续查询", "query-resume");
   await waitFor(() => state() === "completed", "补值之后只读预览");
+  check(ui("#save-trip").disabled, "AI 只读预览不可保存");
   check(railBody.primary.minimumTransferMinutes === 37 && railBody.alternatives[0].destination.stopId === "STOP-2" &&
     ui("#ai-status").dataset.calls === "4" && route() === liveRoute && ui("#replay-results").dataset.planVersion === liveVersion &&
     ui("#ai-status").dataset.routeVersion === editVersion && ui("#ai-log").textContent.includes("首查 2026-11-16 无匹配"), "只读候选保留行程、版本和预算证据");
   send("按刚才的候选改线", "apply-preview");
   await waitFor(() => state() === "completed", "新回合明确授权应用");
+  check(!ui("#save-trip").disabled, "AI 已应用的完整方案可直接保存");
   const finalVersion = ui("#replay-results").dataset.planVersion;
   const reply = ui("#ai-log").lastElementChild;
   check(finalVersion && finalVersion !== liveVersion && finalVersion === ui("#map-canvas").dataset.planVersion &&
@@ -436,6 +446,10 @@ try {
   send("解释第一趟", "explain-first");
   await waitFor(() => state() === "completed", "第一趟只读解释");
   check(railCalls === beforeExplain && visibleVersion() === secondVersion && route() === secondRoute, "解释不切换可见路线或查车");
+  ui("#save-trip").click();
+  await waitFor(() => finishSaving, "保存可见的第二趟");
+  check(savedSelection.conditions.minimumTransferMinutes === 40 && savedSelection.explanation &&
+    savedSelection.plan.legs[0].trains[0].trip.trainName && !savedSelection.plan.planVersion, "保存可见趟次的选择与解释");
   send("你好", "greeting");
   await waitFor(() => state() === "completed", "插入普通问候");
   send("换乘留35分钟", "trip-transfer");
@@ -463,7 +477,10 @@ try {
   await waitFor(() => state() === "completed", "第一趟改期完成");
   const updatedAction = routeAction();
   const updatedVersion = latestReply().dataset.planVersion;
+  finishSaving();
+  await waitFor(() => !ui("#save-trip").disabled, "保存回执不改变第一趟");
   secondAction.click();
+  check(ui("#save-trip").textContent === "已保存", "保存回执只绑定第二趟");
   check(visibleVersion() === secondVersion && route() === secondRoute, "第二趟原入口可恢复路线");
   firstAction.click();
   check(firstReply.dataset.planVersion !== updatedVersion && firstAction.disabled && firstAction.textContent === "方案已更新" &&

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow 账号行程检查</title>
+<h1>账号行程检查</h1>
+<p role="status">正在运行…</p>
+<iframe title="行程页面" width="100%" height="680"></iframe>
+<script type="module">
+const output = document.querySelector("[role=status]");
+const frame = document.querySelector("iframe");
+const mobile = new URL(location.href).searchParams.has("mobile");
+if (mobile) frame.width = 375;
+const base = new URL("../", location.href);
+const ui = (selector) => frame.contentDocument.querySelector(selector);
+const button = (label, root = frame.contentDocument) =>
+  [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const check = (ok, label) => { if (!ok) throw new Error(label); };
+async function waitFor(test, label) {
+  const end = performance.now() + 18000;
+  while (!test()) {
+    if (performance.now() >= end) throw new Error(label);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+const signed = { id: "1", account: "fixture" };
+let identity, delayed, row, snapshot, receipt, stale = false;
+let calls = 0, planCalls = 0, queries = 0, mode = "delay";
+let slowContext, resumeContext;
+const unauthorized = () => json({ error: { code: "AUTH_REQUIRED" } }, 401);
+// Only public rail data comes from the running server. No real login or account write.
+window.fixtureFetch = async (url, options) => {
+  const { pathname } = new URL(url, base);
+  if (pathname === "/api/rail/context" && slowContext) {
+    await new Promise((resolve) => { resumeContext = resolve; });
+  }
+  if (pathname === "/api/auth/login") return json(identity = { ...signed, account: JSON.parse(options.body).account,
+    id: JSON.parse(options.body).account === signed.account ? "1" : "2" });
+  if (pathname === "/api/auth/session") return identity ? json(identity) : unauthorized();
+  if (pathname.startsWith("/api/itineraries")) {
+    if (!identity || options.headers["X-RailFlow-Account"] !== identity.id) return unauthorized();
+    if (pathname.includes("/requests/")) {
+      queries++;
+      return json(receipt);
+    }
+    if (options.method === "GET") return json(pathname.endsWith("itineraries")
+      ? { items: row ? [row] : [], hasMore: false } : { item: row, snapshot, needsRecalculation: stale });
+    calls++;
+    const { operation, id, selection, name, baseVersion } = JSON.parse(options.body);
+    if (mode === "expired") return unauthorized();
+    if (mode === "conflict") return json({ error: { code: "ITINERARY_CONFLICT" } }, 409);
+    const version = (baseVersion ?? 0) + 1;
+    const updatedAt = "2026-12-13T08:41:00";
+    if (operation === "SAVE") {
+      const { plan, conditions } = selection;
+      const cities = conditions.nodes.map(({ cityId }, i) => ({ cityId, name: i ? "天津市" : "北京市",
+        longitude: i ? 117.2 : 116.4, latitude: i ? 39.1 : 39.9 }));
+      snapshot = { ...selection, cities, dataset: { version: plan.datasetVersion, importedAt: updatedAt + "Z" } };
+      row = { id: id ?? crypto.randomUUID(), name: "京津", route: "北京 → 天津", departureDate: plan.departureDate };
+    }
+    Object.assign(row, { version, updatedAt, ...(name ? { name } : {}) });
+    receipt = { id: row.id, version, updatedAt, deleted: operation === "DELETE" };
+    if (operation === "DELETE") row = undefined;
+    if (mode === "delay") await new Promise((resolve) => { delayed = resolve; });
+    if (mode === "lost") throw new Error("lost response");
+    return json(receipt);
+  }
+  if (pathname === "/api/replay/plans") planCalls++;
+  if (/^\/api\/(rail|replay)\//.test(pathname)) return fetch(url, options);
+  throw new Error("Unexpected request");
+};
+async function city(name) {
+  const input = ui("#location-search");
+  input.value = name;
+  input.dispatchEvent(new Event("input"));
+  await waitFor(() => ui("#location-city-matches button"), name);
+  ui("#location-city-matches button").click();
+}
+function change(value) {
+  const field = ui("#transfer-minutes");
+  field.value = value;
+  field.dispatchEvent(new Event("input"));
+  check(ui("#save-trip").disabled, "条件变化应立即停止保存");
+  field.dispatchEvent(new Event("change"));
+}
+function login(name) {
+  const form = ui(".auth-dialog form");
+  form.elements.account.value = name;
+  form.elements.account.dispatchEvent(new Event("input"));
+  form.elements.password.value = crypto.randomUUID();
+  const confirm = form.querySelector("input[type=checkbox]");
+  if (confirm.required) confirm.checked = true;
+  form.requestSubmit();
+}
+const save = () => ui("#save-trip");
+const dialog = () => ui("dialog.saved-dialog[open]");
+async function list() {
+  ui("#my-trips").click();
+  await waitFor(() => ui(".saved-open"), "行程列表");
+}
+try {
+  const html = await (await fetch(new URL("index.html", base))).text();
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}"><script>fetch=parent.fixtureFetch;<\/script>`);
+  await waitFor(() => ui("#location-search")?.disabled === false, "页面初始化");
+  await city("北京市");
+  await city("天津市");
+  const preview = () => ui('button[data-comparison-focus^="use-"]');
+  await waitFor(preview, "京津候选方案");
+  check(!save().disabled, "默认可保存");
+  if (mobile) {
+    check(!save().getClientRects().length, "手机默认折叠更多菜单");
+    ui("#account-more").click();
+    check(save().getClientRects().length && ui("#my-trips").getClientRects().length, "手机菜单行程入口");
+  }
+  const chosen = preview().dataset.comparisonFocus.slice(4);
+  preview().click();
+  check(save().disabled, "预览不可保存");
+  ui('[data-comparison-focus="preview-back"]').click();
+  check(!save().disabled, "返回原方案");
+  preview().click();
+  ui('[data-comparison-focus="adopt"]').click();
+  check(ui("#map-canvas").dataset.candidateId === chosen, "采用预览");
+  save().click();
+  await waitFor(() => button("登录并保存"), "登录并保存");
+  button("返回", ui("dialog[open]")).click();
+  await waitFor(() => !save().disabled, "取消待办");
+  save().click();
+  login("fixture");
+  await waitFor(() => delayed, "恢复保存");
+  save().click();
+  check(calls === 1 && ui("#replay-results").textContent.includes(snapshot.plan.legs[0].trains[0].trip.trainName), "去重及采用方案");
+  const originalId = row.id;
+  change("40");
+  delayed();
+  await waitFor(() => !save().disabled, "保存中的新编辑仍可保存");
+  mode = "lost";
+  save().click();
+  await waitFor(() => save().textContent === "已保存", "超时结果核对");
+  check(queries === 1 && calls === 2 && row.id === originalId && row.version === 2, "同 ID 更新与回执");
+  await list();
+  button("更多", ui(".saved-row")).click();
+  button("重命名").click();
+  ui(".saved-row input").value = "另一天";
+  button("确认", ui(".saved-row")).click();
+  await waitFor(() => ui(".saved-open strong")?.textContent === "另一天", "重命名");
+  const before = planCalls;
+  slowContext = true;
+  const page = frame.srcdoc;
+  frame.srcdoc = page;
+  await waitFor(() => resumeContext && ui("#account-entry").textContent === "fixture", "新页面登录");
+  await list();
+  ui(".saved-open").click();
+  await waitFor(() => ui("#save-status").textContent.includes("待核对历史数据版本"), "先恢复快照");
+  slowContext = false;
+  resumeContext();
+  await waitFor(() => save().textContent === "已保存" && ui("select:not(:disabled)"), "同版本补载车站");
+  const original = snapshot.plan.legs[0].trains[0];
+  const result = ui("#replay-results").textContent;
+  check(before === planCalls && result.includes(original.referenceServiceDate) &&
+    result.includes(original.trip.from.departureTime) && result.includes(original.trip.to.arrivalTime), "打开原始时刻不查车");
+  await list();
+  stale = true;
+  ui(".saved-open").click();
+  await waitFor(() => ui("#save-status").textContent.includes("版本已变化"), "版本变更");
+  check(save().disabled && planCalls === before && ui("#transfer-minutes").value === "40", "打开保留旧方案");
+  change("42");
+  await waitFor(() => !save().disabled, "修改后重算");
+  mode = "conflict";
+  save().click();
+  await waitFor(dialog, "冲突选择");
+  button("继续编辑", dialog()).click();
+  check(ui("#transfer-minutes").value === "42", "冲突保留编辑");
+  mode = "ok";
+  await list();
+  if (mobile) check(ui("#saved-panel").scrollWidth <= ui("#saved-panel").clientWidth, "窄屏行程列表可见");
+  ui("#saved-new").click();
+  button("继续编辑", dialog()).click();
+  check(ui("#transfer-minutes").value === "42" && ui("#saved-panel").hidden, "取消新建保留编辑");
+  await list();
+  button("更多", ui(".saved-row")).click();
+  button("删除").click();
+  button("取消", dialog()).click();
+  check(row, "取消删除");
+  button("删除").click();
+  button("确认删除", dialog()).click();
+  await waitFor(() => ui("#list-status").textContent === "暂无行程", "删除刷新列表");
+  ui("#saved-back").click();
+  check(!save().disabled && ui("#transfer-minutes").value === "42", "删除保留编辑");
+  mode = "expired";
+  save().click();
+  await waitFor(() => ui("dialog[open] form"), "会话失效");
+  const count = calls;
+  login("other");
+  await waitFor(() => ui("#account-entry").textContent === "other", "切换账号");
+  check(count === calls && !ui(".replay-node"), "切换账号不回放");
+  output.textContent = "通过 · 预览与采用、登录、延迟编辑、回执、改名、旧版本、冲突、删除、换账号";
+} catch (error) {
+  output.textContent = "失败 · " + error.message;
+  throw error;
+}
+</script>
+</html>

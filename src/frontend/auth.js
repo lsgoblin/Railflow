@@ -2,16 +2,17 @@ import { errorText } from "./api.js";
 import { createAccountRecovery } from "./account-recovery.js";
 import { el } from "./ui.js";
 
-export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging }) {
+export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging, beforeLogout }) {
   let identity;
   let expired = false;
   let submitting = false;
   let check;
   let identityRevision = 0;
-  const recovery = createAccountRecovery({ expired: () => {
+  const recovery = createAccountRecovery({ expired: (label) => {
     expired = Boolean(identity);
     renderEntry();
     showLogin();
+    if (label) submit.textContent = label;
   } });
   const title = el("h2", { attrs: { id: "auth-title" } });
   const notice = el("p", { attrs: { role: "status" } });
@@ -94,6 +95,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
     if (submitting) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
+    if (!dialog.open) recovery.cancel();
     password.value = "";
     confirm.checked = false;
     entry.focus();
@@ -140,7 +142,14 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
   });
   entry.addEventListener("click", async () => {
     const result = await refresh();
-    if (identity && !expired) open("logout");
+    if (identity && !expired) {
+      const owner = identity;
+      const proceed = () => {
+        if (identity?.id === owner.id && !expired) open("logout");
+      };
+      if (beforeLogout) beforeLogout(proceed);
+      else proceed();
+    }
     else showLogin(result.ok || result.httpStatus === 401 ? undefined : errorText(result.error));
   });
   window.addEventListener("focus", () => {

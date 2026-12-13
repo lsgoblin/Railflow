@@ -23,6 +23,8 @@ src/backend/
     └── resources/
         ├── application.yml / application-{schema,import,web}.yml
         ├── db/migration/V1__mvp_schema.sql   # 迁移 1，14 张表
+        ├── db/migration/V2__accounts.sql     # 账号表
+        ├── db/migration/V3__saved_itineraries.sql  # 行程与请求回执
         └── logback-spring.xml                 # 日志走 stderr，stdout 只留 JSON 摘要
 ```
 
@@ -83,7 +85,9 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 
 ### 预建账户与身份接口
 
-在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构与账号迁移，总计 15 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号：
+在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构、账号和行程迁移，总计 17 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号。
+
+升级已有实例时先用新版 JAR 执行上面的 `schema`，确认 `SCHEMA_READY` 和 `migration=3` 后启动新版 Web 服务。[账号行程接口](../../docs/design/saved-itineraries.md)使用同源 Session。验证时在单独的 PowerShell 进程加载已激活固定 GTFS 的 `railflow_mvp_test` 测试库环境，设置 `$env:RAILFLOW_TEST_ITINERARIES='1'` 再运行 Maven 测试。测试创建临时账号并清理各自的数据，其他库名会在写入前被拒绝。
 
 ```powershell
 $accountName = Read-Host '账号'

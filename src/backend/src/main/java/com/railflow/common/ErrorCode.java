@@ -25,6 +25,8 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND, "请求的路径不存在"),
 
     DATASET_NOT_ACTIVE(HttpStatus.CONFLICT, "该数据版本尚未激活"),
+    ITINERARY_CONFLICT(HttpStatus.CONFLICT, "行程已在其他位置修改，请核对最新版本"),
+    REQUEST_CONFLICT(HttpStatus.CONFLICT, "该请求编号已用于其他操作"),
     SERVICE_NOT_RUNNING(HttpStatus.CONFLICT, "该车次在所选参考服务日未开行"),
 
     DATASET_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "暂无可用的已激活数据版本"),

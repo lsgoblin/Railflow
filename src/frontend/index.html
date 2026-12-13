@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./tokens.css?v=20261208-motion">
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
+  <link rel="stylesheet" href="./saved-itineraries.css">
 </head>
 <body>
   <svg class="map-color-definitions" width="0" height="0" aria-hidden="true" focusable="false">
@@ -34,10 +35,24 @@
         <span class="brand-name">RailFlow</span>
       </div>
       <p class="dataset-summary" id="dataset-summary" aria-live="polite">正在读取数据版本…</p>
-      <button class="button button-secondary auth-entry" type="button" id="account-entry" disabled>检查登录…</button>
+      <button type="button" id="account-more" class="button button-secondary" aria-controls="account-actions" aria-expanded="false">更多</button>
+      <div id="account-actions">
+        <button class="button button-primary" type="button" id="save-trip" disabled aria-describedby="save-status">保存行程</button>
+        <button class="button button-secondary" type="button" id="my-trips">我的行程</button>
+        <button class="button button-secondary auth-entry" type="button" id="account-entry" disabled>检查登录…</button>
+      </div>
     </header>
 
     <aside class="panel" id="workspace-panel" aria-label="城市行程">
+      <section id="saved-panel" hidden aria-label="我的行程">
+        <div class="panel-heading">
+          <button type="button" id="saved-back" class="button button-secondary">返回</button>
+          <h2 class="panel-heading-title">我的行程</h2>
+          <button type="button" id="saved-new" class="button button-primary">新建行程</button>
+        </div>
+        <p class="field-hint" role="status" id="list-status"></p>
+        <div id="saved-list"></div>
+      </section>
       <div class="panel-head" id="panel-head">
         <div class="panel-heading">
           <h1 class="panel-heading-title">城市行程</h1>
@@ -50,6 +65,8 @@
       </div>
 
       <div class="panel-body" id="panel-body">
+        <div id="save-status" role="status" class="field-hint"></div>
+        <details id="saved-details" hidden></details>
         <div id="route-panel" role="tabpanel" aria-labelledby="route-tab">
         <div class="field replay-search">
           <label class="field-label" for="location-search">搜索城市、铁路站或地点</label>
@@ -115,6 +132,6 @@
 
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=20261213-dialogue"></script>
+  <script type="module" src="./app.js?v=20261213-saved"></script>
 </body>
 </html>

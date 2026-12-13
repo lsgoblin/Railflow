@@ -65,6 +65,16 @@ public class CityPlanner {
         return new ComparablePlans(result.plan(), result.candidates());
     }
 
+    /** Validate against the same search space as the two producers, never substitute the first plan. */
+    public Plan verifySelection(Request request, java.util.function.Predicate<Plan> matches) {
+        var result = plan(request, false, true, true, null);
+        if (result.alternative() != null && matches.test(result.alternative())) return result.alternative();
+        for (Candidate candidate : result.candidates()) {
+            if (matches.test(candidate.plan())) return candidate.plan();
+        }
+        throw invalid("方案与行程条件不一致，请重新计算");
+    }
+
     DetailedPlan planForTool(Request request, boolean recommend, Runnable checkActive) {
         return plan(request, true, recommend, false, checkActive);
     }

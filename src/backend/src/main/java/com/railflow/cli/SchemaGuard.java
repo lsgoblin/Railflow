@@ -196,6 +196,20 @@ public final class SchemaGuard {
         return EXPECTED;
     }
 
+    static List<TableSpec> savedTables() {
+        var owner = col("owner_id", "bigint", false);
+        var identifier = bin("id", "char(36)", "ascii_bin");
+        return List.of(
+                new TableSpec("saved_itinerary", List.of(owner, identifier, col("version", "bigint", false),
+                        text("name", "varchar(512)"), text("route", "varchar(512)"),
+                        text("departure_date", "char(10)"), col("updated_at", "datetime(3)", false),
+                        text("snapshot", "longtext")), List.of("owner_id", "id"),
+                        List.of(new IndexSpec(false, List.of("owner_id", "updated_at", "id"))), List.of()),
+                new TableSpec("itinerary_request", List.of(owner, identifier,
+                        bin("fingerprint", "char(64)", "ascii_bin"), textNullable("receipt", "text")),
+                        List.of("owner_id", "id"), List.of(), List.of()));
+    }
+
     static List<TableSpec> accountTables() {
         return List.of(new TableSpec("railflow_account",
                 List.of(col("id", "bigint", false),

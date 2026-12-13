@@ -4,16 +4,21 @@ export function createAccountRecovery({ expired }) {
   let needsLogin = false;
   let revision = 0;
 
-  function requireLogin() {
+  function requireLogin(label) {
     needsLogin = true;
-    expired();
+    expired(label);
   }
 
   return {
-    async run({ snapshot, currentSnapshot, send, complete }) {
+    cancel() {
+      pending?.cancel?.();
+      pending = undefined;
+    },
+
+    async run({ snapshot, currentSnapshot, send, complete, cancel, label }) {
       if (!account || needsLogin) {
-        pending = { owner: account?.id, snapshot, currentSnapshot, send, complete };
-        requireLogin();
+        pending = { owner: account?.id, snapshot, currentSnapshot, send, complete, cancel };
+        requireLogin(label);
         return;
       }
       const owner = account.id;
@@ -24,8 +29,8 @@ export function createAccountRecovery({ expired }) {
         complete(result);
         return;
       }
-      pending = { owner, snapshot, currentSnapshot, send, complete };
-      requireLogin();
+      pending = { owner, snapshot, currentSnapshot, send, complete, cancel };
+      requireLogin(label);
     },
 
     expire() {
@@ -46,8 +51,9 @@ export function createAccountRecovery({ expired }) {
       account = identity;
       pending = undefined;
       needsLogin = false;
-      if (!action || (action.owner !== undefined && action.owner !== identity.id)
-          || action.snapshot !== action.currentSnapshot()) return;
+      if (!action) return;
+      if ((action.owner !== undefined && action.owner !== identity.id)
+          || action.snapshot !== action.currentSnapshot()) return action.cancel?.();
       const result = await action.send(action.snapshot, identity.id);
       if (revision !== started) return;
       if (result.httpStatus === 401) requireLogin();

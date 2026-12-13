@@ -23,6 +23,8 @@ export const ERROR_MESSAGES = {
   FORBIDDEN: "无法访问此内容",
   NOT_FOUND: "内容不存在或不可访问",
   PLAN_VERSION_CONFLICT: "行程已在其他窗口更新",
+  ITINERARY_CONFLICT: "行程已在其他位置修改，请核对最新版本",
+  REQUEST_CONFLICT: "该请求编号已用于其他操作",
   VALIDATION_FAILED: "请求参数不完整或格式不正确",
   UPSTREAM_QUOTA: "地点服务暂不可用",
   PLACE_SEARCH_NOT_CONFIGURED: "普通地点搜索尚未配置",
@@ -457,6 +459,10 @@ export function createApi({ live = false } = {}) {
     mode,
     synthetic,
     authSession: () => request("/api/auth/session", { sameOrigin: true }),
+    itineraries: (owner, path = "", body) => request(`/api/itineraries${path}`, {
+      sameOrigin: true, headers: { "X-RailFlow-Account": owner },
+      method: body ? "POST" : "GET", body, timeoutMs: body ? 30000 : 10000,
+    }),
     authLogin: (account, password) => request("/api/auth/login", {
       sameOrigin: true, method: "POST", body: { account, password },
     }),

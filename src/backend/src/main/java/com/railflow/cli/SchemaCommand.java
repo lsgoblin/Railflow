@@ -70,6 +70,7 @@ public class SchemaCommand implements ApplicationRunner {
                     var railwayTables = SchemaGuard.expectedTables();
                     List<String> violations = SchemaGuard.check(loadTableInfo(connection, railwayTables));
                     var accountTables = SchemaGuard.accountTables();
+                    var savedTables = SchemaGuard.savedTables();
                     if (violations.isEmpty()) {
                         ScriptUtils.executeSqlScript(connection,
                                 new ClassPathResource("db/migration/V2__accounts.sql"));
@@ -77,6 +78,11 @@ public class SchemaCommand implements ApplicationRunner {
                         if (violations.isEmpty() && !accountIdIsGenerated(connection)) {
                             violations = List.of("railflow_account.id 必须自动生成");
                         }
+                    }
+                    if (violations.isEmpty()) {
+                        ScriptUtils.executeSqlScript(connection,
+                                new ClassPathResource("db/migration/V3__saved_itineraries.sql"));
+                        violations = SchemaGuard.check(loadTableInfo(connection, savedTables), savedTables);
                     }
                     if (!violations.isEmpty()) {
                         log.error("schema structure incompatible with migrations: {}", violations);
@@ -89,9 +95,9 @@ public class SchemaCommand implements ApplicationRunner {
                         registerMigration(connection);
                         Long activePointer = readActivePointer(connection);
                         summary.put("result", "SCHEMA_READY");
-                        summary.put("migration", 2);
+                        summary.put("migration", 3);
                         summary.put("database", databaseName(connection));
-                        summary.put("applicationTables", railwayTables.size() + accountTables.size());
+                        summary.put("applicationTables", railwayTables.size() + accountTables.size() + savedTables.size());
                         summary.put("activeDatasetId", activePointer);
                         summary.put("elapsedMs", System.currentTimeMillis() - startedAt);
                         summary.put("message", "迁移已应用（幂等），既有 active 指针保持不变");
@@ -121,7 +127,7 @@ public class SchemaCommand implements ApplicationRunner {
     private void registerMigration(Connection connection) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
                 "INSERT INTO schema_version (version, applied_at) VALUES "
-                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)) "
+                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)), (3, UTC_TIMESTAMP(3)) "
                         + "ON DUPLICATE KEY UPDATE version = version")) {
             ps.executeUpdate();
         }

@@ -5,10 +5,10 @@ import com.railflow.common.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 
-final class SameOrigin {
+public final class SameOrigin {
     private SameOrigin() {}
 
-    static void require(HttpServletRequest request) {
+    public static void require(HttpServletRequest request) {
         String header = request.getHeader("Origin");
         if (header != null) {
             try {
