@@ -1,8 +1,9 @@
 /* 统一城市行程。所有选站、时刻和区间结果均以历史回放 API 为准。 */
+import { journeyCard, timeline } from "./atlas.js";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=20261213-saved";
 import { mountItineraries } from "./saved-itineraries.js";
-import { gcj02ToWgs84, initMapController } from "./map.js?v=20261213-sync";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=20261214-atlas";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
@@ -17,6 +18,8 @@ const api = createApi({ live: true });
 const panel = $("#workspace-panel");
 const itinerary = $("#itinerary");
 const results = $("#replay-results");
+const previewResults = $("#ai-preview-results");
+const visibleResults = () => routePreview?.nodes ? previewResults : results;
 const status = $("#query-status");
 const search = $("#location-search");
 const suggestions = $("#location-results");
@@ -69,6 +72,78 @@ let routeVersion = 0;
 let departureEdited = false;
 let lastUnanswered;
 let savedUi;
+let editingPlan;
+let stationFocus;
+const stationIndex = new Map();
+for (const [selector, icon] of [["#route-tab", ICONS.train], ["#ai-tab", ICONS.spark]]) {
+  $(selector).insertAdjacentHTML("afterbegin", icon);
+}
+
+function updateWorkspace() {
+  const shown = routePreview?.candidate.plan ?? plan;
+  $("#map-preview").hidden = !routePreview;
+  const editing = !routePreview && (!plan || plan.emptyReason || editingPlan === plan);
+  $("#route-editor").hidden = !editing;
+  previewResults.hidden = !routePreview?.nodes;
+  status.hidden = Boolean(routePreview?.nodes);
+  results.hidden = Boolean(routePreview?.nodes || editing && plan && !plan.emptyReason);
+  const mode = $("#edit-mode");
+  mode.hidden = !routePreview && (!plan || Boolean(plan.emptyReason));
+  mode.textContent = routePreview ? "退出预览" : editing ? "返回结果" : "编辑行程";
+  $("#journey-card").replaceChildren(journeyCard({ nodes: routePreview?.nodes ?? nodes,
+    plan: shown, date: departure.value, preview: Boolean(routePreview) }));
+  $("#history-day").textContent = routePreview?.referenceDate ?? reference.value;
+  const dataset = trips.get(visibleTrip)?.saved?.dataset;
+  const source = dataset && shown?.datasetVersion === dataset.version ? dataset : context?.dataset;
+  $("#dataset-summary").textContent = [shown?.datasetVersion ?? source?.version, source?.attribution, source?.sourceUrl]
+    .filter(Boolean).join(" · ") || "正在读取历史数据…";
+}
+
+$("#map-preview").addEventListener("click", () => {
+  $("#edit-mode").click();
+  $('[data-map-action="fit"]').focus();
+});
+
+$("#edit-mode").addEventListener("click", () => {
+  if (routePreview) {
+    if (routePreview.nodes) aiPreview = undefined;
+    clearRoutePreview();
+    renderResults();
+    renderMap();
+    if (nodes.length) map?.fit(mapPadding());
+    else map?.fitCountry();
+  } else {
+    editingPlan = editingPlan === plan ? undefined : plan;
+    updateWorkspace();
+  }
+  $("#route-panel").scrollTop = 0;
+});
+
+$("#prompts").addEventListener("click", event => {
+  if (event.target.tagName !== "BUTTON") return;
+  const available = aiInput.maxLength - aiInput.value.length + aiInput.selectionEnd - aiInput.selectionStart;
+  if (available < event.target.textContent.length) {
+    aiInput.focus();
+    return;
+  }
+  aiInput.setRangeText(event.target.textContent, aiInput.selectionStart, aiInput.selectionEnd, "end");
+  syncAiInput();
+  aiInput.focus();
+});
+
+function selectStation(key, stopId, locate = true) {
+  const station = stations.get(stopId) ?? stationIndex.get(stopId);
+  stationFocus = { key, stopId, plan: routePreview?.candidate.plan ?? plan };
+  focusTrain(key);
+  const row = visibleResults().querySelector('.station-row[aria-pressed="true"]');
+  if (row) {
+    const details = row.closest("details");
+    if (details) details.open = true;
+    row.focus();
+  }
+  if (station && locate) map?.fit(mapPadding(), [coordinate(station)]);
+}
+
 
 const coordinate = ({ longitude, latitude }) => [longitude, latitude];
 const cityLabel = ({ name, administration }) => name === administration ? name : `${name} · ${administration}`;
@@ -102,6 +177,9 @@ function focusCard(card, control) {
 
 function focusNode(nodeId, control) {
   showTab("route");
+  if (routePreview) return;
+  editingPlan = plan;
+  updateWorkspace();
   focusCard(document.getElementById(`visit-${nodeId}`), control);
 }
 
@@ -121,6 +199,7 @@ function editNodes(previous, focusId, control) {
 }
 
 function addCity(city, station) {
+  showTab("route");
   const previous = [...nodes];
   const node = { id: nextNodeId++, city, arrivalStopId: station?.stopId, departureStopId: station?.stopId };
   nodes.push(node);
@@ -575,10 +654,11 @@ async function loadPlanGeometry(selected, request) {
   geometry = shapes;
   renderGeometryStatuses();
   renderMap();
+  if (!routePreview) map?.fit(mapPadding());
 }
 
 function clearRoutePreview() {
-  routePreview?.request.abort();
+  routePreview?.request?.abort();
   routePreview = undefined;
 }
 
@@ -597,6 +677,7 @@ async function previewComparisonPlan(group, candidateId) {
   const candidate = group.candidates.find((item) => item.candidateId === candidateId);
   if (!candidate) return;
   clearRoutePreview();
+  group.open = true;
   const preview = routePreview = { candidate, request: new AbortController(), geometry: new Map() };
   refreshComparison("preview");
   renderMap();
@@ -636,7 +717,7 @@ function adoptComparisonPlan(group, preview) {
 
 function renderGeometryStatuses() {
   const shapes = routePreview?.geometry ?? geometry;
-  for (const label of results.querySelectorAll("[data-geometry]")) {
+  for (const label of visibleResults().querySelectorAll("[data-geometry]")) {
     const shape = shapes.get(label.dataset.geometry);
     label.textContent = !shape ? "正在读取铁路轨迹…" : shape.status === "READY" && shape.points?.length > 1
       ? shape.accuracy === "APPROXIMATE" ? "铁路轨迹（近似截取）" : "铁路轨迹可用"
@@ -646,11 +727,6 @@ function renderGeometryStatuses() {
 }
 
 function showTab(name, focus = false) {
-  if (name !== "route" && routePreview) {
-    clearRoutePreview();
-    renderResults();
-    renderMap();
-  }
   setCollapsed(false);
   for (const tab of [$("#route-tab"), $("#ai-tab")]) {
     const active = tab.id === `${name}-tab`;
@@ -686,7 +762,13 @@ function renderAiTurn(state, retry) {
   aiRecovery.replaceChildren();
   aiRecovery.hidden = !canRecover;
   if (canRecover) {
-    aiRecovery.append(button("重试", retry), button("手动编辑", () => showTab("route", true)));
+    aiRecovery.append(button("重试", retry), button("手动编辑", () => {
+      if (routePreview) $("#edit-mode").click();
+      editingPlan = plan;
+      showTab("route", true);
+      updateWorkspace();
+      $("#route-panel").scrollTop = 0;
+    }));
   }
   syncAiInput();
   renderAiSummary();
@@ -1136,6 +1218,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   renderNodes();
   renderResults();
   renderMap();
+  map?.fit(mapPadding());
   for (const { city } of nodes) if (!stationLists.has(city.cityId)) loadStations(city.cityId);
   expireAiRoute(trip.routeAction);
   const routeAction = button("查看路线", () => {
@@ -1189,6 +1272,12 @@ function settleAiRailResult(turn, draft, result) {
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
       aiPreview = { ...draftFromRailRequest(draft, request), previewSegments: segmentIds, previewVersion: routeVersion };
+      clearRoutePreview();
+      routePreview = { candidate: accepted.candidate, geometry: accepted.candidate.geometry,
+        nodes: [aiPreview.origin, ...aiPreview.stops, aiPreview.destination], referenceDate: aiPreview.referenceDate };
+      renderResults();
+      renderMap();
+      map?.fit(mapPadding());
       const text = formatAiRailResult({ receipt, reason, recommendation }, cityNameFor);
       const reply = addAiMessage("assistant", trips.size > 1 ? `第 ${targetTrip} 趟\n${text}` : text);
       reply.dataset.planVersion = accepted.candidate.planVersion;
@@ -1215,6 +1304,13 @@ function settleAiRailResult(turn, draft, result) {
 
 async function runAi(message, acceptedDraft) {
   if (aiTurn?.state.status === "processing" || !catalogStations.length || (!message && !acceptedDraft)) return;
+  if (routePreview?.nodes) {
+    clearRoutePreview();
+    renderResults();
+    renderMap();
+    if (nodes.length) map?.fit(mapPadding());
+    else map?.fitCountry();
+  }
   const inputValue = aiInput.value;
   let draft = acceptedDraft;
   let acknowledgment;
@@ -1308,16 +1404,26 @@ async function runAi(message, acceptedDraft) {
 }
 
 function renderResults() {
+  const displayNodes = routePreview?.nodes ?? nodes;
+  if (editingPlan !== plan) editingPlan = undefined;
+  if (stationFocus?.plan !== (routePreview?.candidate.plan ?? plan)) stationFocus = undefined;
+  updateWorkspace();
   savedUi?.render();
   if (plan?.planVersion) results.dataset.planVersion = plan.planVersion;
   else delete results.dataset.planVersion;
-  results.replaceChildren();
-  if (!plan) return;
-  const group = comparisonGroup;
+  previewResults.replaceChildren();
+  const container = visibleResults();
+  if (container === results) results.replaceChildren();
+  if (!plan && !routePreview) return;
+  const group = routePreview?.nodes ? null : comparisonGroup;
   const preview = routePreview;
   const shownPlan = preview?.candidate.plan ?? plan;
   if (group?.candidates.length > 1) {
-    results.append(renderRouteComparison(group, {
+    const choices = el("details", { class: "route-choices", attrs: { open: Boolean(preview || group.comparing || group.open) },
+      on: { toggle: () => { if (choices.isConnected && !preview && !group.comparing) group.open = choices.open; } } },
+      el("summary", { text: preview ? "预览方案" : "切换或比较方案" }));
+    results.append(choices);
+    choices.append(renderRouteComparison(group, {
       previewId: preview?.candidate.candidateId,
       view: (id) => previewComparisonPlan(group, id),
       adopt: () => adoptComparisonPlan(group, preview),
@@ -1334,11 +1440,11 @@ function renderResults() {
     }));
     if (group.comparing && !preview) return;
   }
-  for (let index = 0; index < nodes.length - 1; index++) {
+  for (let index = 0; index < displayNodes.length - 1; index++) {
     const leg = shownPlan.legs[index];
     const section = el("section", { class: "replay-leg" },
-      el("h2", { text: `${nodes[index].city.name} → ${nodes[index + 1].city.name}` }));
-    results.append(section);
+      el("h2", { text: `${displayNodes[index].city.name} → ${displayNodes[index + 1].city.name}` }));
+    container.append(section);
     if (!leg) {
       const message = index !== shownPlan.failedLegIndex ? "等待前段匹配"
         : shownPlan.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出参考日期覆盖范围" : "未找到可行铁路区间";
@@ -1358,9 +1464,10 @@ function renderResults() {
           : `${city}换乘 · ${trip.from.stopName} · 可用 ${minutes(connection.availableSeconds)} 分钟，最短间隔 ${minutes(connection.bufferSeconds)} 分钟`;
         section.append(el("p", { class: "replay-connection", text }));
       }
-      section.append(el("div", { class: "replay-train", attrs: { id: `train-${key}`, tabindex: "-1" } },
+      section.append(el("div", { class: "replay-train", dataset: { trainKey: key }, attrs: { id: `${preview?.nodes ? "preview-" : ""}train-${key}`, tabindex: "-1" } },
         el("strong", { text: trip.trainName }),
-        el("p", { text: `${trip.from.stopName}（${trip.from.stopId}） ${clock(train.departureDateTime)} → ${trip.to.stopName}（${trip.to.stopId}） ${clock(train.arrivalDateTime)}` }),
+        timeline(train, shownPlan.datasetVersion, shownPlan.legs[0].trains[0].departureDateTime, api,
+          stopId => selectStation(key, stopId), renderMap),
         el("p", { class: "field-hint", dataset: { geometry: key } }),
         el("details", { class: "field-hint" },
           el("summary", { text: `参考服务日 ${train.referenceServiceDate}` }),
@@ -1371,12 +1478,13 @@ function renderResults() {
 }
 
 function renderMap() {
+  const displayNodes = routePreview?.nodes ?? nodes;
   const canvas = $("#map-canvas");
   if (plan?.planVersion) canvas.dataset.planVersion = plan.planVersion;
   else delete canvas.dataset.planVersion;
   if (comparisonGroup) canvas.dataset.candidateId = comparisonGroup.selectedId;
   else delete canvas.dataset.candidateId;
-  if (routePreview) canvas.dataset.previewCandidateId = routePreview.candidate.candidateId;
+  if (routePreview) canvas.dataset.previewCandidateId = routePreview.candidate.candidateId ?? routePreview.candidate.planVersion;
   else delete canvas.dataset.previewCandidateId;
   if (!map) return;
   const shownPlan = routePreview?.candidate.plan ?? plan;
@@ -1384,9 +1492,9 @@ function renderMap() {
   const focusedTrain = routePreview ? routePreview.selectedTrain : selectedTrain;
   const markers = [];
   const lines = [];
-  nodes.forEach((node, index) => {
+  displayNodes.forEach((node, index) => {
     const first = index === 0;
-    const last = index === nodes.length - 1;
+    const last = index === displayNodes.length - 1;
     const arrival = shownPlan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
     const departure = shownPlan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
     const station = first ? departure : last ? arrival : null;
@@ -1420,8 +1528,25 @@ function renderMap() {
       }
     });
   }
+  for (const row of visibleResults().querySelectorAll(".station-row")) {
+    const stopId = row.dataset.stop;
+    const key = row.closest(".replay-train").dataset.trainKey;
+    const active = stationFocus && stationFocus.plan === shownPlan && stationFocus.key === key && stationFocus.stopId === stopId;
+    row.setAttribute("aria-pressed", String(Boolean(active)));
+    if (!active && row.closest("details:not([open])")) continue;
+    let marker = markers.find(m => m.stopId === stopId);
+    const station = stations.get(stopId) ?? stationIndex.get(stopId);
+    if (!marker && station) {
+      marker = { kind: "station", coord: coordinate(station), name: station.stopName, stopId };
+      markers.push(marker);
+    }
+    if (marker && (!marker.timelineKey || active)) {
+      marker.timelineKey = key;
+      marker.selected = active;
+    }
+  }
   routeMotionButton.hidden = lines.length === 0;
-  const selected = new Set(nodes.map(({ city }) => city.cityId));
+  const selected = new Set(displayNodes.map(({ city }) => city.cityId));
   const place = selectedPlace && { name: selectedPlace.place.name, coord: selectedPlace.coord };
   map.render({ markers, lines, gaps: [], catalogStations, place,
     cities: [...cities.values()].filter(({ cityId }) => !selected.has(cityId)) });
@@ -1431,7 +1556,7 @@ function mapPadding() {
   const rect = panel.getBoundingClientRect();
   return window.matchMedia("(max-width: 767px)").matches
     ? { top: rect.bottom + 16, left: 16, right: 68, bottom: 48 }
-    : { left: rect.right + 24, top: 84, right: 80, bottom: 56 };
+    : { left: rect.right + 64, top: 112, right: 114, bottom: 78 };
 }
 
 async function loadContext() {
@@ -1456,8 +1581,7 @@ async function loadContext() {
 
 function setContext(next) {
   context = next;
-  const { version, coverageStart, coverageEnd } = context.dataset;
-  $("#dataset-summary").textContent = `历史回放 · ${version}`;
+  const { coverageStart, coverageEnd } = context.dataset;
   if (!plan && !nodes.length && !departureEdited) departure.value = reference.value = context.defaultReferenceServiceDate;
   transfer.placeholder = `默认 ${context.defaultMinimumTransferMinutes}`;
   reference.min = coverageStart;
@@ -1469,6 +1593,7 @@ function setContext(next) {
     details.hidden = false;
     details.append(el("ul", {}, context.dataset.warnings.map((warning) => el("li", { text: warning }))));
   }
+  updateWorkspace();
   search.disabled = false;
 }
 
@@ -1501,6 +1626,8 @@ async function loadMapStations() {
     return;
   }
   catalogStations = directory.data.items;
+  stationIndex.clear();
+  for (const { station } of catalogStations) stationIndex.set(station.stopId, station);
   syncAiInput();
   renderMap();
 }
@@ -1598,7 +1725,7 @@ routeMotionButton.addEventListener("click", () => setRouteMotion(routeMotionButt
 $(".map-tools").addEventListener("click", (event) => {
   const action = event.target.closest("button")?.dataset.mapAction;
   if (action === "fit") {
-    if (nodes.length) map?.fit(mapPadding());
+    if (nodes.length || routePreview) map?.fit(mapPadding());
     else map?.fitCountry();
   }
   if (action === "zoom-in") map?.zoomIn();
@@ -1614,7 +1741,9 @@ function focusTrain(key) {
     comparisonGroup.comparing = false;
     renderResults();
   }
-  document.getElementById(`train-${key}`)?.focus();
+  editingPlan = undefined;
+  updateWorkspace();
+  document.getElementById(`${routePreview?.nodes ? "preview-" : ""}train-${key}`)?.focus();
   renderMap();
 }
 
@@ -1744,7 +1873,8 @@ function restoreTrip(detail, existing) {
   renderResults();
   renderAiSummary();
   renderMap();
-  $("#panel-body").scrollTop = 0;
+  if (plan) map?.fit(mapPadding());
+  $("#route-panel").scrollTop = 0;
 }
 
 async function refreshSavedPlan() {
@@ -1785,6 +1915,7 @@ initMapController({
     },
     onStationClick: chooseMapStation,
     onHotspotClick: pickHotspot,
+    onTimelineClick: (key, stopId) => selectStation(key, stopId, false),
     onMarkerClick: focusNode,
     onLineClick: focusTrain,
   },

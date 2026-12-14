@@ -9,14 +9,17 @@
 import { createAiTurn, requireAiResponse } from "../ai-turn.js";
 
 const output = document.querySelector("#result");
+if (location.search.includes("trace")) new MutationObserver(() => console.info(output.textContent))
+  .observe(output, { childList: true });
 const frame = document.querySelector("iframe");
 const base = new URL("../", location.href);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function check(value, label) {
   if (!value) throw new Error(label);
 }
-async function waitFor(test, label) {
-  const end = performance.now() + 3500;
+async function waitFor(test, label, timeout = 3500) {
+  if (location.search.includes("trace")) console.info(label);
+  const end = performance.now() + timeout;
   while (!test()) {
     if (performance.now() >= end) throw new Error(label);
     await delay(10);
@@ -408,9 +411,22 @@ try {
   send("继续查询", "query-resume");
   await waitFor(() => state() === "completed", "补值之后只读预览");
   check(ui("#save-trip").disabled, "AI 只读预览不可保存");
+  check(ui("#journey-card").textContent.includes("预览中") && !ui("#map-preview").hidden &&
+    ui("#replay-results").hidden && ui("#ai-preview-results").textContent.includes("南京"), "AI 摘要、地图和时间轴同步预览");
   check(railBody.primary.minimumTransferMinutes === 37 && railBody.alternatives[0].destination.stopId === "STOP-2" &&
     ui("#ai-status").dataset.calls === "4" && route() === liveRoute && ui("#replay-results").dataset.planVersion === liveVersion &&
     ui("#ai-status").dataset.routeVersion === editVersion && ui("#ai-log").textContent.includes("首查 2026-11-16 无匹配"), "只读候选保留行程、版本和预算证据");
+  ui("#route-tab").click();
+  await waitFor(() => ui('[data-endpoint="start"]'), "预览地图就绪", 20000);
+  const firstStation = ui("#ai-preview-results .station-row");
+  firstStation.click();
+  await waitFor(() => firstStation.getAttribute("aria-pressed") === "true" &&
+    ui('[data-endpoint="start"].selected-station'), "预览起站双向选中");
+  ui('[data-endpoint="end"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await waitFor(() => ui('#ai-preview-results .station-row:last-of-type[aria-pressed="true"]') &&
+    ui('[data-endpoint="end"].selected-station'), "预览终站回选");
+  check(route() === liveRoute && ui("#save-trip").disabled, "选站保留已应用方案");
+  ui("#ai-tab").click();
   send("按刚才的候选改线", "apply-preview");
   await waitFor(() => state() === "completed", "新回合明确授权应用");
   check(!ui("#save-trip").disabled, "AI 已应用的完整方案可直接保存");

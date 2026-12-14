@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>铁路图册桌面验证</title>
+<style>body { margin:0 } iframe { display:block;width:100vw;height:100vh;border:none } output { position:fixed; right:20px; top:90px; background:white; max-width:50vw }</style>
+<iframe src="../?map=offline" title="桌面工作区"></iframe>
+<output>运行中</output>
+<script type="module">
+const frame = document.querySelector("iframe");
+const width = innerWidth >= 1400 ? 1440 : 1280;
+const height = width === 1440 ? 900 : 720;
+frame.style.width = width + "px";
+frame.style.height = height + "px";
+const output = document.querySelector("output");
+const ui = selector => frame.contentDocument.querySelector(selector);
+const box = selector => ui(selector).getBoundingClientRect();
+function check(value, name) { if (!value) throw Error(name); }
+async function wait(test, name) {
+  for (let n = 0; n < 400; n++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw Error(name);
+}
+async function city(name) {
+  const input = ui("#location-search");
+  input.focus();
+  input.value = name;
+  input.dispatchEvent(new Event("input"));
+  await wait(() => ui("#location-city-matches button"), name);
+  ui("#location-city-matches button").click();
+}
+async function fit() {
+  ui('[data-map-action="fit"]').click();
+  await wait(() => {
+    const points = [...frame.contentDocument.querySelectorAll(".map-endpoint-dot")];
+    return points.length === 2 && points.every(p => {
+      const r = p.getBoundingClientRect();
+      return r.left > box("#workspace-panel").right && r.top > 58 && r.right < box(".map-tools").left && r.bottom < height - 40;
+    });
+  }, "全程避让");
+}
+try {
+  await wait(() => ui("#location-search")?.disabled === false, "初始化");
+  check(ui(".ticket").textContent.includes("开始规划"), "空白");
+  await city("北京市");
+  await city("天津市");
+  const preview = 'button[data-comparison-focus^="use-"]';
+  await wait(() => ui(preview), "京津候选");
+  const original = ui(".ticket").textContent;
+  check(!original.includes("NaN") && ui("#route-editor").hidden, "结果摘要");
+  ui("#edit-mode").click();
+  check(!ui("#route-editor").hidden && ui("#itinerary").children.length === 2, "条件保留");
+  ui("#edit-mode").click();
+  ui(".route-choices").open = true;
+  ui(preview).click();
+  ui("#ai-tab").click();
+  check(ui(".ticket").textContent.includes("预览中") && ui("#save-trip").disabled, "跨页预览");
+  ui("#route-tab").click();
+  ui("#edit-mode").click();
+  check(original === ui(".ticket").textContent, "退出预览");
+  ui(".mid-stops").open = true;
+  await wait(() => ui(".mid-stops div").textContent && !ui(".mid-stops div").textContent.includes("读取"), "停站");
+  ui(".mid-stops .station-row").click();
+  await wait(() => ui(".selected-station"), "站点联动");
+  check(ui('.mid-stops [aria-pressed="true"]'), "中间站选中");
+  ui('[data-endpoint="end"]').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await wait(() => ui('.replay-train > .station-row:last-of-type[aria-pressed="true"]'), "地图回选终点");
+  await fit();
+  ui("#ai-tab").click();
+  const log = ui("#ai-log");
+  for (let i = 0; i < 30; i++) {
+    const entry = frame.contentDocument.createElement("div");
+    entry.className = "ai-message";
+    entry.dataset.role = i % 2 ? "assistant" : "user";
+    const bubble = frame.contentDocument.createElement("div");
+    bubble.className = "ai-bubble";
+    bubble.textContent = i % 2 ? "第 " + i + " 条测试消息，核对长对话和地图位置。" : "查看行程详情";
+    entry.append(bubble);
+    log.append(entry);
+  }
+  ui("#ai-input").value = "保留草稿";
+  log.scrollTop = 128;
+  ui("#route-tab").click();
+  ui("#ai-tab").click();
+  ui("#panel-toggle").click();
+  await fit();
+  ui("#panel-toggle").click();
+  await fit();
+  check(log.scrollTop === 128 && ui("#ai-input").value === "保留草稿", "对话位置与草稿");
+  check(box("#ai-form").top - box("#ai-log").bottom < 5 && box("#ai-log").height > 100 &&
+    box("#ai-send").bottom <= height && box("#history-source").bottom <= height + 1, "对话区");
+  check(ui("#dataset-summary").textContent.length > 10, "来源");
+  const { journeyCard, timeline } = await import("../atlas.js");
+  const train = { trip: { trainName: "示例", from: { stopName: "超长中文车站名称用于折行测试" }, to: { stopName: "终站" } },
+    departureDateTime: "2026-12-13T23:10:00+08:00", arrivalDateTime: "2026-12-14T00:10:00+08:00" };
+  const next = { ...train, departureDateTime: "2026-12-14T01:10:00+08:00", arrivalDateTime: "2026-12-14T02:20:00+08:00" };
+  const card = journeyCard({ nodes: [{}, {}], plan: { legs: [{ trains: [train, next] }] } });
+  check(card.textContent.includes("+1 天") && card.textContent.includes("3 小时 10 分"), "跨日含等待");
+  const multi = journeyCard({ nodes: [{}, {}, {}], plan: { legs: [{ trains: [train, next] }, { trains: [next] }] } });
+  check(multi.textContent.includes("3 段 · 换乘 1 次"), "停留续程不计入换乘");
+  check(timeline(next, "", train.departureDateTime)[0].textContent.includes("+1 天"), "跨日时间轴");
+  if (location.search.includes("route")) ui("#route-tab").click();
+  output.textContent = "通过 " + width + "×" + height;
+  output.hidden = true;
+} catch (e) { output.textContent = "失败 " + e.message; }
+</script>

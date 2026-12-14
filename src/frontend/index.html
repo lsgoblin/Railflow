@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>RailFlow · 历史回放</title>
   <meta name="description" content="RailFlow 城市铁路行程历史回放">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23145FE0'/%3E%3Cpath d='M5 17c4-1 5-4 6-7 1-3 3-4 8-3' stroke='%23fff' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23145D4F'/%3E%3Cpath d='M5 17c4-1 5-4 6-7 1-3 3-4 8-3' stroke='%23fff' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./tokens.css?v=20261208-motion">
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
+  <link rel="stylesheet" href="./atlas.css">
 </head>
 <body>
   <svg class="map-color-definitions" width="0" height="0" aria-hidden="true" focusable="false">
@@ -34,7 +35,18 @@
         </svg>
         <span class="brand-name">RailFlow</span>
       </div>
-      <p class="dataset-summary" id="dataset-summary" aria-live="polite">正在读取数据版本…</p>
+      <div class="field replay-search">
+        <input id="location-search" aria-label="搜索城市、铁路站或地点" class="date-input" type="search" placeholder="输入城市、站名、站码或地点名" autocomplete="off" aria-controls="location-results place-results" disabled>
+        <div class="search-popover">
+          <p class="field-hint">点地图上可选的城市或铁路站，也可直接搜索。</p>
+          <div id="city-directory-status" role="status"></div>
+          <button class="button button-secondary" id="place-search" type="button" aria-controls="place-results" hidden>搜索高德地点</button>
+          <div class="replay-search-results" id="location-results"></div>
+          <p class="field-hint" id="place-status" role="status"></p>
+          <section id="place-details" class="replay-place-details" aria-label="地点详情" hidden></section>
+          <div class="replay-search-results" id="place-results"></div>
+        </div>
+      </div>
       <button type="button" id="account-more" class="button button-secondary" aria-controls="account-actions" aria-expanded="false">更多</button>
       <div id="account-actions">
         <button class="button button-primary" type="button" id="save-trip" disabled aria-describedby="save-status">保存行程</button>
@@ -65,34 +77,29 @@
       </div>
 
       <div class="panel-body" id="panel-body">
+        <div id="journey-card"></div>
         <div id="save-status" role="status" class="field-hint"></div>
         <details id="saved-details" hidden></details>
         <div id="route-panel" role="tabpanel" aria-labelledby="route-tab">
-        <div class="field replay-search">
-          <label class="field-label" for="location-search">搜索城市、铁路站或地点</label>
-          <input id="location-search" class="date-input" type="search" placeholder="输入城市、站名、站码或地点名" autocomplete="off" aria-controls="location-results place-results" disabled>
-          <p class="field-hint">点地图上可选的城市或铁路站，也可直接搜索。</p>
-          <div id="city-directory-status" role="status"></div>
-          <button class="button button-secondary" id="place-search" type="button" aria-controls="place-results" hidden>搜索高德地点</button>
-          <div class="replay-search-results" id="location-results"></div>
-          <p class="field-hint" id="place-status" role="status"></p>
-          <section id="place-details" class="replay-place-details" aria-label="地点详情" hidden></section>
-          <div class="replay-search-results" id="place-results"></div>
-        </div>
-        <div class="replay-constraints">
-          <label class="field"><span class="field-label">出发日期</span><input class="date-input" id="departure-date" type="date" required></label>
-          <label class="field"><span class="field-label">参考自然日</span><input class="date-input" id="reference-date" type="date" required></label>
-          <label class="field"><span class="field-label">最短换乘间隔（分钟，选填）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
-        </div>
-        <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
+          <button id="edit-mode" class="button button-secondary" hidden></button>
+          <div id="route-editor">
+            <div class="replay-constraints">
+              <label class="field"><span class="field-label">出发日期</span><input class="date-input" id="departure-date" type="date" required></label>
+              <label class="field"><span class="field-label">参考自然日</span><input class="date-input" id="reference-date" type="date" required></label>
+              <label class="field"><span class="field-label">最短换乘间隔（分钟，选填）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
+            </div>
+            <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
+          </div>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
         <div id="replay-results"></div>
+        <div id="ai-preview-results" hidden></div>
         <details id="dataset-warnings" hidden><summary>数据说明</summary></details>
         </div>
         <section id="ai-panel" class="ai-panel" role="tabpanel" aria-labelledby="ai-tab" hidden>
           <details id="ai-summary" hidden><summary>已知行程条件</summary><p></p></details>
           <div id="ai-log" class="ai-log" role="log" aria-label="AI 助手对话" aria-relevant="additions text"></div>
           <form id="ai-form" class="ai-input-area">
+            <div id="prompts"><button type="button">沿途停哪些站？</button><button type="button">需要换乘吗？</button></div>
             <p id="ai-status" class="field-hint" role="status"></p>
             <div id="ai-recovery" class="ai-input-row" hidden></div>
             <div class="ai-input-row">
@@ -102,12 +109,17 @@
             </div>
           </form>
         </section>
+        <details id="history-source">
+          <summary>历史参考日 <span id="history-day"></span></summary>
+          <div id="dataset-summary"></div>
+        </details>
       </div>
     </aside>
 
     <section class="map-region" id="map-region" aria-label="城市与铁路轨迹地图">
       <div class="map-canvas" id="map-canvas"></div>
       <p class="map-notice" id="map-status" role="status" hidden></p>
+      <button type="button" id="map-preview" hidden>预览中 · 退出预览</button>
       <div class="map-tools" role="group" aria-label="地图工具">
         <button type="button" class="icon-button map-tool" data-map-action="fit" aria-label="查看全程" title="查看全程" data-testid="map-fit">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -132,6 +144,6 @@
 
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=20261213-saved"></script>
+  <script type="module" src="./app.js?v=20261214-atlas"></script>
 </body>
 </html>

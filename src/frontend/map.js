@@ -393,14 +393,16 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     if (!point) continue;
     const group = svgEl("g", { class: "overlay-marker" });
     anchor(point, group);
+    if (marker.selected) group.classList.add("selected-station");
     if (marker.nodeId !== undefined) group.dataset.nodeId = marker.nodeId;
-    if (marker.nodeId !== undefined || marker.trainKey) {
+    if (marker.timelineKey || marker.nodeId !== undefined || marker.trainKey) {
       group.setAttribute("tabindex", "0");
       group.setAttribute("role", "button");
       group.setAttribute("aria-label", `查看${marker.stationName ?? marker.name ?? marker.cityName}`);
     }
     bindMapButton(group, () => {
-      if (marker.trainKey) callbacks.onLineClick?.(marker.trainKey);
+      if (marker.timelineKey) callbacks.onTimelineClick?.(marker.timelineKey, marker.stopId);
+      else if (marker.trainKey) callbacks.onLineClick?.(marker.trainKey);
       else callbacks.onMarkerClick?.(marker.nodeId);
     });
 
@@ -999,10 +1001,10 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
       placePadding = padding;
       adapter?.fit(padding, [lastView.place.coord]);
     },
-    fit(padding) {
+    fit(padding, points) {
       placePadding = null;
       lastPadding = padding;
-      adapter?.fit(padding);
+      adapter?.fit(padding, points);
     },
     fitCountry() {
       placePadding = null;
