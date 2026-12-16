@@ -41,7 +41,7 @@ function stopInsertionIndex(draft, change, currentStop, resolvePlace) {
   return old >= 0 && old < index ? index - 1 : index;
 }
 
-export function mergeIntent(current, intent, resolvePlace) {
+export function mergeIntent(current, intent, resolvePlace, natural = true) {
   const draft = {
     ...current, stops: [...current.stops], pendingStops: [...(current.pendingStops ?? [])],
     unresolved: { ...current.unresolved },
@@ -96,15 +96,13 @@ export function mergeIntent(current, intent, resolvePlace) {
     }
   }
 
-  if (intent.departureDate) {
-    if (!intent.referenceDate && current.departureDate && current.referenceDate) {
-      const read = (value) => Date.parse(`${value}T00:00:00Z`);
-      const date = new Date(read(intent.departureDate) + read(current.referenceDate) - read(current.departureDate));
-      draft.referenceDate = date.toISOString().split("T")[0];
-    }
-    draft.departureDate = intent.departureDate;
+  if (intent.departureDate) draft.departureDate = intent.departureDate;
+  if (natural) draft.referenceDate = draft.departureDate;
+  else if (intent.referenceDate) draft.referenceDate = intent.referenceDate;
+  else if (intent.departureDate && current.departureDate && current.referenceDate) {
+    const shift = Date.parse(intent.departureDate) - Date.parse(current.departureDate);
+    draft.referenceDate = new Date(Date.parse(current.referenceDate) + shift).toISOString().slice(0, 10);
   }
-  if (intent.referenceDate) draft.referenceDate = intent.referenceDate;
   if (intent.minimumTransferMinutes != null) draft.minimumTransferMinutes = intent.minimumTransferMinutes;
   if (intent.preference != null) draft.preference = intent.preference || null;
   return draft;
@@ -121,11 +119,11 @@ export function questions(draft, coverageStart, coverageEnd) {
     if (stop.ambiguousPlace) needs.push(`未能唯一匹配「${stop.place}」，请给出具体城市或站码，或说明要跳过。`);
     else if (stop.action === "UNCLEAR") needs.push(`在${stop.place}是仅经过、换乘，还是下车停留？`);
     else if (stop.ambiguousPosition) needs.push(`请说明在行程中哪个节点之前或之后加停${stop.place}。`);
-    else needs.push(`当前历史规划无法指定在${stop.place}${stop.action === "PASS" ? "仅经过" : "换乘"}。可以改为下车停留，或跳过这个条件。`);
+    else needs.push(`当前铁路规划无法指定在${stop.place}${stop.action === "PASS" ? "仅经过" : "换乘"}。可以改为下车停留，或跳过这个条件。`);
   }
   if (!draft.departureDate) needs.push("计划哪天出发？");
-  if (!draft.referenceDate || draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd) {
-    needs.push(`请给出 ${coverageStart} 至 ${coverageEnd} 内的历史参考日。`);
+  if (draft.referenceDate && (draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd)) {
+    needs.push(`请给出 ${coverageStart} 至 ${coverageEnd} 内的出发日。`);
   }
   if (draft.stops.some((node) => !Number.isInteger(node.stayDays ?? 1))) needs.push("请给出有效的停留天数。");
   return needs;

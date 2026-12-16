@@ -96,7 +96,7 @@ class AiRailTurnServiceTest {
         when(timetable.findServiceDays(1)).thenReturn(List.of(day));
         when(timetable.findStops(1)).thenReturn(List.of(stop("VNP", 1, "06:08"), stop("NKH", 10, "10:42")));
         when(geometry.segment(VERSION, TRIP, SERVICE_DAY.toString(), "VNP", "NKH", "1", "10")).thenReturn(shape());
-        var datasets = new DatasetResolver(datasetMapper);
+        var datasets = new DatasetResolver(datasetMapper, timetable);
         var planner = new CityPlanner(datasets, catalog, new RailTimetable(timetable));
         service = new AiRailTurnService(new AiRailTools(datasets, catalog, planner, geometry));
     }

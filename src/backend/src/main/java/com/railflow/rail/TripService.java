@@ -59,7 +59,8 @@ public class TripService {
             throw new ApiException(ErrorCode.SAME_STATION);
         }
 
-        List<TripPairRow> pairs = tripMapper.findSegmentPairs(datasetId, fromStopId, toStopId, referenceDate);
+        var calendar = datasetResolver.calendar(resolved.row());
+        List<TripPairRow> pairs = tripMapper.findSegmentPairs(datasetId, fromStopId, toStopId);
         String versionName = resolved.row().versionName;
         if (pairs.isEmpty()) {
             return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, List.of(), 0,
@@ -67,14 +68,16 @@ public class TripService {
         }
         List<MvpDtos.TripSummary> items = new ArrayList<>();
         for (TripPairRow pair : pairs) {
-            if (pair.runsOnDate <= 0) {
+            String source = calendar.source(pair.serviceId, referenceDate);
+            if (source == null) {
                 continue;
             }
-            items.add(summary(pair, referenceDate));
+            items.add(summary(pair, referenceDate, source));
         }
         if (items.isEmpty()) {
             return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, List.of(), 0,
-                    NO_SERVICE_ON_DATE, ServiceDateTimes.REPLAY_LABEL);
+                    referenceDate.isAfter(calendar.info.reliableEnd()) ? "NO_SIMULATION" : NO_SERVICE_ON_DATE,
+                    ServiceDateTimes.REPLAY_LABEL);
         }
         return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, items,
                 items.size(), null, ServiceDateTimes.REPLAY_LABEL);
@@ -92,20 +95,20 @@ public class TripService {
         if (trip == null) {
             throw new ApiException(ErrorCode.TRIP_NOT_FOUND);
         }
-        requireServiceRuns(datasetId, trip, referenceDate);
+        String source = requireServiceRuns(resolved.row(), trip, referenceDate);
         List<StopTimeRow> rows = tripMapper.findStopTimes(datasetId, tripId);
         List<MvpDtos.StopTime> stops = new ArrayList<>(rows.size());
         for (StopTimeRow row : rows) {
             stops.add(stopTime(referenceDate, row));
         }
         return new MvpDtos.TripStops(resolved.row().versionName, referenceDate.toString(), tripId,
-                trainName(trip), trip.serviceId, trip.shapeId, stops);
+                trainName(trip), trip.serviceId, trip.shapeId, stops, source);
     }
 
-    public void requireServiceRuns(long datasetId, TripRow trip, LocalDate referenceDate) {
-        if (tripMapper.countServiceRuns(datasetId, trip.serviceId, referenceDate) <= 0) {
-            throw new ApiException(ErrorCode.SERVICE_NOT_RUNNING);
-        }
+    public String requireServiceRuns(com.railflow.rail.model.DatasetRow dataset, TripRow trip, LocalDate referenceDate) {
+        String source = datasetResolver.calendar(dataset).source(trip.serviceId, referenceDate);
+        if (source == null) throw new ApiException(ErrorCode.SERVICE_NOT_RUNNING);
+        return source;
     }
 
     public static String trainName(TripRow trip) {
@@ -122,7 +125,7 @@ public class TripService {
         return tripId;
     }
 
-    private MvpDtos.TripSummary summary(TripPairRow pair, LocalDate referenceDate) {
+    private MvpDtos.TripSummary summary(TripPairRow pair, LocalDate referenceDate, String source) {
         MvpDtos.StopTime from = new MvpDtos.StopTime(pair.boardStopId, pair.boardStopName, pair.boardSequence,
                 pair.boardArrivalTime, pair.boardDepartureTime, pair.boardArrivalSeconds, pair.boardDepartureSeconds,
                 ServiceDateTimes.dateTime(referenceDate, pair.boardArrivalSeconds),
@@ -139,7 +142,7 @@ public class TripService {
         String segmentId = pair.tripId + ":" + pair.boardSequence + ":" + pair.alightSequence;
         return new MvpDtos.TripSummary(segmentId, pair.tripId,
                 trainName(pair.tripShortName, pair.routeShortName, pair.tripId), pair.serviceId, pair.shapeId,
-                pair.boardSequence, pair.alightSequence, from, to);
+                pair.boardSequence, pair.alightSequence, from, to, source);
     }
 
     public static MvpDtos.StopTime stopTime(LocalDate referenceDate, StopTimeRow row) {

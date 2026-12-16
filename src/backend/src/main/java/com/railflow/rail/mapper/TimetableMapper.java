@@ -26,13 +26,20 @@ public interface TimetableMapper {
     List<ScheduledStop> findStops(@Param("datasetId") long datasetId);
 
     @Select("""
-            SELECT service_id, service_date FROM gtfs_calendar_date
-            WHERE dataset_id = #{datasetId} AND exception_type = 1
+            SELECT service_id, service_date, exception_type FROM gtfs_calendar_date
+            WHERE dataset_id = #{datasetId}
             ORDER BY service_id, service_date
             """)
     @Results({@Result(column = "service_id", property = "serviceId"),
-            @Result(column = "service_date", property = "serviceDate")})
+            @Result(column = "service_date", property = "serviceDate"),
+            @Result(column = "exception_type", property = "exceptionType")})
     List<ServiceDay> findServiceDays(@Param("datasetId") long datasetId);
+
+    @Select("SELECT service_id AS serviceId, COUNT(*) AS trips FROM gtfs_trip "
+            + "WHERE dataset_id = #{datasetId} GROUP BY service_id")
+    List<ServiceSize> serviceSizes(@Param("datasetId") long datasetId);
+
+    record ServiceSize(String serviceId, int trips) {}
 
     class ScheduledStop extends StopTimeRow {
         public String serviceId;
@@ -44,5 +51,7 @@ public interface TimetableMapper {
     class ServiceDay {
         public String serviceId;
         public LocalDate serviceDate;
+        public int exceptionType = 1;
+        public String source = "ORIGINAL";
     }
 }

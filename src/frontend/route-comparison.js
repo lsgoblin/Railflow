@@ -34,7 +34,8 @@ const metricNames = ["换乘次数", "首次出发", "最终到达", "全程耗�
 
 export function renderRouteComparison(group, { previewId, view, adopt, back, refresh }) {
   const { candidates, checked, comparing, expanded, selectedId } = group;
-  const options = candidates.map((candidate, index) => ({ ...candidate, label: `方案 ${index + 1}`,
+  const options = candidates.map((candidate, index) => ({ ...candidate, label: `方案 ${index + 1}` + (candidate.plan.legs.some(leg =>
+    leg.trains.some(train => train.trip.calendarSource?.startsWith("SIMULATED_"))) ? " · 含模拟推算" : ""),
     metrics: comparisonMetrics(candidate.plan) }));
   const section = el("section", { class: "route-comparison", attrs: { "aria-label": "铁路候选方案" } });
   const control = (label, key, onClick, disabled = false, variant = "secondary", ariaLabel) =>

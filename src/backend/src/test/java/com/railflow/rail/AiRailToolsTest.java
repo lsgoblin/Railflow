@@ -84,7 +84,7 @@ class AiRailToolsTest {
                         "TIP", tianjin.stations().get(0)), Map.of()));
         when(timetable.findStops(1)).thenReturn(stops);
         when(timetable.findServiceDays(1)).thenReturn(calendar);
-        var datasets = new DatasetResolver(datasetMapper);
+        var datasets = new DatasetResolver(datasetMapper, timetable);
         tools = new AiRailTools(datasets, catalog, new CityPlanner(datasets, catalog, new RailTimetable(timetable)),
                 geometry);
     }

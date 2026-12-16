@@ -13,11 +13,12 @@ const outcomeText = {
   time_budget: "本轮规划达到时间上限，可重试或调整条件。",
 };
 
-export function formatAiRailResult({ receipt, reason, needsInput, applied, conditions, recommendation }, cityName) {
-  const message = reason === "goal_reached" ? (applied ? "已应用铁路行程。" : "历史铁路候选。")
+export function formatAiRailResult({ receipt, reason, needsInput, applied, conditions, recommendation, natural }, cityName) {
+  const message = reason === "goal_reached" ? (applied ? "已应用铁路行程。" : "铁路候选方案。")
     : outcomeText[reason] ?? "暂时无法完成本轮铁路查询，可重试。";
   if (reason === "invalid_receipt") return message;
-  const lines = [message];
+  const lines = [reason === "date_outside_coverage" && natural
+    ? "查询超出可规划日期范围。" : message];
   if (recommendation && reason === "goal_reached") lines.push(recommendation);
   if (receipt?.departureDate && receipt.referenceDate && receipt.datasetVersion) {
     const first = receipt.calls?.find(({ tool }) => tool === "RAIL_PLAN");
@@ -25,7 +26,9 @@ export function formatAiRailResult({ receipt, reason, needsInput, applied, condi
         first.planRequest.departureDate !== receipt.departureDate) {
       lines.push(`首查 ${first.planRequest.departureDate} 无匹配。`);
     }
-    lines.push(`查询出发日 ${receipt.departureDate}，历史参考日 ${receipt.referenceDate}，数据版本 ${receipt.datasetVersion}。`);
+    lines.push(receipt.departureDate === receipt.referenceDate
+      ? `出发日 ${receipt.departureDate}，时刻表版本 ${receipt.datasetVersion}。`
+      : `查询出发日 ${receipt.departureDate}，历史参考日 ${receipt.referenceDate}，数据版本 ${receipt.datasetVersion}。`);
   }
   if (receipt?.failedLeg) {
     const { fromCityId, toCityId } = receipt.failedLeg;
@@ -40,7 +43,7 @@ export function formatAiRailResult({ receipt, reason, needsInput, applied, condi
         const rule = connection.crossStation ? "跨站换乘额外缓冲" : "同站换乘最短间隔";
         lines.push(`${rule} ${connection.bufferSeconds / 60} 分钟。`);
       }
-      lines.push(`${trip.trainName} ${trip.from.stopName} ${departureDateTime.slice(11, 16)} → ${trip.to.stopName} ${arrivalDateTime.slice(11, 16)}。`);
+      lines.push(`${trip.trainName}${trip.calendarSource?.startsWith("SIMULATED_") ? "（模拟推算）" : ""} ${trip.from.stopName} ${departureDateTime.slice(11, 16)} → ${trip.to.stopName} ${arrivalDateTime.slice(11, 16)}。`);
     }
   }
   if (conditions && ["no_match", "alternatives_exhausted", "no_connection", "partial_result"].includes(reason)) {

@@ -1,6 +1,6 @@
 package com.railflow.rail.model;
 
-/** One ordered board/alight stop pair of a trip, with the calendar hit flag for the query date. */
+/** One ordered board/alight stop pair of a trip, with the service identifier. */
 public class TripPairRow {
 
     public String tripId;
@@ -26,6 +26,5 @@ public class TripPairRow {
     public int alightArrivalSeconds;
     public int alightDepartureSeconds;
 
-    /** 1 when the service runs on the requested reference service date. */
-    public int runsOnDate;
+
 }

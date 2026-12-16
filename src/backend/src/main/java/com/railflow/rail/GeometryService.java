@@ -54,7 +54,7 @@ public class GeometryService {
         if (trip == null) {
             throw new ApiException(ErrorCode.TRIP_NOT_FOUND);
         }
-        tripService.requireServiceRuns(datasetId, trip, referenceDate);
+        tripService.requireServiceRuns(resolved.row(), trip, referenceDate);
 
         List<StopTimeRow> stops = tripMapper.findStopTimes(datasetId, tripId);
         int boardIndex = indexOfSequence(stops, boardSequence);

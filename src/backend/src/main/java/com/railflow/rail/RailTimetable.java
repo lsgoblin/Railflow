@@ -26,17 +26,17 @@ public class RailTimetable {
         this.mapper = mapper;
     }
 
-    public synchronized Snapshot load(long datasetId) {
+    public synchronized Snapshot load(long datasetId, CalendarModel calendar) {
         if (loaded == null || loaded.datasetId() != datasetId) {
-            loaded = index(datasetId, mapper.findStops(datasetId), mapper.findServiceDays(datasetId));
+            loaded = index(datasetId, mapper.findStops(datasetId), calendar.days);
         }
         return loaded;
     }
 
     static Snapshot index(long datasetId, List<ScheduledStop> stops, List<ServiceDay> serviceDays) {
-        Map<String, List<LocalDate>> byService = new HashMap<>();
+        Map<String, List<ServiceDay>> byService = new HashMap<>();
         for (ServiceDay day : serviceDays) {
-            byService.computeIfAbsent(day.serviceId, ignored -> new ArrayList<>()).add(day.serviceDate);
+            byService.computeIfAbsent(day.serviceId, ignored -> new ArrayList<>()).add(day);
         }
         Map<String, List<ScheduledStop>> trips = new LinkedHashMap<>();
         for (ScheduledStop stop : stops) {
@@ -46,8 +46,8 @@ public class RailTimetable {
         Map<String, Long> lastArrivals = new HashMap<>();
         for (List<ScheduledStop> calls : trips.values()) {
             calls.sort(Comparator.comparingInt(s -> s.stopSequence));
-            for (LocalDate date : byService.getOrDefault(calls.get(0).serviceId, List.of())) {
-                Run run = new Run(date, calls);
+            for (ServiceDay day : byService.getOrDefault(calls.get(0).serviceId, List.of())) {
+                Run run = new Run(day.serviceDate, calls, day.source);
                 for (int i = 0; i < calls.size() - 1; i++) {
                     ScheduledStop stop = calls.get(i);
                     var boarding = new Boarding(run, i, run.midnight() + stop.departureSeconds);
@@ -75,7 +75,7 @@ public class RailTimetable {
         return LocalDate.ofEpochDay(Math.floorDiv(seconds, SECONDS_PER_DAY));
     }
 
-    record Run(LocalDate serviceDate, List<ScheduledStop> calls) {
+    record Run(LocalDate serviceDate, List<ScheduledStop> calls, String source) {
         long midnight() {
             return RailTimetable.midnight(serviceDate);
         }
@@ -99,7 +99,7 @@ public class RailTimetable {
             return new MvpDtos.TripSummary(from.tripId + ":" + from.stopSequence + ":" + to.stopSequence,
                     from.tripId, TripService.trainName(from.tripShortName, from.routeShortName, from.tripId),
                     from.serviceId, from.shapeId, from.stopSequence, to.stopSequence,
-                    TripService.stopTime(date, from), TripService.stopTime(date, to));
+                    TripService.stopTime(date, from), TripService.stopTime(date, to), boarding.run().source());
         }
     }
 

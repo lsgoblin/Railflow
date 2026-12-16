@@ -1,6 +1,8 @@
 # RailFlow 项目功能清单
 
-- 更新日期：2026-11-30（Asia/Shanghai）。
+FR-PLAN-04、FR-EDIT-04 的新规划使用单一自然日期，模拟开行单独标记，见[列车开行日历与自然日期规划](service-calendar.md)。
+
+- 更新日期：2026-12-16（Asia/Shanghai）。
 - 维护角色：决策与讨论 agent；文档状态：功能索引草案，待独立审核。
 - 需求依据：[design-spec.md](design-spec.md)；界面依据：[frontend-spec.md](frontend-spec.md)。
 - 初版整理：本机20261117-07（`tasks/20261117-tasks.md#20261117-07`）；MVP 定稿：本机20261117-13（`tasks/20261117-tasks.md#20261117-13`）；清单精简与合并：本机20261117-14（`tasks/20261117-tasks.md#20261117-14`）。

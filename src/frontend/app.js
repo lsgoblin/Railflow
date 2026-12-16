@@ -1,4 +1,4 @@
-/* 统一城市行程。所有选站、时刻和区间结果均以历史回放 API 为准。 */
+/* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=20261213-saved";
@@ -28,7 +28,38 @@ const placeStatus = $("#place-status");
 const placeResults = $("#place-results");
 const placeDetails = $("#place-details");
 const departure = $("#departure-date");
-const reference = $("#reference-date");
+const quickDays = [...document.querySelectorAll("#quick-days button")];
+let serverTime, contextLoadedAt;
+// Older servers only accept historical requests. Preserve their reference anchor.
+const naturalDates = () => context?.dateMode === "NATURAL_DATE";
+function currentDay(offset = 0) {
+  if (!serverTime) return context?.today ?? context?.defaultReferenceServiceDate ?? "";
+  return new Date(serverTime + performance.now() - contextLoadedAt + (8 + offset * 24) * 3600000)
+    .toISOString().slice(0, 10);
+}
+function updateDays() {
+  if (!context) return;
+  const end = context.calendar?.planningEnd ?? context.dataset.coverageEnd;
+  quickDays.forEach((button, i) => {
+    const date = currentDay(i);
+    button.disabled = !serverTime || date < context.dataset.coverageStart || date > end;
+    button.setAttribute("aria-pressed", String(date === departure.value && !button.disabled));
+    button.title = date;
+  });
+  const selected = departure.value;
+  const reminder = naturalDates() && currentDay(14) >= context.calendar.reliableEnd
+    ? `当前时刻表可规划至 ${end}，请及时更新数据。` : "";
+  $("#calendar-note").textContent = !selected ? reminder
+    : naturalDates() && (selected < departure.min || selected > departure.max) ? `可规划日期为 ${departure.min} 至 ${end}。`
+    : context.calendar?.simulationEnabled && selected > context.calendar.reliableEnd
+      ? `该日期可能含模拟推算，最晚可规划至 ${end}。实际开行以铁路公告为准。` : reminder;
+}
+quickDays.forEach((button, i) => button.addEventListener("click", () => {
+  departure.value = currentDay(i);
+  departure.dispatchEvent(new Event("input", { bubbles: true }));
+  departure.dispatchEvent(new Event("change", { bubbles: true }));
+}));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updateDays(); });
 const transfer = $("#transfer-minutes");
 const routeMotionButton = $("#route-motion");
 const toggle = $("#panel-toggle");
@@ -92,7 +123,7 @@ function updateWorkspace() {
   mode.textContent = routePreview ? "退出预览" : editing ? "返回结果" : "编辑行程";
   $("#journey-card").replaceChildren(journeyCard({ nodes: routePreview?.nodes ?? nodes,
     plan: shown, date: departure.value, preview: Boolean(routePreview) }));
-  $("#history-day").textContent = routePreview?.referenceDate ?? reference.value;
+  updateDays();
   const dataset = trips.get(visibleTrip)?.saved?.dataset;
   const source = dataset && shown?.datasetVersion === dataset.version ? dataset : context?.dataset;
   $("#dataset-summary").textContent = [shown?.datasetVersion ?? source?.version, source?.attribution, source?.sourceUrl]
@@ -592,9 +623,8 @@ async function recalculate() {
     if (context) status.textContent = nodes.length ? "再添加一个城市即可规划行程。" : "";
     return;
   }
-  if (!departure.validity.valid || !reference.validity.valid ||
-      departure.value.length !== 10 || reference.value.length !== 10) {
-    status.textContent = "请填写有效的出发日期和参考自然日。";
+  if (!departure.validity.valid || departure.value.length !== 10) {
+    status.textContent = `请选择 ${departure.min} 至 ${departure.max} 内的出发日期。`;
     return;
   }
   if (!transfer.validity.valid) {
@@ -747,7 +777,7 @@ function syncAiInput() {
 function renderAiTurn(state, retry) {
   savedUi?.render();
   const labels = {
-    processing: state?.phase === "rail" ? "正在匹配历史铁路行程…" : "AI 正在理解行程…",
+    processing: state?.phase === "rail" ? "正在匹配铁路行程…" : "AI 正在理解行程…",
     needs_input: "待补充行程条件。",
     completed: "本轮已完成。",
     failed: state?.message,
@@ -825,7 +855,7 @@ function expireAiRoute(action) {
 
 function visibleRoute() {
   return { nodes: [...nodes], plan, comparisonGroup, geometry, selectedTrain, appliedSuggestion, departureEdited,
-    departureDate: departure.value, referenceDate: reference.value, status: status.textContent };
+    departureDate: departure.value, referenceDate: naturalDates() ? departure.value : plan?.referenceDate ?? currentDay(), status: status.textContent };
 }
 
 function selectAiTarget(number) {
@@ -852,8 +882,7 @@ function selectVisibleTrip(number) {
   selectedTrain = route?.selectedTrain;
   appliedSuggestion = route?.appliedSuggestion;
   departureEdited = route?.departureEdited ?? false;
-  departure.value = route?.departureDate ?? context.defaultReferenceServiceDate;
-  reference.value = route?.referenceDate ?? context.defaultReferenceServiceDate;
+  departure.value = route?.departureDate ?? currentDay();
   syncTransferInput();
   status.textContent = route?.status ?? "";
 }
@@ -867,7 +896,7 @@ function currentAiDraft(newItinerary = false, number = visibleTrip) {
   return {
     origin: ordered[0], destination, stops: ordered.slice(1, -1), targetTrip: number,
     pendingStops: [], unresolved: {},
-    departureDate: chosenDate, referenceDate: route?.referenceDate ?? context?.defaultReferenceServiceDate,
+    departureDate: chosenDate, referenceDate: naturalDates() ? chosenDate : route?.referenceDate ?? context?.defaultReferenceServiceDate,
     tripTransfer: trip.transfer, window: trip.window, tripPreference: trip.preference,
     minimumTransferMinutes: applicableTransfer(trip.transfer),
     preference: trip.preference ?? sessionPreference,
@@ -888,7 +917,6 @@ function renderAiSummary() {
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
     `${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
   const labels = [trips.size > 1 && `第 ${targetTrip} 趟`, route, draft.departureDate && `出发 ${draft.departureDate}`,
-    draft.departureDate && draft.referenceDate && `历史参考日 ${draft.referenceDate}`,
     draft.minimumTransferMinutes && `最短换乘 ${draft.minimumTransferMinutes} 分钟`,
     draft.window?.earliest && `首班不早于 ${draft.window.earliest}`,
     draft.window?.latest && `首班不晚于 ${draft.window.latest}`,
@@ -938,11 +966,11 @@ function explainAiPlan(number) {
       : shape.status === "READY" && shape.points?.length > 1
         ? shape.accuracy === "APPROXIMATE" ? "轨迹为近似截取" : "轨迹可用"
         : geometryReasons[shape.reason] ?? "轨迹缺失";
-    return `${trip.trainName}：${clock(departureDateTime)} ${trip.from.stopName} → ${clock(arrivalDateTime)} ${trip.to.stopName}（${track}）`;
+    return `${trip.trainName}${trip.calendarSource?.startsWith("SIMULATED_") ? "（模拟推算）" : ""}：${clock(departureDateTime)} ${trip.from.stopName} → ${clock(arrivalDateTime)} ${trip.to.stopName}（${track}）`;
   }));
   if (!trains?.length) return "当前行程没有已匹配的铁路区间可供解释。";
   return [
-    `历史数据版本 ${plan.datasetVersion}。`,
+    `时刻表版本 ${plan.datasetVersion}。`,
     plan.emptyReason && "部分区间未匹配，以下为已匹配区间。",
     ...trains,
   ].filter(Boolean).join("\n");
@@ -1020,7 +1048,7 @@ function routeAiIntent(intent) {
   }
   const creating = intent.operation === "CREATE";
   const previous = queryOnly ? aiQueryDraft : creating && aiDraft?.operation !== "CREATE" ? undefined : aiDraft;
-  const draft = mergeIntent(previous ?? currentAiDraft(creating, targetTrip), intent, resolveAiPlace);
+  const draft = mergeIntent(previous ?? currentAiDraft(creating, targetTrip), intent, resolveAiPlace, naturalDates());
   mergeAiPreferences(draft, intent, rules);
   const sameOperation = previous?.operation === intent.operation;
   draft.operation = intent.operation;
@@ -1118,7 +1146,7 @@ async function askAiQuestion(turn, question, message, draft, acknowledgment) {
 
 function draftRequirements(draft) {
   const { coverageStart, coverageEnd } = context.dataset;
-  const missing = questions(draft, coverageStart, coverageEnd);
+  const missing = questions(draft, coverageStart, context.calendar?.planningEnd ?? coverageEnd);
   if (draft.windowConflict || (draft.window?.earliest && draft.window.latest && draft.window.earliest > draft.window.latest)) {
     missing.push("首班车时段有冲突或跨午夜。请确认实际出发日期，以及该日的北京时间范围。");
   }
@@ -1128,9 +1156,10 @@ function draftRequirements(draft) {
 }
 
 async function requestAiDraft(draft, turn, message, acknowledgment) {
-  const { coverageStart, coverageEnd } = context.dataset;
+  const { coverageStart } = context.dataset;
+  const coverageEnd = context.calendar?.planningEnd ?? context.dataset.coverageEnd;
   if (draft.referenceDate && (draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd)) {
-    throw new AiTurnError("date_outside_coverage", `历史参考日超出数据范围。请选择 ${coverageStart} 至 ${coverageEnd} 内的日期。`);
+    throw new AiTurnError("date_outside_coverage", `出发日超出数据范围。请选择 ${coverageStart} 至 ${coverageEnd} 内的日期。`);
   }
   const { question, alternatives } = draftRequirements(draft);
   const query = draft.boundary === "QUERY_ONLY";
@@ -1201,7 +1230,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   aiPreview = undefined;
   departureEdited = true;
   departure.value = selected.departureDate;
-  reference.value = selected.referenceDate;
+
   syncTransferInput();
   plan = { ...candidate.plan, planVersion };
   edited();
@@ -1292,7 +1321,7 @@ function settleAiRailResult(turn, draft, result) {
   }
   const needsInput = action === "ASK";
   if (!needsInput && action !== "EXPLAIN" && action !== "END") throw invalidRailReceipt();
-  const details = formatAiRailResult({ receipt, reason, needsInput, conditions: draft.dispatch.primary }, cityNameFor);
+  const details = formatAiRailResult({ receipt, reason, needsInput, natural: naturalDates(), conditions: draft.dispatch.primary }, cityNameFor);
   const message = trips.size > 1 ? `第 ${targetTrip} 趟\n${details}` : details;
   if (needsInput) {
     addAiMessage("assistant", message);
@@ -1447,7 +1476,8 @@ function renderResults() {
     container.append(section);
     if (!leg) {
       const message = index !== shownPlan.failedLegIndex ? "等待前段匹配"
-        : shownPlan.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出参考日期覆盖范围" : "未找到可行铁路区间";
+        : shownPlan.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出可规划日期范围"
+        : shownPlan.departureDate > context?.calendar?.reliableEnd ? "该日期没有可用方案，部分列车缺少推算依据。" : "未找到可行铁路区间";
       section.append(el("p", { class: "field-error", text: message }));
       continue;
     }
@@ -1466,11 +1496,13 @@ function renderResults() {
       }
       section.append(el("div", { class: "replay-train", dataset: { trainKey: key }, attrs: { id: `${preview?.nodes ? "preview-" : ""}train-${key}`, tabindex: "-1" } },
         el("strong", { text: trip.trainName }),
+        ...(trip.calendarSource?.startsWith("SIMULATED_") ? [el("span", { class: "calendar-simulation",
+          text: trip.calendarSource === "SIMULATED_B" ? "模拟推算 · 近期规律" : "模拟推算" })] : []),
         timeline(train, shownPlan.datasetVersion, shownPlan.legs[0].trains[0].departureDateTime, api,
           stopId => selectStation(key, stopId), renderMap),
         el("p", { class: "field-hint", dataset: { geometry: key } }),
         el("details", { class: "field-hint" },
-          el("summary", { text: `参考服务日 ${train.referenceServiceDate}` }),
+          el("summary", { text: `${shownPlan.dateOffsetDays ? "参考服务日" : "始发日"} ${train.referenceServiceDate}` }),
           el("p", { text: `原始发车 ${trip.from.departureTime ?? "未知"}，原始到达 ${trip.to.arrivalTime ?? "未知"}。历史票价未知。` }))));
     });
   }
@@ -1582,10 +1614,17 @@ async function loadContext() {
 function setContext(next) {
   context = next;
   const { coverageStart, coverageEnd } = context.dataset;
-  if (!plan && !nodes.length && !departureEdited) departure.value = reference.value = context.defaultReferenceServiceDate;
+  serverTime = Date.parse(context.serverTime);
+  contextLoadedAt = performance.now();
+  if (!plan && !nodes.length && !departureEdited) departure.value = currentDay();
   transfer.placeholder = `默认 ${context.defaultMinimumTransferMinutes}`;
-  reference.min = coverageStart;
-  reference.max = coverageEnd;
+  if (naturalDates()) {
+    departure.min = coverageStart;
+    departure.max = context.calendar.planningEnd;
+  }
+  $("#calendar-range").textContent = context.calendar?.simulationEnabled
+    ? `时刻表参考至 ${context.calendar.reliableEnd}，之后按运行规律模拟至 ${departure.max}。实际开行以铁路公告为准。`
+    : `时刻表覆盖 ${coverageStart} 至 ${coverageEnd}，仅供规划参考。`;
   const details = $("#dataset-warnings");
   details.querySelector("ul")?.remove();
   details.hidden = true;
@@ -1650,10 +1689,10 @@ $("#ai-form").addEventListener("submit", (event) => {
   event.preventDefault();
   runAi(aiInput.value.trim());
 });
-for (const [input, field] of [[departure, "departureDate"], [reference, "referenceDate"], [transfer, "minimumTransferMinutes"]]) {
+for (const [input, field] of [[departure, "departureDate"], [transfer, "minimumTransferMinutes"]]) {
   input.addEventListener("input", () => {
     invalidateComparison();
-    if (input === departure) departureEdited = true;
+    if (input === departure) { departureEdited = true; updateDays(); }
     if (input === transfer) {
       if (!transfer.validity.valid) {
         invalidateAi();
@@ -1670,7 +1709,7 @@ for (const [input, field] of [[departure, "departureDate"], [reference, "referen
       }
       invalidateAi(transferChange, { patchQuery: true });
     } else {
-      invalidateAi({ [field]: currentAiDraft()[field] }, { patchQuery: true });
+      invalidateAi({ [field]: currentAiDraft()[field], referenceDate: departure.value }, { patchQuery: true });
     }
   });
   input.addEventListener("change", () => recalculate());
@@ -1758,7 +1797,7 @@ function discardAccountWorkspace() {
   departureEdited = false;
   nodes.length = 0;
   search.value = aiInput.value = transfer.value = "";
-  departure.value = reference.value = context?.defaultReferenceServiceDate ?? "";
+  departure.value = currentDay();
   clearSearchResults();
   aiLog.replaceChildren();
   renderAiTurn();
@@ -1786,7 +1825,7 @@ function edited() {
 
 function conditions() {
   const trip = trips.get(visibleTrip);
-  const request = planBody(nodes, departure.value, reference.value, applicableTransfer(trip.transfer));
+  const request = planBody(nodes, departure.value, naturalDates() ? departure.value : plan?.referenceDate ?? currentDay(), applicableTransfer(trip.transfer));
   if (trip.window) request.firstDepartureWindow = trip.window;
   return request;
 }
@@ -1800,6 +1839,8 @@ function persistenceState() {
   const trip = trips.get(visibleTrip);
   const stale = trip.stale || (plan && context && plan.datasetVersion !== context.dataset.version);
   const mismatch = plan && context && trip.matched !== conditionsKey();
+  const legacy = naturalDates() && trip.saved && plan?.legs.some(leg =>
+    leg.trains.some(train => !train.trip.calendarSource));
   const dirty = trip.revision !== trip.savedRevision || Boolean(!stale && mismatch);
   let reason = "";
   if (routePreview || aiPreview && !$("#ai-panel").hidden) reason = "预览无法保存，请先采用方案或返回当前路线。";
@@ -1807,8 +1848,9 @@ function persistenceState() {
     : "历史数据版本已变化，请按当前条件重新计算。";
   else if (!context && plan) reason = "正在显示已保存方案，待核对历史数据版本。";
   else if (!plan || plan.emptyReason || plan.legs.length !== nodes.length - 1) reason = "匹配完整行程后可保存。";
+  else if (legacy) reason = "已恢复旧版行程，可按出发日重新计算。";
   else if (mismatch) reason = "条件已变化，需重新计算后保存。";
-  return { trip, reason, dirty, stale, canRecalculate: Boolean(stale || mismatch || !context && plan), source: { dataset: context?.dataset,
+  return { trip, reason, dirty, stale, canRecalculate: Boolean(stale || legacy || mismatch || !context && plan), source: { dataset: context?.dataset,
     route: nodes.length > 1 ? `${nodes[0].city.name} → ${nodes.at(-1).city.name}` : "未命名行程" } };
 }
 
@@ -1849,8 +1891,7 @@ function restoreTrip(detail, existing) {
       arrivalStopId: input.arrivalStopId ?? undefined, departureStopId: input.departureStopId ?? undefined,
     })));
     departureEdited = Boolean(detail);
-    departure.value = request?.departureDate ?? context?.defaultReferenceServiceDate ?? "";
-    reference.value = request?.referenceDate ?? context?.defaultReferenceServiceDate ?? "";
+    departure.value = request?.departureDate ?? currentDay();
     status.textContent = "";
     if (snapshot) {
       const { preference, suggestedRegion, explanation, intent, dataset } = snapshot;

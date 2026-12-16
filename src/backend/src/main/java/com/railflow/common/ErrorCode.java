@@ -12,7 +12,7 @@ public enum ErrorCode {
 
     VALIDATION_FAILED(HttpStatus.UNPROCESSABLE_ENTITY, "请求参数不合法"),
     SAME_STATION(HttpStatus.UNPROCESSABLE_ENTITY, "起站与终站不能相同"),
-    DATE_OUTSIDE_COVERAGE(HttpStatus.UNPROCESSABLE_ENTITY, "参考服务日超出数据覆盖范围"),
+    DATE_OUTSIDE_COVERAGE(HttpStatus.UNPROCESSABLE_ENTITY, "日期超出可规划范围"),
     SEGMENT_ORDER_INVALID(HttpStatus.UNPROCESSABLE_ENTITY, "所乘区间序号或站点不匹配"),
 
     AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "请登录"),
@@ -27,7 +27,7 @@ public enum ErrorCode {
     DATASET_NOT_ACTIVE(HttpStatus.CONFLICT, "该数据版本尚未激活"),
     ITINERARY_CONFLICT(HttpStatus.CONFLICT, "行程已在其他位置修改，请核对最新版本"),
     REQUEST_CONFLICT(HttpStatus.CONFLICT, "该请求编号已用于其他操作"),
-    SERVICE_NOT_RUNNING(HttpStatus.CONFLICT, "该车次在所选参考服务日未开行"),
+    SERVICE_NOT_RUNNING(HttpStatus.CONFLICT, "所选服务日没有该车次的可用记录"),
 
     DATASET_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "暂无可用的已激活数据版本"),
     DATABASE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "数据库暂不可用"),

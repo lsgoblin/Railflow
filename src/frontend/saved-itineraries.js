@@ -92,8 +92,8 @@ export function mountItineraries({ api, account, current, selection, restore, tr
       const { dataset, preference, suggestedRegion, explanation, intent, conditions } = saved;
       const window = conditions.firstDepartureWindow;
       details.append(el("summary", { text: `${saved.name} · ${time(saved.updatedAt)} 保存 · ${dataset.version}` }),
-        el("p", { text: [dataset.importedAt ? `历史回放 · 导入时间 ${time(dataset.importedAt)}（北京时间）`
-          : "历史回放 · 未提供导入时间", dataset.sourceUrl, dataset.attribution].filter(Boolean).join("\n") }),
+        el("p", { text: [dataset.importedAt ? `时刻表 · 导入时间 ${time(dataset.importedAt)}（北京时间）`
+          : "时刻表 · 未提供导入时间", dataset.sourceUrl, dataset.attribution].filter(Boolean).join("\n") }),
         el("p", { text: [intent, preference && "偏好 · " + preference, suggestedRegion && "AI 建议目的地区域 · " + suggestedRegion,
           window && `首班车 ${window.earliest ?? "不限"} 至 ${window.latest ?? "不限"}`, explanation].filter(Boolean).join("\n") }));
     }

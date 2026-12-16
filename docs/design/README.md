@@ -1,5 +1,7 @@
 # 当前设计入口
 
+新建行程、按日开行与兼容范围，见[列车开行日历与自然日期规划](service-calendar.md)。
+
 本目录维护功能点、需求、设计规范、接口契约及验收标准。`docs/step/`、`tasks/`、`handoff/` 分别保留本机模块工程清单、每日状态及历史交接，并由 `.gitignore` 排除。
 
 课程提交材料统一整理在 [course-delivery/](course-delivery/README.md)：作业 2 九类正文、六张设计图（PNG/SVG）、四张已实现 MVP 实拍与三张目标态原型，另附[交付物清单](course-delivery/delivery-checklist.md)用于逐项核对要求、缺项与冲突。内容按 2026-11-19 的实现与验收状态修订，已通过独立复核；任务进度仍在 tasks 维护，当前需求与前端规范保留在本目录作为设计依据。

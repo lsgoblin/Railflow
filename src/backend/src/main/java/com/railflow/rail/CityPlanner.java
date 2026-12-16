@@ -118,15 +118,20 @@ public class CityPlanner {
                     node.departureStopId() == null ? null : departures.get(0), stay), arrivals, departures));
         }
         long offset = ChronoUnit.DAYS.between(reference, departure);
-        var schedule = timetable.load(dataset.id);
+        var calendar = datasets.calendar(dataset);
+        if (offset != 0 && reference.isAfter(calendar.info.reliableEnd())) {
+            throw invalid("推算只支持自然出发日期");
+        }
+        var schedule = timetable.load(dataset.id, calendar);
+        var planningEnd = offset == 0 ? calendar.info.planningEnd() : calendar.info.reliableEnd();
         var groups = directory.stopCodesByGroup();
         var crossStation = CrossStationTransfers.load(resolved, directory);
-        var search = new Search(schedule, nodes, dataset.coverageEnd, minimumTransfer * 60L, groups, crossStation, window);
+        var search = new Search(schedule, nodes, planningEnd, minimumTransfer * 60L, groups, crossStation, window);
         Attempt attempt = search.from(0, reference);
         // Diagnostic only: an onward chain from the arrival day can prove that connections blocked this query.
         boolean blockedConnection = diagnoseConnection && NO_ROUTE.equals(attempt.reason())
                 && attempt.paths().isEmpty()
-                && new Search(schedule, nodes.subList(0, 2), dataset.coverageEnd, 0, groups, crossStation, true,
+                && new Search(schedule, nodes.subList(0, 2), planningEnd, 0, groups, crossStation, true,
                         window, null, null)
                         .from(0, reference).reason() == null;
         Plan primary = describe(attempt, version, departure, reference, offset, nodes, directory, search);
@@ -135,7 +140,7 @@ public class CityPlanner {
             // A second valid option seeks more transfer slack, or a later first train for a direct itinerary.
             var slack = primary.legs().stream().flatMap(leg -> leg.connections().stream())
                     .mapToLong(connection -> connection.availableSeconds() - connection.transferSeconds()).min();
-            var comparison = new Search(schedule, nodes, dataset.coverageEnd,
+            var comparison = new Search(schedule, nodes, planningEnd,
                     slack.isPresent() ? slack.getAsLong() + 1 : minimumTransfer * 60L, groups, crossStation,
                     false, window, slack.isPresent() ? null : attempt.paths().get(0).firstDeparture(), checkActive)
                     .from(0, reference);
@@ -425,7 +430,8 @@ public class CityPlanner {
             String originGroup = groupOf(frontier == null ? from : frontier.origin);
             for (Boarding board : schedule.departures(from, start)) {
                 if (checkActive != null) checkActive.run();
-                if (board.departure() >= end || board.departure() > query.lastArrival()) {
+                if (board.departure() >= end || board.departure() > query.lastArrival()
+                        || RailTimetable.day(board.departure()).isAfter(coverageEnd)) {
                     break;
                 }
                 if (board.stop().arrivalSeconds > board.stop().departureSeconds
@@ -585,6 +591,7 @@ public class CityPlanner {
         static final int DEFAULT_TRANSFER_MINUTES = 30;
 
         public Request {
+            if (referenceDate == null) referenceDate = departureDate;
             if (minimumTransferMinutes == null) {
                 minimumTransferMinutes = BigDecimal.valueOf(DEFAULT_TRANSFER_MINUTES);
             }

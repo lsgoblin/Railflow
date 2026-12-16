@@ -104,9 +104,24 @@ $accountName = Read-Host '账号'
 
 登录和退出要求与服务请求一致的 `Origin`（协议、主机和端口）。Session Cookie 使用 HttpOnly、SameSite=Lax 及 Cookie-only 跟踪，空闲超时默认为 30 分钟。对外通过 HTTPS，确保应用识别为 HTTPS 请求并发送 Secure Cookie。为私有资源用 Session 取得用户 ID，读写条件同时带资源 ID 和属主 ID。不存在或不属于当前账号的对象统一返回 404。规划师运行中的请求状态按账号或独立访客 Session 与请求 ID 组合隔离，取消未知 ID 只记录当前身份自己的提前取消。
 
-`/api/replay/cities`、`/api/replay/cities/{cityId}`、`/api/replay/locations` 查询全量目录，`POST /api/replay/plans` 生成历史行程。目录种子随 JAR 发布，首次查询与已激活 GTFS 的全部站码对账，初始化完成后按数据集缓存。规划首次调用加载同一数据集的停站和开行日历，复用现有 schema 和导入产物。参数、示例和归属来源见 [城市行程历史回放](../../docs/design/city-replay.md)。
+`/api/replay/cities`、`/api/replay/cities/{cityId}`、`/api/replay/locations` 查询全量目录，`POST /api/replay/plans` 生成行程。新规划仅需出发日期，referenceDate 省略时等于出发日。目录种子随 JAR 发布，首次查询与已激活 GTFS 的全部站码对账，初始化完成后按数据集缓存。规划首次调用加载同一数据集的停站和开行日历，复用现有 schema 和导入产物。参数、示例和归属来源见 [城市行程历史回放](../../docs/design/city-replay.md)。
 
-前端与后端需使用同一版本。更新自然对话功能后请重新打包并启动 Web 服务，旧进程缺少 `POST /api/ai/question`。浏览器打开同源 `/tests/ai-turn-check.html` 可用固定响应检查多轮补问、取消和纠正。真实对话需配置下述模型服务，缺少必要条件时会额外调用一次模型生成补问。
+### 开行规律与日期范围
+
+按[日历契约](../../docs/design/service-calendar.md)查询。Web 按激活数据集构建只读内存日历，无需导出或迁移。当前包的 2027-01-31 到 02-13 可使用模拟开行。查询停站和轨迹时沿用车次始发服务日。新包未经核验只提供原始日历。
+
+在仓库根目录配置与 Web 相同的数据库环境后，可导出全量规则和逐趟关联，再用 PowerShell 对比两次独立导出。
+
+```powershell
+java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calendar
+./scripts/compare-calendars.ps1 -Previous $oldSnapshot -Current $newSnapshot | Group-Object Status
+```
+
+快照默认写入 `output/calendars/<包摘要>-cycle-1.json`，可通过 `--railflow.calendar.dir` 指定目录。同版原子替换，文件不参与线上查车。pattern 从 anchor 开始重复，1 表示有记录。对比只在唯一匹配的同名、同站序与累计时刻车次上核验新包可靠期内的旧推算，Days 为核验日数，Extra、Missed 为多报和漏报。Days 为零时无可比较日期。Geometry 标记需要复核的关联，不复制轨迹。
+
+### 前端与 AI 联调
+
+在已核验包上打开同源 `/tests/service-calendar-check.html` 可测试日期、模拟和改期。前端与后端需使用同一版本。更新自然对话功能后请重新打包并启动 Web 服务，旧进程缺少 `POST /api/ai/question`。浏览器打开同源 `/tests/ai-turn-check.html` 可用固定响应检查多轮补问、取消和纠正。真实对话需配置下述模型服务，缺少必要条件时会额外调用一次模型生成补问。
 
 AI 助手使用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 配置模型服务。`web` 从仓库根目录启动时读取本机 `.env` 的 `KEY=VALUE`，进程环境变量优先。开发启动时加 `--server.address=127.0.0.1`，保持预览仅在本机可访问。AI 请求会把输入和当前行程条件发给配置的服务，密钥保存在服务端。部署其他入口时需保留同等访问控制，避免通过本地反向代理公开 AI 路由。参见 [AI 会话接口](../../docs/design/ai-intent.md)。
 
@@ -118,7 +133,6 @@ AI 助手使用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MO
 $plan = @{
   datasetVersion = 'gtfs-20261116-085531'
   departureDate = '2026-11-23'
-  referenceDate = '2026-11-16'
   minimumTransferMinutes = 30
   nodes = @(@{cityId='110000'}, @{cityId='320100'}, @{cityId='310000'})
 } | ConvertTo-Json -Depth 4
@@ -147,7 +161,7 @@ stdout 只有一行 JSON 摘要，日志在 stderr。退出码：`0` 成功/NOOP
 
 | 方法/路径 | 参数 | 说明 |
 | --- | --- | --- |
-| `GET /context` | — | 数据集信息、默认参考日 `2026-11-16`、能力标记、历史回放短标 |
+| `GET /context` | — | 数据集、北京时间 `today`、`serverTime`、`calendar` 可靠与可规划末日、分级数量。旧版默认参考日仅用于兼容 |
 | `GET /stations` | `datasetVersion`、`q`(1–64)、`offset`(≥0)、`limit`(1–100，默认 50) | 站名或 `stop_id` 字面包含；按 `stop_id` 升序；未命中为 200 空列表 |
 | `GET /trips` | `datasetVersion`、`fromStopId`、`toStopId`、`referenceServiceDate` | 同车次直达；按发车秒、`trip_id`、上下车站序稳定排序，全量不截断 |
 | `GET /trips/{tripId}/stops` | `datasetVersion`、`referenceServiceDate` | 全趟停站、原始时刻与完整日期时间；当日未开行 409 |

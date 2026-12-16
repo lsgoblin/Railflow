@@ -12,7 +12,7 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 
 当前设计新增[个性化规划师](docs/design/design-spec.md#7-ai-个性化多轮修改与保存)和[停留景点](docs/design/stay-attractions.md)。铁路偏好应参与方案匹配。用户可在目的地和明确停留的城市查询、预览和添加景点，按对应停留管理。
 
-铁路数据采用 `wensimehrp/chinese-railway-gtfs` 预生成包及经车次关联的 `shapes.txt`，固定使用 `gtfs-20261116-085531` 多日版本。行程日期与参考日期按固定锚点统一偏移，每趟车核对自身参考开行日历。历史票价另补，轨迹准确性须实际核验，详见需求 §6.1–6.3、§8.2。城市归属依据见[城市目录](docs/design/city-replay.md#目录数据和来源)。
+铁路数据采用 `wensimehrp/chinese-railway-gtfs` 预生成包及经车次关联的 `shapes.txt`，固定使用 `gtfs-20261116-085531` 多日版本。[新行程按北京时间自然日规划](docs/design/service-calendar.md)，每趟车核对自身始发日历。核验版本的可靠期之后最多模拟 14 天，保留旧行程原有日期。历史票价另补，轨迹准确性须实际核验，详见需求 §6.1–6.3、§8.2。城市归属依据见[城市目录](docs/design/city-replay.md#目录数据和来源)。
 
 ## 当前状态
 
@@ -20,7 +20,7 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 - 两站直达 MVP 包含固定 GTFS 整包导入、站点对直达车次查询与实际铁路区间轨迹。功能定义见 [功能清单](docs/design/feature-list.md)，设计口径见 [MVP 契约](docs/design/mvp-contract.md)。
 - 旧 `docs/design/`、`src/frontend/` 与后端初始化工程 `src/backend/` 已原样归档到 [archive/20261116/](archive/20261116/README.md)，不再作为新版默认实现依据。
 - 两站直达 MVP 已完成 11 月 19 日的独立审核和用户验收，记录为本机任务 `20261119-10`。后端提供 schema、import、web 三种运行入口，前端默认使用真实历史数据。见 [后端运行说明](src/backend/README.md)。
-- `/api/replay` 提供固定包全量城市目录和有序城市历史规划接口。地图自动组线与同城跨站衔接的功能及接口见 [城市行程历史回放](docs/design/city-replay.md)。
+- `/api/replay` 提供固定包全量城市目录和有序城市规划接口。地图自动组线与同城跨站衔接的功能及接口见 [城市行程历史回放](docs/design/city-replay.md)。
 - 历史 Part II 汇报材料保留在 `PPT-final/`，尚未按新定位更新。
 
 ## 目录与入口

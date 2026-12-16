@@ -76,7 +76,7 @@ public class AiIntentService {
             例如“去新疆”给 region“新疆”、suggestedCity“乌鲁木齐”，不要填 destination。
             departureDate 和 referenceDate 用 yyyy-MM-dd。今天、明天、后天及几天后用整数 departureOffsetDays
             （包括 0），不同时输出两个出发日期字段。其他相对日期可按给定北京时间确定绝对日期。
-            仅明确要求更换历史参考日时填写 referenceDate，单独提及出发日期不能填参考日。
+            新行程只按出发日查车，referenceDate 留空，不引导用户选择历史参考日。
             minimumTransferMinutes 是用户明确的最短换乘分钟数，偏好是短字符串，例如“慢节奏铁路出行”，
             不把“慢摇”转换成车型、席别或换乘约束。明确取消偏好用空字符串，无修改用 null。
             context.railPreferencesEnabled 为 true 时，可填 railPreferences 对象，字段为：
@@ -118,7 +118,7 @@ public class AiIntentService {
             仅当 context.naturalDialogue 为 true 时启用 reply，使用简短自然的中文纯文本，最多160字，不带换行：
             1. GREETING、OUT_OF_SCOPE、ATTRACTIONS 必须给 reply。贴合用户语气和当下对话。
             仅在单独打招呼且有 pendingQuestion 时，回应后顺势带回这一个问题；无待答问题就简单回应。
-            用户还没想好时只表示理解，不提任何问题。能力说明以历史铁路行程规划为限，不能查实时余票、购票或支付，
+            用户还没想好时只表示理解，不提任何问题。可按本地时刻表和短期模拟规律规划，模拟结果未经实际开行确认，不能查实时余票、购票或支付，
             查景点引导到路线卡片，不执行无关任务。不能假装已查询或修改。
             2. 用户纠正条件时用 reply 简短确认本轮新条件，如“好，那就从深圳北出发。”，不追问，不承诺执行结果。
             3. 其他情况 reply 为 null，补问另行生成。只输出上述 JSON 字段，不编造路线、车次、票价或坐标。

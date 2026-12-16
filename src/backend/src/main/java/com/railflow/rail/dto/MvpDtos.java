@@ -23,7 +23,9 @@ public final class MvpDtos {
     }
 
     public record Context(Dataset dataset, String defaultReferenceServiceDate, String dateMode, String timezone,
-                          Capabilities capabilities, String replayLabel, int defaultMinimumTransferMinutes) {
+                          Capabilities capabilities, String replayLabel, int defaultMinimumTransferMinutes,
+                          java.time.LocalDate today, java.time.OffsetDateTime serverTime,
+                          com.railflow.rail.CalendarModel.Info calendar) {
     }
 
     public record Station(String stopId, String stopName, BigDecimal longitude, BigDecimal latitude,
@@ -40,7 +42,7 @@ public final class MvpDtos {
     }
 
     public record TripSummary(String segmentId, String tripId, String trainName, String serviceId, String shapeId,
-                              int boardSequence, int alightSequence, StopTime from, StopTime to) {
+                              int boardSequence, int alightSequence, StopTime from, StopTime to, String calendarSource) {
     }
 
     public record TripSearch(String datasetVersion, String referenceServiceDate, String fromStopId,
@@ -49,7 +51,7 @@ public final class MvpDtos {
     }
 
     public record TripStops(String datasetVersion, String referenceServiceDate, String tripId, String trainName,
-                            String serviceId, String shapeId, List<StopTime> stops) {
+                            String serviceId, String shapeId, List<StopTime> stops, String calendarSource) {
     }
 
     public record SegmentGeometry(String datasetVersion, String referenceServiceDate, String tripId, String shapeId,

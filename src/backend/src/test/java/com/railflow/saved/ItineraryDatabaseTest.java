@@ -112,6 +112,38 @@ class ItineraryDatabaseTest {
         assertEquals("行程0", second.at("/items/0/name").asText());
     }
 
+    @Autowired com.railflow.rail.AiRailTools railTools;
+
+    @Test
+    void simulatedDayMatchesRailToolAndSavedSnapshot() throws Exception {
+        var active = datasets.resolveActive().row();
+        var request = new CityPlanner.Request(active.versionName, "2027-02-13", null, null, List.of(
+                new CityPlanner.NodeInput("110000", null, "VNP", null),
+                new CityPlanner.NodeInput("310000", "AOH", null, null)));
+        var plan = planner.plan(request);
+        assertEquals(0, plan.dateOffsetDays());
+        assertEquals("SIMULATED_A2", plan.legs().get(0).trains().get(0).trip().calendarSource());
+        var turn = railTools.open("day14", 1, com.railflow.rail.AiRailTools.Operation.QUERY,
+                com.railflow.rail.AiRailTools.Boundary.QUERY_ONLY, active.versionName, java.util.Set.of(),
+                () -> 1L, () -> {}, tool -> {});
+        turn.authorizeRail(request, null, List.of());
+        var receipt = turn.plan(0);
+        assertEquals(plan,receipt.plan());
+        var user = create(UUID.randomUUID().toString(),UUID.randomUUID().toString());
+        var save = command("SAVE");
+        var selection = save.putObject("selection");
+        selection.set("conditions",json.valueToTree(request));
+        selection.set("plan",json.valueToTree(plan));
+        var fake = save.deepCopy().put("clientRequestId", UUID.randomUUID().toString());
+        ((ObjectNode) fake.at("/selection/plan/legs/0/trains/0/trip")).put("calendarSource","ORIGINAL");
+        assertEquals(422,write(user,fake).status());
+        var response=write(user,save);
+        assertEquals(200,response.status(),response.body()::toString);
+        var opened=call(user,get(API+"/"+response.body().get("id").asText())).body();
+        assertEquals("SIMULATED_A2",opened.at("/snapshot/plan/legs/0/trains/0/trip/calendarSource").asText());
+        assertEquals("2027-02-13",opened.at("/snapshot/conditions/referenceDate").asText());
+    }
+
     @Test
     void replayAndManageAcrossSessions() throws Exception {
         String name = UUID.randomUUID().toString(), password = UUID.randomUUID().toString();

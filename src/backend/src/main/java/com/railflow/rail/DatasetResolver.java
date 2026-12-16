@@ -6,6 +6,7 @@ import com.railflow.common.Params;
 import com.railflow.importer.FixedPackage;
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.mapper.DatasetMapper;
+import com.railflow.rail.mapper.TimetableMapper;
 import com.railflow.rail.model.DatasetFileRow;
 import com.railflow.rail.model.DatasetRow;
 import java.time.LocalDate;
@@ -24,8 +25,19 @@ public class DatasetResolver {
 
     private final DatasetMapper datasetMapper;
 
-    public DatasetResolver(DatasetMapper datasetMapper) {
+    private final TimetableMapper timetable;
+    private CalendarModel loaded;
+
+    public DatasetResolver(DatasetMapper datasetMapper, TimetableMapper timetable) {
         this.datasetMapper = datasetMapper;
+        this.timetable = timetable;
+    }
+
+    public synchronized CalendarModel calendar(DatasetRow row) {
+        if (loaded == null || loaded.datasetId != row.id) {
+            loaded = new CalendarModel(row, timetable.findServiceDays(row.id), timetable.serviceSizes(row.id));
+        }
+        return loaded;
     }
 
     public record Resolved(DatasetRow row, List<DatasetFileRow> files) {
@@ -61,7 +73,10 @@ public class DatasetResolver {
     }
 
     public void requireCoverage(DatasetRow row, LocalDate referenceServiceDate) {
-        if (referenceServiceDate.isBefore(row.coverageStart) || referenceServiceDate.isAfter(row.coverageEnd)) {
+        if (referenceServiceDate.isBefore(row.coverageStart)
+                || (referenceServiceDate.isAfter(row.coverageEnd)
+                    && (!FixedPackage.SHA256.equalsIgnoreCase(row.sha256)
+                    || referenceServiceDate.isAfter(calendar(row).info.planningEnd())))) {
             throw new ApiException(ErrorCode.DATE_OUTSIDE_COVERAGE);
         }
     }

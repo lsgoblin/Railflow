@@ -16,7 +16,8 @@ export function journeyCard({ nodes, plan, date, preview }) {
     : trains.length === 1 ? first.trip.trainName + " · 直达"
     : (plan.legs.length > 1 ? trains.length + " 段 · " : "") + "换乘 " + (trains.length - plan.legs.length) + " 次";
   card.append(el("div", { class: "ticket-row" }, el("strong", { text: heading }),
-    el("small", { text: (preview ? "预览中" : ready ? "已应用" : "") + "  历史回放" })));
+    el("small", { text: (preview ? "预览中" : ready ? "已应用" : "") + (trains.some(t => t.trip.calendarSource?.startsWith("SIMULATED_"))
+      ? " · 含模拟推算" : plan?.dateOffsetDays ? " · 历史回放" : "") })));
   card.append(el("div", { class: "ticket-route", text: ready
     ? first.trip.from.stopName + "  →  " + last.trip.to.stopName
     : nodes.map(n => n.city.name).join(" → ") || "搜索城市或车站，或在地图上选点" }));

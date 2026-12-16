@@ -37,10 +37,12 @@ public class MvpController {
     @GetMapping("/context")
     public MvpDtos.Context context() {
         DatasetResolver.Resolved resolved = datasetResolver.resolveActive();
+        var now = java.time.OffsetDateTime.now(java.time.ZoneOffset.ofHours(8));
         return new MvpDtos.Context(datasetResolver.toDto(resolved), FixedPackage.DEFAULT_REFERENCE_SERVICE_DATE,
-                "SELECTABLE_REFERENCE_SERVICE_DATE", "Asia/Shanghai",
+                "NATURAL_DATE", "Asia/Shanghai",
                 new MvpDtos.Capabilities(true, false, false, true), ServiceDateTimes.REPLAY_LABEL,
-                CityPlanner.Request.DEFAULT_TRANSFER_MINUTES);
+                CityPlanner.Request.DEFAULT_TRANSFER_MINUTES, now.toLocalDate(), now,
+                datasetResolver.calendar(resolved.row()).info);
     }
 
     @GetMapping("/stations")

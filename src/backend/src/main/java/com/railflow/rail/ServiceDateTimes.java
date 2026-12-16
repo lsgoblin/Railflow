@@ -12,7 +12,7 @@ import java.time.format.DateTimeFormatter;
 public final class ServiceDateTimes {
 
     private static final ZoneOffset BEIJING_OFFSET = ZoneOffset.ofHours(8);
-    public static final String REPLAY_LABEL = "历史回放 · 参考日期/版本";
+    public static final String REPLAY_LABEL = "时刻表与开行推算 · 非实时";
 
     private ServiceDateTimes() {
     }
