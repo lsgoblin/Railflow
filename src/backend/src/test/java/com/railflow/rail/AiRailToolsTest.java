@@ -119,6 +119,7 @@ class AiRailToolsTest {
         assertEquals(1, segment.boardSequence());
         assertEquals(10, segment.alightSequence());
         verify(geometry).segment(VERSION, G531, DAY.toString(), "VNP", "NKH", "1", "10");
+        assertDenied(() -> turn.railRequestForDispatch(1));
         assertDenied(() -> turn.plan(1));
     }
 
@@ -139,6 +140,45 @@ class AiRailToolsTest {
         assertEquals(first.plan().dateOffsetDays(), second.plan().dateOffsetDays());
         assertEquals(List.of(NO_MATCH, COMPLETE, COMPLETE), second.calls().stream().map(Call::outcome).toList());
         assertDenied(() -> turn.plan(1));
+    }
+
+    @Test
+    void previewsOnlyNextAuthorizedRequestWithoutDispatchOrBudget() {
+        g531();
+        var budget = new ArrayList<Tool>();
+        var turn = turn(() -> {}, budget::add);
+        assertEquals(0, turn.authorizedRailQueryCount());
+        assertDenied(() -> turn.railRequestForDispatch(0));
+        var primary = request(DAY.minusDays(1), BEIJING, NANJING);
+        turn.authorizeRail(primary, ContinueWhen.NO_MATCH,
+                List.of(new Alternative(DEPARTURE, null, null), nextDay(), nextDay()));
+
+        assertEquals(2, turn.authorizedRailQueryCount());
+        assertDenied(() -> turn.railRequestForDispatch(-1));
+        assertDenied(() -> turn.railRequestForDispatch(1));
+        var first = turn.railRequestForDispatch(0);
+        assertEquals(primary, first);
+        assertSame(first, turn.railRequestForDispatch(0));
+        assertThrows(UnsupportedOperationException.class, () -> first.nodes().clear());
+        assertTrue(turn.calls().isEmpty());
+        assertTrue(budget.isEmpty());
+
+        var noMatch = turn.plan(0);
+        assertEquals(NO_MATCH, noMatch.outcome());
+        assertSame(first, noMatch.calls().get(0).planRequest());
+        assertDenied(() -> turn.railRequestForDispatch(0));
+        assertDenied(() -> turn.railRequestForDispatch(2));
+        var alternative = turn.railRequestForDispatch(1);
+        assertEquals(DEPARTURE.plusDays(1).toString(), alternative.departureDate());
+        assertEquals(DAY.toString(), alternative.referenceDate());
+        assertEquals(primary.nodes(), alternative.nodes());
+        assertEquals(List.of(RAIL_PLAN), budget);
+        assertEquals(noMatch.calls(), turn.calls());
+
+        var found = turn.plan(1);
+        assertEquals(COMPLETE, found.outcome());
+        assertSame(alternative, found.calls().get(1).planRequest());
+        assertDenied(() -> turn.railRequestForDispatch(1));
     }
 
     @Test
@@ -195,6 +235,7 @@ class AiRailToolsTest {
         assertNotNull(result.planVersion());
         assertEquals(G531, result.plan().legs().get(0).trains().get(0).trip().tripId());
         assertEquals(List.of(COMPLETE, TIMEOUT), result.calls().stream().map(Call::outcome).toList());
+        assertDenied(() -> turn.railRequestForDispatch(1));
         assertDenied(() -> turn.plan(1));
     }
 
@@ -295,6 +336,8 @@ class AiRailToolsTest {
         assertDenied(() -> greeting.lookup("VNP"));
         turn.authorizeRail(request(DAY, BEIJING, NANJING), null, List.of(nextDay()));
         version.incrementAndGet();
+        assertEquals(ErrorCode.AI_ITINERARY_VERSION_MISMATCH,
+                assertThrows(ApiException.class, () -> turn.railRequestForDispatch(0)).code());
         assertEquals(ErrorCode.AI_ITINERARY_VERSION_MISMATCH,
                 assertThrows(ApiException.class, () -> turn.plan(0)).code());
         assertTrue(turn.calls().isEmpty());
