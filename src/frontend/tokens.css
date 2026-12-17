@@ -8,8 +8,6 @@
 
   /* 基础色 → 语义色 */
   --color-surface: #ffffff;
-  --color-surface-hover: #f2f6fa;
-  --color-surface-pressed: #e8eff7;
   --color-surface-sunken: #f6f8fa;
   --color-map-land: #f1eee5;
   --color-map-control: #fbf9f3;
@@ -23,9 +21,7 @@
   --color-border: #d9e1e8;
   --color-control-border: #7f8f9f;
   --color-success: #176b4b;
-  --color-success-soft: #eaf6f0;
   --color-warning: #935b00;
-  --color-warning-soft: #fff6e5;
   --color-danger: #b42332;
   --color-danger-soft: #fdecee;
   --color-scrim: rgba(23, 33, 43, 0.32);
@@ -41,7 +37,6 @@
   --color-route-alternative-outline: #568b74;
   --color-route-start: #137e4b;
   --color-route-end: #d13e40;
-  --color-route-waypoint: #f2c94c;
   --color-route-waypoint-ink: #5f4b0b;
   --color-route-label: #17212b;
 
@@ -55,10 +50,6 @@
   --line-height-control: 24px;
   --font-size-title: 20px;
   --line-height-title: 28px;
-  --font-size-time: 24px;
-  --line-height-time: 28px;
-  --font-size-price: 18px;
-  --line-height-price: 24px;
   --font-weight-regular: 400;
   --font-weight-strong: 600;
 
@@ -68,14 +59,12 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
-  --space-8: 32px;
 
   /* 圆角 */
   --radius-tag: 4px;
   --radius-control: 8px;
   --radius-popover: 12px;
   --radius-panel: 16px;
-  --radius-pill: 999px;
 
   /* 阴影 */
   --shadow-panel: 0 6px 24px rgba(23, 33, 43, 0.14);
@@ -83,7 +72,6 @@
 
   /* 层级 */
   --z-map: 0;
-  --z-map-overlay: 2;
   --z-map-controls: 10;
   --z-panel: 20;
   --z-popover: 30;
@@ -93,24 +81,17 @@
 
   /* 尺寸 */
   --control-min-size: 44px;
-  --panel-width: 360px;
   --panel-top: 96px;
-  --search-width: 360px;
   --search-height: 56px;
-  --edge-tab-width: 44px;
   --edge-margin: 24px;
-  --topbar-gap: 12px;
-  --top-actions-height: 48px;
 
   /* 动效 */
   --motion-fast: 150ms;
   --motion-panel: 220ms;
-  --motion-state: 160ms;
 }
 
 @media (min-width: 768px) and (max-width: 1199px) {
   :root {
-    --panel-width: 320px;
     --edge-margin: 16px;
   }
 }
@@ -119,6 +100,5 @@
   :root {
     --motion-fast: 0ms;
     --motion-panel: 0ms;
-    --motion-state: 0ms;
   }
 }

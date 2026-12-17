@@ -67,7 +67,7 @@ final class AiAttractionTurnController {
                 || in.targetTrip == null || in.targetTrip < 1 || in.itineraryVersion == null || in.itineraryVersion < 0
                 || in.nodeId != null && in.nodeId < 1 || in.station != null && !"STATION".equals(in.station.kind())
                 || in.selected == null || !validItems(in.selected, in.city)) throw new ApiException(ErrorCode.VALIDATION_FAILED);
-        if (cmd.city() != null && !sameCity(in.city, cmd.city())) return in.ask("请确认要探索哪一次停留。");
+        if (cmd.city() != null && !AmapPlaceSearch.matchesCity(in.city, cmd.city())) return in.ask("请确认要探索哪一次停留。");
         Candidates c = in.current;
         if (c != null && (c.targetTrip != in.targetTrip || c.itineraryVersion != in.itineraryVersion
                 || !Objects.equals(c.nodeId, in.nodeId) || !in.city.equals(c.city)
@@ -93,13 +93,9 @@ final class AiAttractionTurnController {
         return value != null && !value.isBlank() && value.length() <= max;
     }
 
-    private static boolean sameCity(String city, String other) {
-        return city.equals(other) || (city + "市").equals(other) || city.equals(other + "市");
-    }
-
     private static boolean validItems(List<Attraction> items, String city) {
         return items.stream().allMatch(p -> p != null && valid(p.poiId(), 64) && valid(p.name(), 128)
-                && (sameCity(city, p.city()) || sameCity(city, p.district()))
+                && (AmapPlaceSearch.matchesCity(city, p.city()) || AmapPlaceSearch.matchesCity(city, p.district()))
                 && p.longitude() != null && p.latitude() != null);
     }
 

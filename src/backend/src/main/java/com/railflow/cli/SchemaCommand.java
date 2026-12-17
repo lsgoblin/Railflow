@@ -59,51 +59,40 @@ public class SchemaCommand implements ApplicationRunner {
         try (Connection connection = dataSource.getConnection()) {
             int lock = NamedLock.acquire(connection);
             if (lock != 1) {
-                summary.put("result", "FAILED");
-                summary.put("errorCode", CliError.IMPORT_IN_PROGRESS.name());
-                summary.put("message", "另一个导入或迁移进程正持有命名锁");
-                exitCode = CliError.IMPORT_IN_PROGRESS.exitCode();
+                exitCode = CliOutput.failure(summary, CliError.IMPORT_IN_PROGRESS, "另一个导入或迁移进程正持有命名锁");
             } else {
                 try {
-                    ScriptUtils.executeSqlScript(connection,
-                            new ClassPathResource("db/migration/V1__mvp_schema.sql"));
-                    var railwayTables = SchemaGuard.expectedTables();
-                    List<String> violations = SchemaGuard.check(loadTableInfo(connection, railwayTables));
-                    var accountTables = SchemaGuard.accountTables();
-                    var savedTables = SchemaGuard.savedTables();
-                    var supplements = SchemaGuard.supplementTables();
-                    if (violations.isEmpty()) {
+                    record Migration(String script, List<SchemaGuard.TableSpec> tables) {}
+                    var accounts = new Migration("V2__accounts.sql", SchemaGuard.accountTables());
+                    var migrations = List.of(
+                            new Migration("V1__mvp_schema.sql", SchemaGuard.expectedTables()),
+                            accounts,
+                            new Migration("V3__saved_itineraries.sql", SchemaGuard.savedTables()),
+                            new Migration("V4__rail_geometry_supplement.sql", SchemaGuard.supplementTables()));
+                    List<String> violations = List.of();
+                    for (var migration : migrations) {
                         ScriptUtils.executeSqlScript(connection,
-                                new ClassPathResource("db/migration/V2__accounts.sql"));
-                        violations = SchemaGuard.check(loadTableInfo(connection, accountTables), accountTables);
-                        if (violations.isEmpty() && !accountIdIsGenerated(connection)) {
+                                new ClassPathResource("db/migration/" + migration.script()));
+                        var tables = migration.tables();
+                        violations = SchemaGuard.check(loadTableInfo(connection, tables), tables);
+                        if (violations.isEmpty() && migration == accounts && !accountIdIsGenerated(connection)) {
                             violations = List.of("railflow_account.id 必须自动生成");
                         }
-                    }
-                    if (violations.isEmpty()) {
-                        ScriptUtils.executeSqlScript(connection,
-                                new ClassPathResource("db/migration/V3__saved_itineraries.sql"));
-                        violations = SchemaGuard.check(loadTableInfo(connection, savedTables), savedTables);
-                    }
-                    if (violations.isEmpty()) {
-                        ScriptUtils.executeSqlScript(connection,
-                                new ClassPathResource("db/migration/V4__rail_geometry_supplement.sql"));
-                        violations = SchemaGuard.check(loadTableInfo(connection, supplements), supplements);
+                        if (!violations.isEmpty()) {
+                            break;
+                        }
                     }
                     if (!violations.isEmpty()) {
                         log.error("schema structure incompatible with migrations: {}", violations);
-                        summary.put("result", "FAILED");
-                        summary.put("errorCode", CliError.SCHEMA_NOT_READY.name());
-                        summary.put("message", "既有结构与迁移不兼容，未登记迁移成功；未知表已保留");
+                        exitCode = CliOutput.failure(summary, CliError.SCHEMA_NOT_READY, "既有结构与迁移不兼容，未登记迁移成功；未知表已保留");
                         summary.put("violations", summarize(violations));
-                        exitCode = CliError.SCHEMA_NOT_READY.exitCode();
                     } else {
                         registerMigration(connection);
                         Long activePointer = readActivePointer(connection);
                         summary.put("result", "SCHEMA_READY");
                         summary.put("migration", 4);
                         summary.put("database", databaseName(connection));
-                        summary.put("applicationTables", railwayTables.size() + accountTables.size() + savedTables.size() + supplements.size());
+                        summary.put("applicationTables", migrations.stream().mapToInt(m -> m.tables().size()).sum());
                         summary.put("activeDatasetId", activePointer);
                         summary.put("elapsedMs", System.currentTimeMillis() - startedAt);
                         summary.put("message", "迁移已应用（幂等），既有 active 指针保持不变");
@@ -114,16 +103,10 @@ public class SchemaCommand implements ApplicationRunner {
             }
         } catch (SQLException e) {
             log.error("schema command failed: {}", e.getClass().getSimpleName());
-            summary.put("result", "FAILED");
-            summary.put("errorCode", CliError.DATABASE_UNAVAILABLE.name());
-            summary.put("message", "数据库不可用或结构初始化失败");
-            exitCode = CliError.DATABASE_UNAVAILABLE.exitCode();
+            exitCode = CliOutput.failure(summary, CliError.DATABASE_UNAVAILABLE, "数据库不可用或结构初始化失败");
         } catch (RuntimeException e) {
             log.error("schema command failed: {}", e.getClass().getSimpleName());
-            summary.put("result", "FAILED");
-            summary.put("errorCode", CliError.SCHEMA_NOT_READY.name());
-            summary.put("message", "迁移脚本执行失败");
-            exitCode = CliError.SCHEMA_NOT_READY.exitCode();
+            exitCode = CliOutput.failure(summary, CliError.SCHEMA_NOT_READY, "迁移脚本执行失败");
         }
         summary.putIfAbsent("elapsedMs", System.currentTimeMillis() - startedAt);
         CliOutput.emit(objectMapper, summary, exitCode);

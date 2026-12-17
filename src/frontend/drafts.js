@@ -37,15 +37,8 @@ function makeTitle(nodes) {
   return `${nodes[0].cityName} → ${nodes[nodes.length - 1].cityName}`;
 }
 
-function clone(value) {
-  return structuredClone(value);
-}
-
 export function listDrafts() {
-  return readAll()
-    .slice()
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    .map((draft) => clone(draft));
+  return readAll().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
 export function saveDraft(plan) {
@@ -62,14 +55,14 @@ export function saveDraft(plan) {
     updatedAt: now,
     synthetic: true,
     plan: {
-      nodes: clone(plan.nodes ?? []),
+      nodes: structuredClone(plan.nodes ?? []),
       startDate: plan.startDate ?? "",
     },
   };
   const next = [draft, ...existing.filter((item) => item.draftId !== draftId)];
   try {
     writeAll(next.slice(0, 50));
-    return { ok: true, draft: clone(draft) };
+    return { ok: true, draft };
   } catch {
     return { ok: false, error: { code: "UNKNOWN_ERROR", message: "无法写入浏览器本地存储" } };
   }
@@ -77,7 +70,7 @@ export function saveDraft(plan) {
 
 export function getDraft(draftId) {
   const draft = readAll().find((item) => item.draftId === draftId);
-  return draft ? clone(draft) : null;
+  return draft ?? null;
 }
 
 export function removeDraft(draftId) {

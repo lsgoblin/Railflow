@@ -76,6 +76,10 @@ final class AiRailTurnService {
                 scope.primary().datasetVersion(), Set.of(), currentVersion, budget::checkActive,
                 tool -> budget.assertCanDispatch(executing.get().calls().size()));
         executing.set(turn);
+        Runnable beforeDispatch = () -> {
+            checkCurrent.run();
+            budget.beforeModelDispatch(turn.calls().size());
+        };
         var recommendation = new AtomicReference<Recommendation>();
 
         try {
@@ -90,10 +94,7 @@ final class AiRailTurnService {
                                 if (budget.remainingCalls(turn.calls().size()) <= geometryCalls) return 0;
                                 try {
                                     Recommendation choice = recommender.recommend(scope.preference(), candidates,
-                                            budget.deadline(), () -> {
-                                                checkCurrent.run();
-                                                budget.beforeModelDispatch(turn.calls().size());
-                                            }, checkCurrent);
+                                            budget.deadline(), beforeDispatch, checkCurrent);
                                     recommendation.set(choice);
                                     return choice.candidate();
                                 } catch (ApiException ex) {
@@ -104,10 +105,7 @@ final class AiRailTurnService {
             var decision = result.decision();
             if (decision.action() == Action.EXPLAIN && advisor != null && budget.remainingCalls(turn.calls().size()) > 0) {
                 try {
-                    String advice = advisor.action(result.receipt(), budget.deadline(), () -> {
-                        checkCurrent.run();
-                        budget.beforeModelDispatch(turn.calls().size());
-                    }, checkCurrent);
+                    String advice = advisor.action(result.receipt(), budget.deadline(), beforeDispatch, checkCurrent);
                     decision = AiRailDecision.withAdvice(decision, advice);
                 } catch (ApiException ex) {
                     if (!optionalModelFailure(ex)) throw ex;

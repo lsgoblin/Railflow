@@ -23,6 +23,10 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private static ResponseEntity<ErrorBody.Envelope> failure(ErrorCode code) {
+        return ResponseEntity.status(code.httpStatus()).body(ErrorBody.of(code, code.defaultMessage()));
+    }
+
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ErrorBody.Envelope> handleApi(ApiException ex) {
         ErrorCode code = ex.code();
@@ -37,14 +41,12 @@ public class GlobalExceptionHandler {
     })
     public ResponseEntity<ErrorBody.Envelope> handleBadRequest(Exception ex) {
         log.debug("validation failure: {}", ex.getMessage());
-        return ResponseEntity.status(ErrorCode.VALIDATION_FAILED.httpStatus())
-                .body(ErrorBody.of(ErrorCode.VALIDATION_FAILED, ErrorCode.VALIDATION_FAILED.defaultMessage()));
+        return failure(ErrorCode.VALIDATION_FAILED);
     }
 
     @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
     public ResponseEntity<ErrorBody.Envelope> handleNoHandler(Exception ex) {
-        return ResponseEntity.status(ErrorCode.NOT_FOUND.httpStatus())
-                .body(ErrorBody.of(ErrorCode.NOT_FOUND, ErrorCode.NOT_FOUND.defaultMessage()));
+        return failure(ErrorCode.NOT_FOUND);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
@@ -56,14 +58,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ErrorBody.Envelope> handleDataAccess(DataAccessException ex, HttpServletRequest request) {
         log.error("database failure on {}: {}", request.getRequestURI(), ex.getClass().getSimpleName());
-        return ResponseEntity.status(ErrorCode.DATABASE_UNAVAILABLE.httpStatus())
-                .body(ErrorBody.of(ErrorCode.DATABASE_UNAVAILABLE, ErrorCode.DATABASE_UNAVAILABLE.defaultMessage()));
+        return failure(ErrorCode.DATABASE_UNAVAILABLE);
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorBody.Envelope> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error("unexpected failure on {}: {}", request.getRequestURI(), ex.getClass().getName());
-        return ResponseEntity.status(ErrorCode.INTERNAL_ERROR.httpStatus())
-                .body(ErrorBody.of(ErrorCode.INTERNAL_ERROR, ErrorCode.INTERNAL_ERROR.defaultMessage()));
+        return failure(ErrorCode.INTERNAL_ERROR);
     }
 }

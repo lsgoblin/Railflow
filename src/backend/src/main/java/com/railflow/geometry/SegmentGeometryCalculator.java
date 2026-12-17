@@ -84,55 +84,32 @@ public final class SegmentGeometryCalculator {
         }
 
         int n = stops.size();
+        // Keep the two passes independent. A non-finite mileage must not pass either comparison.
         List<List<Candidate>> feasible = new ArrayList<>(n);
-        double[] minForward = new double[n];
-        boolean[] forwardExists = new boolean[n];
+        double min = 0;
         for (int i = 0; i < n; i++) {
-            List<Candidate> current = candidates.get(i);
-            List<Candidate> keep = new ArrayList<>();
-            if (i == 0) {
-                keep.addAll(current);
-            } else if (forwardExists[i - 1]) {
-                double min = minForward[i - 1];
-                for (Candidate candidate : current) {
-                    if (candidate.s() >= min - CHAIN_EPSILON_METERS) {
-                        keep.add(candidate);
-                    }
-                }
-            }
-            if (!keep.isEmpty()) {
-                forwardExists[i] = true;
-                minForward[i] = keep.get(0).s();
-            }
-            feasible.add(keep);
-        }
-
-        double[] maxBackward = new double[n];
-        boolean[] backwardExists = new boolean[n];
-        for (int i = n - 1; i >= 0; i--) {
-            List<Candidate> current = candidates.get(i);
-            List<Candidate> keep = new ArrayList<>();
-            if (i == n - 1) {
-                keep.addAll(current);
-            } else if (backwardExists[i + 1]) {
-                double max = maxBackward[i + 1];
-                for (Candidate candidate : current) {
-                    if (candidate.s() <= max + CHAIN_EPSILON_METERS) {
-                        keep.add(candidate);
-                    }
-                }
-            }
-            if (!keep.isEmpty()) {
-                backwardExists[i] = true;
-                maxBackward[i] = keep.get(keep.size() - 1).s();
-            }
-            feasible.set(i, intersect(feasible.get(i), keep));
-        }
-
-        for (List<Candidate> list : feasible) {
-            if (list.isEmpty()) {
+            double lower = min - CHAIN_EPSILON_METERS;
+            List<Candidate> options = candidates.get(i);
+            var forward = i == 0 ? options : options.stream().filter(c -> c.s() >= lower).toList();
+            if (forward.isEmpty()) {
                 return Result.unavailable("BOUNDARY_UNRESOLVED");
             }
+            min = forward.get(0).s();
+            feasible.add(forward);
+        }
+
+        double max = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            double upper = max + CHAIN_EPSILON_METERS;
+            List<Candidate> options = candidates.get(i);
+            var backward = i == n - 1 ? options : options.stream().filter(c -> c.s() <= upper).toList();
+            var shared = feasible.get(i).stream().filter(c -> backward.stream()
+                    .anyMatch(b -> Math.abs(c.s() - b.s()) <= SAME_POSITION_METERS)).toList();
+            if (shared.isEmpty()) {
+                return Result.unavailable("BOUNDARY_UNRESOLVED");
+            }
+            max = backward.get(backward.size() - 1).s();
+            feasible.set(i, shared);
         }
         if (boardIndex < 0 || boardIndex >= n || alightIndex < 0 || alightIndex >= n) {
             return Result.unavailable("BOUNDARY_UNRESOLVED");
@@ -158,18 +135,12 @@ public final class SegmentGeometryCalculator {
 
     static List<Point> dedupeAdjacent(List<Point> raw) {
         List<Point> points = new ArrayList<>(raw.size());
-        int[] sourceIndex = new int[raw.size()];
-        int kept = 0;
-        for (int i = 0; i < raw.size(); i++) {
-            Point point = raw.get(i);
+        // Keep only original shape points, without synthesising coordinates.
+        for (Point point : raw) {
             if (points.isEmpty() || !sameCoordinate(points.get(points.size() - 1), point)) {
                 points.add(point);
-                sourceIndex[kept] = i;
-                kept++;
             }
         }
-        // sourceIndex keeps the original shape_pt_sequence position of every kept point; the
-        // returned points are always original shape points (no synthesised coordinates).
         return points;
     }
 
@@ -236,16 +207,10 @@ public final class SegmentGeometryCalculator {
                         shape.get(k).lon()));
             }
         }
-        List<Candidate> filtered = new ArrayList<>(candidates.size());
-        for (Candidate candidate : candidates) {
-            if (candidate.distance() <= MAX_DISTANCE_METERS) {
-                filtered.add(candidate);
-            }
-        }
-        filtered.sort((a, b) -> Double.compare(a.s(), b.s()));
-        return dedupeSamePosition(filtered);
+        candidates.removeIf(candidate -> !(candidate.distance() <= MAX_DISTANCE_METERS));
+        candidates.sort(java.util.Comparator.comparingDouble(Candidate::s));
+        return dedupeSamePosition(candidates);
     }
-
     static List<Candidate> dedupeSamePosition(List<Candidate> sorted) {
         List<Candidate> result = new ArrayList<>(sorted.size());
         for (Candidate candidate : sorted) {
@@ -258,19 +223,6 @@ public final class SegmentGeometryCalculator {
                 continue;
             }
             result.add(candidate);
-        }
-        return result;
-    }
-
-    static List<Candidate> intersect(List<Candidate> left, List<Candidate> right) {
-        List<Candidate> result = new ArrayList<>();
-        for (Candidate candidate : left) {
-            for (Candidate other : right) {
-                if (Math.abs(candidate.s() - other.s()) <= SAME_POSITION_METERS) {
-                    result.add(candidate);
-                    break;
-                }
-            }
         }
         return result;
     }

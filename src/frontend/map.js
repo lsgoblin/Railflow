@@ -77,124 +77,23 @@ export function gcj02ToWgs84(lng, lat) {
   return [longitude, latitude];
 }
 
-/* ---------- 覆盖物模型：与具体地图引擎无关 ---------- */
+function normalizePadding(padding) {
+  if (typeof padding === "number") return { top: padding, right: padding, bottom: padding, left: padding };
+  return { top: 60, right: 60, bottom: 60, left: 60, ...(padding ?? {}) };
+}
 
-export function buildOverlayView({ plan, results, dataset, places }) {
-  const nodes = plan?.nodes ?? [];
-  const markers = [];
-  const lines = [];
-  const gaps = [];
-  const resultsItems = results?.items ?? [];
-  const selected = resultsItems.find((item) => item.candidateId === results?.selectedId) ?? null;
-
-  const stationOf = (id) => (id ? places.stationById.get(id) ?? null : null);
-  const coordinateOfNode = (node, role) => {
-    if (role === "start") {
-      const station = stationOf(node.departureStationId);
-      if (station) return station.coordinate;
-    }
-    if (role === "end") {
-      const station = stationOf(node.arrivalStationId);
-      if (station) return station.coordinate;
-    }
-    return node.coordinate ?? null;
-  };
-
-  nodes.forEach((node, index) => {
-    const role = index === 0 ? "start" : index === nodes.length - 1 ? "end" : "middle";
-    const coord = coordinateOfNode(node, role);
-    if (!coord) return;
-    if (role === "start" || role === "end") {
-      const station = role === "start" ? stationOf(node.departureStationId) : stationOf(node.arrivalStationId);
-      markers.push({
-        kind: role,
-        coord,
-        nodeId: node.nodeId,
-        cityName: node.cityName,
-        stationName: station?.name ?? null,
-        pendingStation: !station,
-      });
-      return;
-    }
-    markers.push({
-      kind: "waypoint",
-      coord: node.coordinate ?? coord,
-      nodeId: node.nodeId,
-      cityName: node.cityName,
-      index: index + 1,
-      stayDays: node.stayDays,
-    });
-    const arrival = stationOf(node.arrivalStationId);
-    const departure = stationOf(node.departureStationId);
-    if (arrival) markers.push({ kind: "station", coord: arrival.coordinate, name: arrival.name, nodeId: node.nodeId });
-    if (departure && (!arrival || departure.id !== arrival.id)) {
-      markers.push({ kind: "station", coord: departure.coordinate, name: departure.name, nodeId: node.nodeId });
-    }
-  });
-
-  const seenShapes = new Set();
-  const missingPairs = new Set();
-  if (selected) {
-    (selected.legs ?? []).forEach((leg) => {
-      if (leg.geometryStatus !== "ready") missingPairs.add(`${leg.fromCity}|${leg.toCity}`);
-    });
+function boundsOf(points) {
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const coord of points) {
+    minLng = Math.min(minLng, coord[0]);
+    maxLng = Math.max(maxLng, coord[0]);
+    minLat = Math.min(minLat, coord[1]);
+    maxLat = Math.max(maxLat, coord[1]);
   }
-  if (selected) {
-    (selected.legs ?? []).forEach((leg, index) => {
-      const geometry = leg.geometry;
-      const legSelected = results?.detailsLegId === leg.legId;
-      if (leg.geometryStatus === "ready" && geometry?.points?.length > 1) {
-        const role = legSelected ? "selected" : leg.timeStatus && leg.timeStatus !== "verified" ? "preview" : "current";
-        lines.push({
-          key: leg.legId,
-          candidateId: selected.candidateId,
-          legId: leg.legId,
-          role,
-          points: geometry.points,
-          missing: false,
-          fromNode: nodes[index],
-          toNode: nodes[index + 1],
-        });
-        seenShapes.add(geometry.shapeId ?? leg.legId);
-      } else {
-        const from = nodes[index];
-        const to = nodes[index + 1];
-        const fromCoord = from ? coordinateOfNode(from, "middle") ?? from.coordinate : null;
-        const toCoord = to ? coordinateOfNode(to, "middle") ?? to.coordinate : null;
-        if (fromCoord && toCoord) {
-          gaps.push({
-            key: leg.legId,
-            coord: [(fromCoord[0] + toCoord[0]) / 2, (fromCoord[1] + toCoord[1]) / 2],
-            text: "铁路轨迹暂不可用",
-          });
-        }
-        lines.push({ key: leg.legId, candidateId: selected.candidateId, legId: leg.legId, role: "missing", points: [], missing: true });
-      }
-    });
-  }
-
-  for (const candidate of resultsItems) {
-    if (candidate.candidateId === results?.selectedId) continue;
-    for (const leg of candidate.legs ?? []) {
-      const geometry = leg.geometry;
-      if (leg.geometryStatus !== "ready" || !geometry?.points?.length) continue;
-      if (missingPairs.has(`${leg.fromCity}|${leg.toCity}`)) continue;
-      const shapeKey = geometry.shapeId ?? `${candidate.candidateId}-${leg.legId}`;
-      if (seenShapes.has(shapeKey)) continue;
-      seenShapes.add(shapeKey);
-      lines.push({ key: `${candidate.candidateId}-${leg.legId}`, candidateId: candidate.candidateId, legId: leg.legId, role: "alt", points: geometry.points, missing: false });
-    }
-  }
-
-  return {
-    synthetic: Boolean(dataset?.synthetic ?? true),
-    datasetVersion: dataset?.version ?? null,
-    markers,
-    lines,
-    gaps,
-    selectedCandidateId: selected?.candidateId ?? null,
-    nodeCount: nodes.length,
-  };
+  return { minLng, maxLng, minLat, maxLat };
 }
 
 function flattenBounds(view) {
@@ -506,11 +405,6 @@ function createOfflineAdapter({ container, callbacks }) {
     y: (anchor?.y ?? height / 2) - (lat - center[1]) * scale,
   });
 
-  function normalizePadding(padding) {
-    if (typeof padding === "number") return { top: padding, right: padding, bottom: padding, left: padding };
-    return { top: 60, right: 60, bottom: 60, left: 60, ...(padding ?? {}) };
-  }
-
   function redraw() {
     if (!svg) return;
     if (!lastView) {
@@ -526,16 +420,7 @@ function createOfflineAdapter({ container, callbacks }) {
       fitChina(pad);
       return;
     }
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    for (const coord of points) {
-      minLng = Math.min(minLng, coord[0]);
-      maxLng = Math.max(maxLng, coord[0]);
-      minLat = Math.min(minLat, coord[1]);
-      maxLat = Math.max(maxLat, coord[1]);
-    }
+    const { minLng, maxLng, minLat, maxLat } = boundsOf(points);
     const sightseeing = lastView?.attractions?.some(pin => pin.coord === points[0]);
     const spanLng = Math.max(sightseeing ? 0.025 : 0.4, maxLng - minLng);
     const spanLat = Math.max(sightseeing ? 0.025 : 0.4, maxLat - minLat);
@@ -673,11 +558,9 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
   let width = 0;
   let height = 0;
   let scaleControl = null;
-  let fitOverlay = null;
   let mapReady = false;
   let pendingFit = null;
   let readyTimer = 0;
-  let adapterRef = null;
   let syncView = null;
   const pendingHotspots = new Set();
 
@@ -696,19 +579,10 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
 
   function flushPendingFit() {
     if (pendingFit === null) return;
-    if (!adapterRef) {
-      window.setTimeout(flushPendingFit, 100);
-      return;
-    }
     const { padding, points } = pendingFit;
     pendingFit = null;
     if (!points || lastView?.place?.coord === points[0] ||
-      lastView?.attractions?.some(pin => pin.coord === points[0])) adapterRef.fit(padding, points);
-  }
-
-  function normalizePadding(padding) {
-    if (typeof padding === "number") return { top: padding, right: padding, bottom: padding, left: padding };
-    return { top: 60, right: 60, bottom: 60, left: 60, ...(padding ?? {}) };
+      lastView?.attractions?.some(pin => pin.coord === points[0])) adapter.fit(padding, points);
   }
 
   function project(lng, lat) {
@@ -748,21 +622,7 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
     syncView?.();
   }
 
-  function boundsOf(points) {
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    for (const coord of points) {
-      minLng = Math.min(minLng, coord[0]);
-      maxLng = Math.max(maxLng, coord[0]);
-      minLat = Math.min(minLat, coord[1]);
-      maxLat = Math.max(maxLat, coord[1]);
-    }
-    return { minLng, maxLng, minLat, maxLat };
-  }
-
-  return (adapterRef = {
+  const adapter = {
     name: "amap",
     async mount() {
       if (simulateFailure?.failNext) {
@@ -876,15 +736,14 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       window.clearTimeout(readyTimer);
       syncView = null;
       overlay?.remove();
-      fitOverlay?.setMap?.(null);
-      fitOverlay = null;
       if (scaleControl) map?.removeControl?.(scaleControl);
       map?.destroy?.();
       map = null;
       svg = null;
       overlay = null;
     },
-  });
+  };
+  return adapter;
 }
 
 /* ---------- 控制器：选择适配器、共用渲染与降级 ---------- */

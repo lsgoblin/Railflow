@@ -43,6 +43,19 @@ public record ImportSummary(
                 anomalyCount);
     }
 
+    static List<Map<String, Object>> fileCountMap(List<FileCount> counts) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (FileCount count : counts) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("fileName", count.fileName());
+            entry.put("sourceRows", count.sourceRows());
+            entry.put("importedRows", count.importedRows());
+            entry.put("sha256", count.sha256());
+            list.add(entry);
+        }
+        return list;
+    }
+
     public Map<String, Object> toJsonMap() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("result", result);
@@ -52,16 +65,7 @@ public record ImportSummary(
         map.put("sha256", sha256);
         map.put("elapsedMs", elapsedMs);
         if (!files.isEmpty()) {
-            List<Map<String, Object>> fileList = new ArrayList<>();
-            for (FileCount file : files) {
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("fileName", file.fileName());
-                entry.put("sourceRows", file.sourceRows());
-                entry.put("importedRows", file.importedRows());
-                entry.put("sha256", file.sha256());
-                fileList.add(entry);
-            }
-            map.put("files", fileList);
+            map.put("files", fileCountMap(files));
         }
         if (!tables.isEmpty()) {
             map.put("tables", tables);

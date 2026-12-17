@@ -226,6 +226,15 @@ export function createApi({ live = false } = {}) {
 
   /* ---------- MVP 只读接口 ---------- */
 
+  function railFixture(data) {
+    return { ok: true, data: { datasetVersion: FIXTURE_CONTEXT.dataset.version, ...data } };
+  }
+
+  function railQuery(path, datasetVersion, params, signal) {
+    const query = new URLSearchParams({ datasetVersion: datasetVersion ?? "", ...params });
+    return request(`/api/rail/${path}?${query}`, { signal });
+  }
+
   async function loadContext() {
     if (synthetic) {
       await sleep(80);
@@ -244,52 +253,40 @@ export function createApi({ live = false } = {}) {
         (station) => !needle || station.stopName.toLowerCase().includes(needle)
           || station.stopId.toLowerCase().includes(needle)
       );
-      return {
-        ok: true,
-        data: {
-          datasetVersion: FIXTURE_CONTEXT.dataset.version,
-          items: deepClone(items),
-          total: items.length,
-          offset,
-          limit,
-          hasMore: false,
-        },
-      };
+      return railFixture({
+        items: deepClone(items),
+        total: items.length,
+        offset,
+        limit,
+        hasMore: false,
+      });
     }
-    const params = new URLSearchParams({
-      datasetVersion: datasetVersion ?? "",
+    return railQuery("stations", datasetVersion, {
       q: q ?? "",
       offset: String(offset),
       limit: String(limit),
     });
-    return request(`/api/rail/stations?${params.toString()}`);
   }
 
   async function searchTrips({ datasetVersion, fromStopId, toStopId, referenceServiceDate }) {
     if (synthetic) {
       await sleep(200);
       const match = fromStopId === "NKH" && toStopId === "AOH";
-      return {
-        ok: true,
-        data: {
-          datasetVersion: FIXTURE_CONTEXT.dataset.version,
-          referenceServiceDate,
-          fromStopId,
-          toStopId,
-          items: match ? [deepClone(FIXTURE_TRIP)] : [],
-          total: match ? 1 : 0,
-          emptyReason: match ? null : "NO_DIRECT_TRIP",
-          replayLabel: FIXTURE_CONTEXT.replayLabel,
-        },
-      };
+      return railFixture({
+        referenceServiceDate,
+        fromStopId,
+        toStopId,
+        items: match ? [deepClone(FIXTURE_TRIP)] : [],
+        total: match ? 1 : 0,
+        emptyReason: match ? null : "NO_DIRECT_TRIP",
+        replayLabel: FIXTURE_CONTEXT.replayLabel,
+      });
     }
-    const params = new URLSearchParams({
-      datasetVersion: datasetVersion ?? "",
+    return railQuery("trips", datasetVersion, {
       fromStopId: fromStopId ?? "",
       toStopId: toStopId ?? "",
       referenceServiceDate: referenceServiceDate ?? "",
     });
-    return request(`/api/rail/trips?${params.toString()}`);
   }
 
   async function loadTripStops({ datasetVersion, tripId, referenceServiceDate }) {
@@ -298,24 +295,18 @@ export function createApi({ live = false } = {}) {
       if (tripId !== FIXTURE_TRIP.tripId) {
         return { ok: false, error: normalizeError({ code: "TRIP_NOT_FOUND" }) };
       }
-      return {
-        ok: true,
-        data: {
-          datasetVersion: FIXTURE_CONTEXT.dataset.version,
-          referenceServiceDate,
-          tripId,
-          trainName: FIXTURE_TRIP.trainName,
-          serviceId: FIXTURE_TRIP.serviceId,
-          shapeId: FIXTURE_TRIP.shapeId,
-          stops: deepClone(FIXTURE_STOPS),
-        },
-      };
+      return railFixture({
+        referenceServiceDate,
+        tripId,
+        trainName: FIXTURE_TRIP.trainName,
+        serviceId: FIXTURE_TRIP.serviceId,
+        shapeId: FIXTURE_TRIP.shapeId,
+        stops: deepClone(FIXTURE_STOPS),
+      });
     }
-    const params = new URLSearchParams({
-      datasetVersion: datasetVersion ?? "",
+    return railQuery(`trips/${encodeURIComponent(tripId)}/stops`, datasetVersion, {
       referenceServiceDate: referenceServiceDate ?? "",
     });
-    return request(`/api/rail/trips/${encodeURIComponent(tripId)}/stops?${params.toString()}`);
   }
 
   async function loadGeometry({
@@ -323,43 +314,37 @@ export function createApi({ live = false } = {}) {
   }, signal) {
     if (synthetic) {
       await sleep(180);
-      return {
-        ok: true,
-        data: {
-          datasetVersion: FIXTURE_CONTEXT.dataset.version,
-          referenceServiceDate,
-          tripId,
-          shapeId: FIXTURE_TRIP.shapeId,
-          fromStopId,
-          toStopId,
-          boardSequence,
-          alightSequence,
-          coordinateSystem: "WGS84",
-          status: "READY",
-          reason: null,
-          points: [
-            [118.793052, 31.970797],
-            [119.4, 31.8],
-            [120.3, 31.5],
-            [121.3201, 31.1945],
-          ],
-          accuracy: "APPROXIMATE",
-          method: "ORDERED_PROJECTION_200M_V1",
-          fromDistanceMeters: 61.1,
-          toDistanceMeters: 112.7,
-          source: "开发夹具（?dev=1），不是真实轨迹",
-        },
-      };
+      return railFixture({
+        referenceServiceDate,
+        tripId,
+        shapeId: FIXTURE_TRIP.shapeId,
+        fromStopId,
+        toStopId,
+        boardSequence,
+        alightSequence,
+        coordinateSystem: "WGS84",
+        status: "READY",
+        reason: null,
+        points: [
+          [118.793052, 31.970797],
+          [119.4, 31.8],
+          [120.3, 31.5],
+          [121.3201, 31.1945],
+        ],
+        accuracy: "APPROXIMATE",
+        method: "ORDERED_PROJECTION_200M_V1",
+        fromDistanceMeters: 61.1,
+        toDistanceMeters: 112.7,
+        source: "开发夹具（?dev=1），不是真实轨迹",
+      });
     }
-    const params = new URLSearchParams({
-      datasetVersion: datasetVersion ?? "",
+    return railQuery(`trips/${encodeURIComponent(tripId)}/geometry`, datasetVersion, {
       referenceServiceDate: referenceServiceDate ?? "",
       fromStopId: fromStopId ?? "",
       toStopId: toStopId ?? "",
       boardSequence: String(boardSequence),
       alightSequence: String(alightSequence),
-    });
-    return request(`/api/rail/trips/${encodeURIComponent(tripId)}/geometry?${params.toString()}`, { signal });
+    }, signal);
   }
 
   /* ---------- 旧多城市/规划/AI 适配器（后置功能，页面不再挂载） ---------- */

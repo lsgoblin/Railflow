@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>前端兼容性检查</title>
+<div id="modal-root"></div><output>检查中</output>
+<script type="module">
+import { createButton, openModal } from "../ui.js";
+import { createApi } from "../api.js";
+import { clearDrafts, getDraft, listDrafts, removeDraft, saveDraft } from "../drafts.js";
+import { createAccountRecovery } from "../account-recovery.js";
+
+const output = document.querySelector("output");
+function check(ok, message) {
+  if (!ok) throw Error(message);
+}
+
+try {
+  const trigger = createButton({ label: "预览", attrs: { "data-comparison-focus": "preview" } });
+  document.body.append(trigger);
+  trigger.focus();
+  const { modal } = openModal({ title: "选择车站", actions: [{ label: "确定" }] });
+  const close = modal.querySelector(".icon-button");
+  check(document.activeElement === close && close.title === "关闭", "模态框初始焦点");
+  close.click();
+  check(!modal.isConnected && document.activeElement === trigger, "关闭并恢复焦点");
+  const disabled = createButton({ label: "比较", disabled: true });
+  check(disabled.disabled && disabled.getAttribute("aria-disabled") === "true", "禁用比较");
+  const storage = new Map();
+  Object.defineProperty(window, "localStorage", { value: {
+    setItem: (key, value) => storage.set(key, value),
+    getItem: key => storage.get(key),
+    removeItem: key => storage.delete(key),
+  } });
+  const plan = { nodes: [{ cityName: "南京" }, { cityName: "上海" }] };
+  const { draft } = saveDraft(plan);
+  plan.nodes[0].cityName = "北京";
+  draft.plan.nodes.length = 0;
+  check(getDraft(draft.draftId).plan.nodes[0].cityName === "南京", "草稿快照");
+  check(removeDraft(draft.draftId).ok && !listDrafts().length, "删除草稿");
+  saveDraft(plan);
+  check(clearDrafts().ok && !listDrafts().length, "清空草稿");
+
+  let url;
+  window.fetch = async path => {
+    url = new URL(path, location.href);
+    return Response.json({});
+  };
+  history.replaceState(null, "", "?dev=1");
+  const api = createApi();
+  const live = createApi({ live: true });
+  check(api.synthetic && !live.synthetic, "显式模式");
+  const pair = { fromStopId: "NKH", toStopId: "AOH", referenceServiceDate: "2026-11-16" };
+  const { data } = await api.searchTrips(pair);
+  const trip = data.items[0];
+  check(data.datasetVersion === "dev-fixture" && trip.tripId, "夹具车次");
+  check((await api.searchStations({ q: "nkh" })).data.total === 1, "夹具车站");
+  check((await api.loadTripStops(trip)).data.stops.length === 3, "夹具经停");
+  check((await api.loadTripStops({ tripId: "?" })).error.code === "TRIP_NOT_FOUND", "未知车次");
+  check((await api.loadGeometry(trip)).data.points.length === 4, "夹具轨迹");
+  api.setScenario("error");
+  check((await api.queryPlans({ plan })).error.code === "HISTORICAL_DATA_UNAVAILABLE", "错误场景");
+  check(!url, "夹具不发网络请求");
+
+  await live.searchStations({});
+  check(url.search === "?datasetVersion=&q=&offset=0&limit=20", "查询默认值");
+  await live.searchTrips(pair);
+  check(url.searchParams.get("toStopId") === "AOH", "到站");
+  await live.loadTripStops({ tripId: "a/b" });
+  check(url.pathname.endsWith("/a%2Fb/stops"), "车次转义");
+  const result = await live.loadGeometry({ ...pair, ...trip }, AbortSignal.abort());
+  check(url.searchParams.get("boardSequence") === "1" && result.error.code === "REQUEST_TIMEOUT", "轨迹取消");
+
+  let owner, cancelled;
+  const account = createAccountRecovery({ expired() {} });
+  const action = {
+    snapshot: "a", currentSnapshot: () => "a",
+    send: async (_, id) => id, complete: id => { owner = id; },
+    cancel: () => { cancelled = true; },
+  };
+  await account.run(action);
+  await account.signedIn({ id: "1" });
+  check(owner === "1", "登录后续办");
+  account.expire();
+  await account.run(action);
+  await account.signedIn({ id: "2" });
+  check(cancelled && owner === "1", "换账号隔离");
+  output.textContent = "PASS · 草稿、铁路查询、夹具、登录续办与账号隔离";
+} catch (error) {
+  output.textContent = "FAIL · " + error.stack;
+  throw error;
+}
+</script>

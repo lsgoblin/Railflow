@@ -302,19 +302,10 @@ public final class SchemaGuard {
 
     private static void checkIndexes(TableSpec spec, TableInfo info, List<String> violations) {
         for (IndexSpec required : spec.indexes()) {
-            boolean found = false;
-            for (IndexInfo index : info.indexes()) {
-                if (index.unique() != required.unique()) {
-                    continue;
-                }
-                if (index.columns().size() < required.columns().size()) {
-                    continue;
-                }
-                if (index.columns().subList(0, required.columns().size()).equals(required.columns())) {
-                    found = true;
-                    break;
-                }
-            }
+            int length = required.columns().size();
+            boolean found = info.indexes().stream().anyMatch(index -> index.unique() == required.unique()
+                    && index.columns().size() >= length
+                    && index.columns().subList(0, length).equals(required.columns()));
             if (!found) {
                 violations.add("表 " + spec.table() + " 缺少"
                         + (required.unique() ? "唯一索引/约束" : "索引") + " ("
@@ -463,12 +454,9 @@ public final class SchemaGuard {
 
     private static String renderClause(CheckSpec check) {
         if (check.allowedValues() != null) {
-            StringBuilder values = new StringBuilder();
+            var values = new java.util.StringJoiner(",");
             for (String value : check.allowedValues()) {
-                if (values.length() > 0) {
-                    values.append(',');
-                }
-                values.append("_utf8mb4'").append(value).append('\'');
+                values.add("_utf8mb4'" + value + "'");
             }
             return "(`status` in (" + values + "))";
         }

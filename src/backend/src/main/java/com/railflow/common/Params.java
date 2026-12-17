@@ -16,11 +16,22 @@ public final class Params {
         return value == null ? null : OUTER_WHITESPACE.matcher(value).replaceAll("");
     }
 
-    public static String requireText(String value, String name, int maxLength) {
-        if (value == null || value.trim().isEmpty()) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "缺少参数 " + name);
+    private static String required(String value, String name) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.isEmpty()) throw new ApiException(ErrorCode.VALIDATION_FAILED, "缺少参数 " + name);
+        return trimmed;
+    }
+
+    private static int requiredInteger(String value, String name) {
+        try {
+            return Integer.parseInt(required(value, name));
+        } catch (NumberFormatException e) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 不是整数");
         }
-        String trimmed = value.trim();
+    }
+
+    public static String requireText(String value, String name, int maxLength) {
+        String trimmed = required(value, name);
         if (trimmed.length() > maxLength) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 超长");
         }
@@ -28,11 +39,8 @@ public final class Params {
     }
 
     public static LocalDate requireIsoDate(String value, String name) {
-        if (value == null || value.trim().isEmpty()) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "缺少参数 " + name);
-        }
         try {
-            return LocalDate.parse(value.trim());
+            return LocalDate.parse(required(value, name));
         } catch (DateTimeParseException e) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 不是 ISO 日期");
         }
@@ -42,12 +50,7 @@ public final class Params {
         if (value == null || value.trim().isEmpty()) {
             return defaultValue;
         }
-        int parsed;
-        try {
-            parsed = Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 不是整数");
-        }
+        int parsed = requiredInteger(value, name);
         if (parsed < min || parsed > max) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 超出范围 " + min + "-" + max);
         }
@@ -55,15 +58,7 @@ public final class Params {
     }
 
     public static int requiredPositiveInt(String value, String name) {
-        if (value == null || value.trim().isEmpty()) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "缺少参数 " + name);
-        }
-        int parsed;
-        try {
-            parsed = Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 不是整数");
-        }
+        int parsed = requiredInteger(value, name);
         if (parsed <= 0) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "参数 " + name + " 必须为正整数");
         }

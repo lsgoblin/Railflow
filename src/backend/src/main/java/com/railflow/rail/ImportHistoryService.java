@@ -42,9 +42,10 @@ public class ImportHistoryService {
         long total = datasetMapper.countRuns(datasetId);
         List<MvpDtos.ImportRun> items = new ArrayList<>(rows.size());
         for (ImportRunRow row : rows) {
+            JsonNode report = readReport(row.reportJson);
             items.add(new MvpDtos.ImportRun(row.id, row.status, utc(row.startedAt), utc(row.finishedAt),
-                    row.elapsedMs, row.errorCode, message(row.status, row.errorCode), fileCounts(row.reportJson),
-                    warnings(row.reportJson)));
+                    row.elapsedMs, row.errorCode, message(row.status, row.errorCode), fileCounts(report.path("files")),
+                    warnings(report.path("warnings"))));
         }
         return new MvpDtos.ImportPage(resolved.row().versionName, items, total, offset, limit,
                 (long) offset + items.size() < total);
@@ -55,17 +56,11 @@ public class ImportHistoryService {
     }
 
     private static String message(String status, String errorCode) {
-        if ("SUCCEEDED".equals(status)) {
-            return "导入成功并已激活";
-        }
-        if ("NOOP".equals(status)) {
-            return "同版本已激活，未重复写入数据";
-        }
-        if ("INTERRUPTED".equals(status)) {
-            return "导入被中断，未激活";
-        }
-        if ("FAILED".equals(status)) {
-            return switch (errorCode == null ? "" : errorCode) {
+        return switch (status == null ? "" : status) {
+            case "SUCCEEDED" -> "导入成功并已激活";
+            case "NOOP" -> "同版本已激活，未重复写入数据";
+            case "INTERRUPTED" -> "导入被中断，未激活";
+            case "FAILED" -> switch (errorCode == null ? "" : errorCode) {
                 case "PACKAGE_HASH_MISMATCH" -> "导入包哈希与固定包不一致";
                 case "PACKAGE_CONTENT_INVALID" -> "导入包内容校验失败";
                 case "SCHEMA_NOT_READY" -> "数据库结构未初始化";
@@ -74,28 +69,31 @@ public class ImportHistoryService {
                 case "DATABASE_UNAVAILABLE" -> "数据库暂不可用";
                 default -> "导入失败";
             };
-        }
-        return "导入进行中";
+            default -> "导入进行中";
+        };
     }
 
-    private Map<String, Object> fileCounts(String reportJson) {
-        Map<String, Object> counts = new LinkedHashMap<>();
-        if (reportJson == null || reportJson.isBlank()) {
-            return counts;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(reportJson);
-            JsonNode files = root.get("files");
-            if (files != null && files.isArray()) {
-                for (JsonNode file : files) {
-                    Map<String, Object> entry = new LinkedHashMap<>();
-                    entry.put("sourceRows", file.path("sourceRows").asLong());
-                    entry.put("importedRows", file.path("importedRows").asLong());
-                    counts.put(file.path("fileName").asText(), entry);
-                }
+    private JsonNode readReport(String json) {
+        if (json != null && !json.isBlank()) {
+            try {
+                return objectMapper.readTree(json);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                log.warn("unparseable import report for API response");
+                log.warn("unparseable import report warnings for API response");
             }
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            log.warn("unparseable import report for API response");
+        }
+        return objectMapper.getNodeFactory().missingNode();
+    }
+
+    private Map<String, Object> fileCounts(JsonNode files) {
+        Map<String, Object> counts = new LinkedHashMap<>();
+        if (files.isArray()) {
+            for (JsonNode file : files) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("sourceRows", file.path("sourceRows").asLong());
+                entry.put("importedRows", file.path("importedRows").asLong());
+                counts.put(file.path("fileName").asText(), entry);
+            }
         }
         return counts;
     }
@@ -105,24 +103,14 @@ public class ImportHistoryService {
      * without a warnings field (historical runs) return an empty array; an empty array must not be
      * read as "the times are correct".
      */
-    private List<String> warnings(String reportJson) {
-        if (reportJson == null || reportJson.isBlank()) {
+    private List<String> warnings(JsonNode warnings) {
+        if (!warnings.isArray()) {
             return List.of();
         }
-        try {
-            JsonNode root = objectMapper.readTree(reportJson);
-            JsonNode warnings = root.get("warnings");
-            if (warnings == null || !warnings.isArray()) {
-                return List.of();
-            }
-            List<String> list = new ArrayList<>(warnings.size());
-            for (JsonNode node : warnings) {
-                list.add(node.asText());
-            }
-            return list;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            log.warn("unparseable import report warnings for API response");
-            return List.of();
+        List<String> list = new ArrayList<>(warnings.size());
+        for (JsonNode node : warnings) {
+            list.add(node.asText());
         }
+        return list;
     }
 }

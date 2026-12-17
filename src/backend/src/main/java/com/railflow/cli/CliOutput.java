@@ -1,6 +1,7 @@
 package com.railflow.cli;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.railflow.importer.CliError;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +12,13 @@ public final class CliOutput {
     private static final Logger log = LoggerFactory.getLogger(CliOutput.class);
 
     private CliOutput() {
+    }
+
+    static int failure(Map<String, Object> summary, CliError error, String message) {
+        summary.put("result", "FAILED");
+        summary.put("errorCode", error.name());
+        summary.put("message", message);
+        return error.exitCode();
     }
 
     public static void emit(ObjectMapper mapper, Map<String, Object> summary, int exitCode) {

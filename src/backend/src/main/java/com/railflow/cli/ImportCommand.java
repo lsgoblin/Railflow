@@ -60,18 +60,12 @@ public class ImportCommand implements ApplicationRunner {
             exitCode = 0;
         } catch (ImportFailure failure) {
             log.error("import failed: {} {}", failure.error().name(), failure.getMessage());
-            summary.put("result", "FAILED");
-            summary.put("errorCode", failure.error().name());
-            summary.put("message", failure.getMessage());
+            exitCode = CliOutput.failure(summary, failure.error(), failure.getMessage());
             summary.put("elapsedMs", System.currentTimeMillis() - startedAt);
-            exitCode = failure.error().exitCode();
         } catch (RuntimeException e) {
             log.error("import failed unexpectedly: {}", e.getClass().getName());
-            summary.put("result", "FAILED");
-            summary.put("errorCode", CliError.IMPORT_FAILED.name());
-            summary.put("message", "导入过程出现未预期故障");
+            exitCode = CliOutput.failure(summary, CliError.IMPORT_FAILED, "导入过程出现未预期故障");
             summary.put("elapsedMs", System.currentTimeMillis() - startedAt);
-            exitCode = CliError.IMPORT_FAILED.exitCode();
         }
         CliOutput.emit(objectMapper, summary, exitCode);
     }

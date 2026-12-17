@@ -62,10 +62,6 @@ public class TripService {
         var calendar = datasetResolver.calendar(resolved.row());
         List<TripPairRow> pairs = tripMapper.findSegmentPairs(datasetId, fromStopId, toStopId);
         String versionName = resolved.row().versionName;
-        if (pairs.isEmpty()) {
-            return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, List.of(), 0,
-                    NO_DIRECT_TRIP, ServiceDateTimes.REPLAY_LABEL);
-        }
         List<MvpDtos.TripSummary> items = new ArrayList<>();
         for (TripPairRow pair : pairs) {
             String source = calendar.source(pair.serviceId, referenceDate);
@@ -74,13 +70,13 @@ public class TripService {
             }
             items.add(summary(pair, referenceDate, source));
         }
+        String reason = null;
         if (items.isEmpty()) {
-            return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, List.of(), 0,
-                    referenceDate.isAfter(calendar.info.reliableEnd()) ? "NO_SIMULATION" : NO_SERVICE_ON_DATE,
-                    ServiceDateTimes.REPLAY_LABEL);
+            reason = pairs.isEmpty() ? NO_DIRECT_TRIP
+                    : referenceDate.isAfter(calendar.info.reliableEnd()) ? "NO_SIMULATION" : NO_SERVICE_ON_DATE;
         }
-        return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId, items,
-                items.size(), null, ServiceDateTimes.REPLAY_LABEL);
+        return new MvpDtos.TripSearch(versionName, referenceDate.toString(), fromStopId, toStopId,
+                items.isEmpty() ? List.of() : items, items.size(), reason, ServiceDateTimes.REPLAY_LABEL);
     }
 
     public MvpDtos.TripStops stops(String datasetVersion, String tripIdRaw, String referenceServiceDateRaw) {
@@ -126,19 +122,10 @@ public class TripService {
     }
 
     private MvpDtos.TripSummary summary(TripPairRow pair, LocalDate referenceDate, String source) {
-        MvpDtos.StopTime from = new MvpDtos.StopTime(pair.boardStopId, pair.boardStopName, pair.boardSequence,
-                pair.boardArrivalTime, pair.boardDepartureTime, pair.boardArrivalSeconds, pair.boardDepartureSeconds,
-                ServiceDateTimes.dateTime(referenceDate, pair.boardArrivalSeconds),
-                ServiceDateTimes.dateTime(referenceDate, pair.boardDepartureSeconds),
-                ServiceDateTimes.dayOffset(pair.boardArrivalSeconds),
-                ServiceDateTimes.dayOffset(pair.boardDepartureSeconds));
-        MvpDtos.StopTime to = new MvpDtos.StopTime(pair.alightStopId, pair.alightStopName, pair.alightSequence,
-                pair.alightArrivalTime, pair.alightDepartureTime, pair.alightArrivalSeconds,
-                pair.alightDepartureSeconds,
-                ServiceDateTimes.dateTime(referenceDate, pair.alightArrivalSeconds),
-                ServiceDateTimes.dateTime(referenceDate, pair.alightDepartureSeconds),
-                ServiceDateTimes.dayOffset(pair.alightArrivalSeconds),
-                ServiceDateTimes.dayOffset(pair.alightDepartureSeconds));
+        var from = stopTime(referenceDate, pair.boardStopId, pair.boardStopName, pair.boardSequence,
+                pair.boardArrivalTime, pair.boardDepartureTime, pair.boardArrivalSeconds, pair.boardDepartureSeconds);
+        var to = stopTime(referenceDate, pair.alightStopId, pair.alightStopName, pair.alightSequence,
+                pair.alightArrivalTime, pair.alightDepartureTime, pair.alightArrivalSeconds, pair.alightDepartureSeconds);
         String segmentId = pair.tripId + ":" + pair.boardSequence + ":" + pair.alightSequence;
         return new MvpDtos.TripSummary(segmentId, pair.tripId,
                 trainName(pair.tripShortName, pair.routeShortName, pair.tripId), pair.serviceId, pair.shapeId,
@@ -146,11 +133,14 @@ public class TripService {
     }
 
     public static MvpDtos.StopTime stopTime(LocalDate referenceDate, StopTimeRow row) {
-        return new MvpDtos.StopTime(row.stopId, row.stopName, row.stopSequence, row.arrivalTime, row.departureTime,
-                row.arrivalSeconds, row.departureSeconds,
-                ServiceDateTimes.dateTime(referenceDate, row.arrivalSeconds),
-                ServiceDateTimes.dateTime(referenceDate, row.departureSeconds),
-                ServiceDateTimes.dayOffset(row.arrivalSeconds),
-                ServiceDateTimes.dayOffset(row.departureSeconds));
+        return stopTime(referenceDate, row.stopId, row.stopName, row.stopSequence, row.arrivalTime, row.departureTime,
+                row.arrivalSeconds, row.departureSeconds);
+    }
+
+    private static MvpDtos.StopTime stopTime(LocalDate date, String id, String name, int sequence,
+                                             String arrival, String departure, int arrivalSeconds, int departureSeconds) {
+        return new MvpDtos.StopTime(id, name, sequence, arrival, departure, arrivalSeconds, departureSeconds,
+                ServiceDateTimes.dateTime(date, arrivalSeconds), ServiceDateTimes.dateTime(date, departureSeconds),
+                ServiceDateTimes.dayOffset(arrivalSeconds), ServiceDateTimes.dayOffset(departureSeconds));
     }
 }

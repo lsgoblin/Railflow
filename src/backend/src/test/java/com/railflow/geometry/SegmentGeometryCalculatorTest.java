@@ -19,6 +19,14 @@ import org.junit.jupiter.api.Test;
 class SegmentGeometryCalculatorTest {
 
     @Test
+    void nonFiniteMileageCannotResolveAnOtherwiseOrderedSegment() {
+        var shape = List.of(metres(0, 0), new Point(Double.NaN, 120), metres(1000, 0), metres(3000, 0));
+        var stops = List.of(metres(1500, 0), metres(2500, 0));
+        var result = new SegmentGeometryCalculator().compute(shape, stops, 0, 1);
+        assertEquals("BOUNDARY_UNRESOLVED", result.reason());
+    }
+
+    @Test
     void explicitMileageResolvesRepeatedStationOnlyWhenOnTrackAndNearStation() {
         var calculator = new SegmentGeometryCalculator();
         var shape = List.of(metres(0, 0), metres(1000, 0), metres(0, 0), metres(0, 1000));

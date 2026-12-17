@@ -248,15 +248,11 @@ public class AiIntentService {
     }
 
     String question(JsonNode input) {
-        try {
-            JsonNode data = responseContent(requestModel(QUESTION_PROMPT, input, null, () -> {}, null));
-            if (data == null || !data.isObject() || data.size() != 1) throw invalid();
-            String reply = text(data, "reply", 240, false);
-            if (reply == null) throw invalid();
-            return reply;
-        } catch (IOException ex) {
-            throw invalid();
-        }
+        JsonNode data = responseContent(requestModel(QUESTION_PROMPT, input, null, () -> {}, null));
+        if (data == null || !data.isObject() || data.size() != 1) throw invalid();
+        String reply = text(data, "reply", 240, false);
+        if (reply == null) throw invalid();
+        return reply;
     }
 
     String adviseRail(Receipt receipt, Instant deadline, Runnable beforeDispatch, Runnable checkActive) {
@@ -267,12 +263,8 @@ public class AiIntentService {
         facts.put("datasetVersion", receipt.datasetVersion());
         facts.put("failedLeg", receipt.failedLeg());
         facts.put("matchedLegCount", receipt.plan() == null ? 0 : receipt.plan().legs().size());
-        try {
-            return AiRailAdvice.action(responseContent(requestModel(AiRailAdvice.PROMPT, facts, deadline,
-                    beforeDispatch, checkActive)));
-        } catch (IOException ex) {
-            throw invalid();
-        }
+        return AiRailAdvice.action(responseContent(requestModel(AiRailAdvice.PROMPT, facts, deadline,
+                beforeDispatch, checkActive)));
     }
 
     AiRailTurnService.Recommendation recommendRail(String preference,
@@ -285,19 +277,15 @@ public class AiIntentService {
                 候选的事实列表包含第一班车发车时间和实际换乘间隔。使用最能支持偏好的一项。
                 对“换乘别太赶”比较可用换乘时间，结合接驳耗时，不能编造数据或放宽条件。
                 """;
-        try {
-            JsonNode result = responseContent(requestModel(prompt, Map.of("preference", preference, "candidates", facts),
-                    deadline, beforeDispatch, checkActive));
-            if (!result.isObject() || result.size() != 2) throw invalid();
-            Integer option = integer(result, "candidate", 0, facts.size() - 1);
-            if (option == null) throw invalid();
-            List<String> available = facts.get(option);
-            Integer fact = integer(result, "fact", 0, available.size() - 1);
-            if (fact == null) throw invalid();
-            return new AiRailTurnService.Recommendation(option, "按你的偏好推荐：" + available.get(fact));
-        } catch (IOException ex) {
-            throw invalid();
-        }
+        JsonNode result = responseContent(requestModel(prompt, Map.of("preference", preference, "candidates", facts),
+                deadline, beforeDispatch, checkActive));
+        if (!result.isObject() || result.size() != 2) throw invalid();
+        Integer option = integer(result, "candidate", 0, facts.size() - 1);
+        if (option == null) throw invalid();
+        List<String> available = facts.get(option);
+        Integer fact = integer(result, "fact", 0, available.size() - 1);
+        if (fact == null) throw invalid();
+        return new AiRailTurnService.Recommendation(option, "按你的偏好推荐：" + available.get(fact));
     }
 
     private static List<String> recommendationFacts(Plan plan) {
@@ -450,7 +438,7 @@ public class AiIntentService {
             return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
                     preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives, railPreferences,
                     text(data, "reply", 160, false), flag(data, "resumeTrip"), command);
-        } catch (IOException | DateTimeParseException | IllegalArgumentException ex) {
+        } catch (DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
     }
@@ -506,14 +494,18 @@ public class AiIntentService {
         return today.plusDays(offset);
     }
 
-    private JsonNode responseContent(byte[] body) throws IOException {
-        JsonNode root = json.readTree(body);
-        if (root == null) throw invalid();
-        JsonNode choice = root.path("choices").path(0);
-        JsonNode content = choice.path("message").path("content");
-        if (!"stop".equals(choice.path("finish_reason").textValue()) || !content.isTextual() ||
-                content.textValue().isBlank() || content.textValue().length() > 6000) throw invalid();
-        return json.readTree(content.textValue());
+    private JsonNode responseContent(byte[] body) {
+        try {
+            JsonNode root = json.readTree(body);
+            if (root == null) throw invalid();
+            JsonNode choice = root.path("choices").path(0);
+            JsonNode content = choice.path("message").path("content");
+            if (!"stop".equals(choice.path("finish_reason").textValue()) || !content.isTextual() ||
+                    content.textValue().isBlank() || content.textValue().length() > 6000) throw invalid();
+            return json.readTree(content.textValue());
+        } catch (IOException ex) {
+            throw invalid();
+        }
     }
 
     private static void checkFields(JsonNode node, Set<String> known) {

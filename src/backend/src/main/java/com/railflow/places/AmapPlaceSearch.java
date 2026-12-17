@@ -108,7 +108,7 @@ public class AmapPlaceSearch {
         return new Attractions("AMAP", "GCJ-02", city, center, List.copyOf(items.values()));
     }
 
-    private static boolean matchesCity(String city, String actual) {
+    public static boolean matchesCity(String city, String actual) {
         return city.equals(actual) || (city + "市").equals(actual) || city.equals(actual + "市");
     }
 

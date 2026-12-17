@@ -1,7 +1,6 @@
 package com.railflow.importer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.railflow.importer.PackageScanner.FileStat;
 import com.railflow.importer.PackageScanner.PackageManifest;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -46,11 +45,6 @@ public class ImportService {
 
     static final int BATCH_SIZE = 1_000;
     static final int COMMIT_EVERY_BATCHES = 20;
-
-    private static final String[] BUSINESS_TABLES = {
-            "gtfs_agency", "gtfs_calendar_date", "gtfs_feed_info", "gtfs_route", "gtfs_shape_point",
-            "gtfs_stop_time", "gtfs_stop", "gtfs_translation", "gtfs_trip"
-    };
 
     private final DataSource dataSource;
     private final PackageScanner scanner;
@@ -127,23 +121,22 @@ public class ImportService {
         PackageManifest manifest = scanner.scan(zipPath);
         recoverInterrupted(connection);
 
-        long runId = insertRun(connection, null, versionName, "CHECKING", startedAt, null, null, null, null);
+        long runId = insertRun(connection, null, versionName, startedAt);
         long datasetId = -1L;
         try {
             if (existing == null) {
-                datasetId = insertVersion(connection, versionName, manifest);
+                datasetId = insertVersion(connection, versionName);
             } else {
                 datasetId = existing.id();
                 log.info("retrying version {} dataset {}: cleaning previous non-active data", versionName, datasetId);
                 cleanupDataset(connection, datasetId);
-                deleteDatasetFiles(connection, datasetId);
                 updateVersionStatus(connection, datasetId, "IMPORTING");
             }
             updateRun(connection, runId, "IMPORTING", datasetId, null, null, null, null);
 
             List<ImportSummary.FileCount> fileCounts = new ArrayList<>();
             List<String> warnings = new ArrayList<>();
-            importAll(connection, datasetId, zipPath, manifest, knownSourceAnomalies, fileCounts, warnings);
+            importAll(connection, datasetId, zipPath, manifest, knownSourceAnomalies, fileCounts);
 
             updateVersionStatus(connection, datasetId, "VALIDATING");
             updateRunStatus(connection, runId, "VALIDATING");
@@ -204,7 +197,7 @@ public class ImportService {
     private ImportSummary noopWithAudit(Connection connection, Path zipPath, long datasetId, String versionName,
                                         KnownSourceAnomalies knownSourceAnomalies, Instant startedAt,
                                         long startedAtMs) throws SQLException {
-        long runId = insertRun(connection, datasetId, versionName, "CHECKING", startedAt, null, null, null, null);
+        long runId = insertRun(connection, datasetId, versionName, startedAt);
         try {
             List<String> violations = knownSourceAnomalies.audit(scanPackageAnomalies(zipPath));
             if (!violations.isEmpty()) {
@@ -309,7 +302,7 @@ public class ImportService {
         report.put("knownSourceAnomalies", knownSourceAnomalies.recordsAsMaps());
         report.put("warnings", reportWarnings(knownSourceAnomalies, extraWarnings));
         if (!files.isEmpty()) {
-            report.put("files", fileCountMap(files));
+            report.put("files", ImportSummary.fileCountMap(files));
         }
         report.put("tables", tables);
         report.put("elapsedMs", elapsed);
@@ -400,43 +393,45 @@ public class ImportService {
                     ps.executeUpdate();
                 }
                 cleanupDataset(connection, datasetId);
-                deleteDatasetFiles(connection, datasetId);
                 log.warn("marked leftover import run {} and dataset {} as interrupted, cleaned non-active data",
                         runId, datasetId);
             }
         }
     }
 
-    private long insertRun(Connection connection, Long datasetId, String versionName, String status,
-                           Instant startedAt, Instant finishedAt, Long elapsedMs, String errorCode,
-                           String reportJson) throws SQLException {
+    private static void setNullableLong(PreparedStatement ps, int index, Long value) throws SQLException {
+        if (value == null) {
+            ps.setNull(index, java.sql.Types.BIGINT);
+        } else {
+            ps.setLong(index, value);
+        }
+    }
+
+    private static long insertAndGetId(PreparedStatement ps, String table) throws SQLException {
+        ps.executeUpdate();
+        try (ResultSet keys = ps.getGeneratedKeys()) {
+            if (!keys.next()) {
+                throw new SQLException("no generated key for " + table);
+            }
+            return keys.getLong(1);
+        }
+    }
+
+    private long insertRun(Connection connection, Long datasetId, String versionName, Instant startedAt)
+            throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
                 "INSERT INTO dataset_import_run (dataset_id, requested_version, status, started_at, finished_at, "
                         + "elapsed_ms, error_code, report_json) VALUES (?,?,?,?,?,?,?,?)",
                 Statement.RETURN_GENERATED_KEYS)) {
-            if (datasetId == null) {
-                ps.setNull(1, java.sql.Types.BIGINT);
-            } else {
-                ps.setLong(1, datasetId);
-            }
+            setNullableLong(ps, 1, datasetId);
             ps.setString(2, versionName);
-            ps.setString(3, status);
+            ps.setString(3, "CHECKING");
             ps.setTimestamp(4, toTimestamp(startedAt));
-            ps.setTimestamp(5, finishedAt == null ? null : toTimestamp(finishedAt));
-            if (elapsedMs == null) {
-                ps.setNull(6, java.sql.Types.BIGINT);
-            } else {
-                ps.setLong(6, elapsedMs);
-            }
-            ps.setString(7, errorCode);
-            ps.setString(8, reportJson);
-            ps.executeUpdate();
-            try (ResultSet keys = ps.getGeneratedKeys()) {
-                if (!keys.next()) {
-                    throw new SQLException("no generated key for dataset_import_run");
-                }
-                return keys.getLong(1);
-            }
+            ps.setTimestamp(5, null);
+            ps.setNull(6, java.sql.Types.BIGINT);
+            ps.setString(7, null);
+            ps.setString(8, null);
+            return insertAndGetId(ps, "dataset_import_run");
         }
     }
 
@@ -446,17 +441,9 @@ public class ImportService {
                 "UPDATE dataset_import_run SET status=?, dataset_id=COALESCE(?, dataset_id), finished_at=?, "
                         + "elapsed_ms=?, error_code=?, report_json=? WHERE id=?")) {
             ps.setString(1, status);
-            if (datasetId == null) {
-                ps.setNull(2, java.sql.Types.BIGINT);
-            } else {
-                ps.setLong(2, datasetId);
-            }
+            setNullableLong(ps, 2, datasetId);
             ps.setTimestamp(3, finishedAt == null ? null : toTimestamp(finishedAt));
-            if (elapsedMs == null) {
-                ps.setNull(4, java.sql.Types.BIGINT);
-            } else {
-                ps.setLong(4, elapsedMs);
-            }
+            setNullableLong(ps, 4, elapsedMs);
             ps.setString(5, errorCode);
             ps.setString(6, reportJson);
             ps.setLong(7, runId);
@@ -473,7 +460,7 @@ public class ImportService {
         }
     }
 
-    private long insertVersion(Connection connection, String versionName, PackageManifest manifest) throws SQLException {
+    private long insertVersion(Connection connection, String versionName) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
                 "INSERT INTO dataset_version (version_name, sha256, source_url, feed_version, coverage_start, "
                         + "coverage_end, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -486,13 +473,7 @@ public class ImportService {
             ps.setDate(6, Date.valueOf(FixedPackage.COVERAGE_END));
             ps.setString(7, "IMPORTING");
             ps.setTimestamp(8, utcNow());
-            ps.executeUpdate();
-            try (ResultSet keys = ps.getGeneratedKeys()) {
-                if (!keys.next()) {
-                    throw new SQLException("no generated key for dataset_version");
-                }
-                return keys.getLong(1);
-            }
+            return insertAndGetId(ps, "dataset_version");
         }
     }
 
@@ -537,29 +518,16 @@ public class ImportService {
     // ---------------------------------------------------------------- data writes
 
     private void importAll(Connection connection, long datasetId, Path zipPath, PackageManifest manifest,
-                           KnownSourceAnomalies knownSourceAnomalies, List<ImportSummary.FileCount> counts,
-                           List<String> warnings) throws SQLException {
+                           KnownSourceAnomalies knownSourceAnomalies, List<ImportSummary.FileCount> counts) throws SQLException {
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
-            long rows = importAgency(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "agency.txt", rows, counts);
-            rows = importFeedInfo(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "feed_info.txt", rows, counts);
-            rows = importStops(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "stops.txt", rows, counts);
-            rows = importRoutes(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "routes.txt", rows, counts);
-            rows = importTrips(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "trips.txt", rows, counts);
-            rows = importStopTimes(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "stop_times.txt", rows, counts);
-            // MVP-C1.2 §3.1: fail fast before the 4.6M shape rows when the known source-anomaly set differs.
-            requireKnownAnomalySet(connection, datasetId, knownSourceAnomalies);
-            rows = importCalendarDates(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "calendar_dates.txt", rows, counts);
-            rows = importShapePoints(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "shapes.txt", rows, counts);
-            rows = importTranslations(connection, datasetId, zip);
-            recordFile(connection, datasetId, manifest, "translations.txt", rows, counts);
+            for (ImportFile file : IMPORT_ORDER) {
+                long rows = importFile(connection, datasetId, zip, file);
+                recordFile(connection, datasetId, manifest, file.name(), rows, counts);
+                // MVP-C1.2 §3.1: fail fast before the 4.6M shape rows if source anomalies differ.
+                if (file.name().equals("stop_times.txt")) {
+                    requireKnownAnomalySet(connection, datasetId, knownSourceAnomalies);
+                }
+            }
         } catch (IOException e) {
             throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
                     "读取导入包失败: " + e.getClass().getSimpleName());
@@ -590,11 +558,12 @@ public class ImportService {
 
     @FunctionalInterface
     private interface RowBinder {
-        void bind(PreparedStatement ps, String[] record, long recordNo) throws SQLException;
+        void bind(PreparedStatement ps, long datasetId, String[] record, long recordNo) throws SQLException;
     }
 
-    private long importFile(Connection connection, long datasetId, ZipFile zip, FixedPackage.FileSpec spec,
-                            int expectedColumns, String sql, RowBinder binder) {
+    private long importFile(Connection connection, long datasetId, ZipFile zip, ImportFile file) {
+        var spec = FixedPackage.FILES.stream().filter(f -> f.fileName().equals(file.name())).findFirst().orElseThrow();
+        int expectedColumns = spec.header().split(",").length;
         ZipEntry entry = zip.getEntry(spec.fileName());
         if (entry == null) {
             throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID, "固定包缺少文件: " + spec.fileName());
@@ -608,7 +577,7 @@ public class ImportService {
             long rows = 0;
             boolean previousAutoCommit = connection.getAutoCommit();
             boolean committed = false;
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            try (PreparedStatement ps = connection.prepareStatement(file.sql())) {
                 connection.setAutoCommit(false);
                 String[] record;
                 int pending = 0;
@@ -619,7 +588,7 @@ public class ImportService {
                         throw GtfsFields.invalid(spec.fileName(), rows,
                                 "字段数 " + record.length + "，期望 " + expectedColumns);
                     }
-                    binder.bind(ps, record, rows);
+                    file.binder().bind(ps, datasetId, record, rows);
                     ps.addBatch();
                     pending++;
                     if (pending >= BATCH_SIZE) {
@@ -652,9 +621,6 @@ public class ImportService {
                         spec.fileName() + " 导入行数 " + rows + " 与固定清单 " + spec.rows() + " 不一致");
             }
             return rows;
-        } catch (SQLIntegrityConstraintViolationException e) {
-            throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
-                    spec.fileName() + " 存在重复业务键或字段超长，拒绝以 INSERT IGNORE 丢行");
         } catch (SQLException e) {
             if (isIntegrityViolation(e)) {
                 throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
@@ -679,157 +645,135 @@ public class ImportService {
         return false;
     }
 
-    private long importAgency(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_agency (dataset_id, agency_id, agency_name, agency_url, agency_timezone) "
-                + "VALUES (?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("agency.txt"), 4, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "agency.txt", no, "agency_id"));
-            ps.setString(3, GtfsFields.requireText(row, 1, "agency.txt", no, "agency_name"));
-            ps.setString(4, GtfsFields.requireText(row, 2, "agency.txt", no, "agency_url"));
-            ps.setString(5, GtfsFields.requireText(row, 3, "agency.txt", no, "agency_timezone"));
-        });
-    }
-
-    private long importFeedInfo(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_feed_info (dataset_id, row_no, feed_publisher_name, feed_publisher_url, "
-                + "feed_lang, feed_start_date, feed_end_date, feed_version) VALUES (?,?,?,?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("feed_info.txt"), 6, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setInt(2, (int) no);
-            ps.setString(3, GtfsFields.requireText(row, 0, "feed_info.txt", no, "feed_publisher_name"));
-            ps.setString(4, GtfsFields.requireText(row, 1, "feed_info.txt", no, "feed_publisher_url"));
-            ps.setString(5, GtfsFields.requireText(row, 2, "feed_info.txt", no, "feed_lang"));
-            ps.setDate(6, Date.valueOf(GtfsFields.parseGtfsDate(row[3], "feed_info.txt", no, "feed_start_date")));
-            ps.setDate(7, Date.valueOf(GtfsFields.parseGtfsDate(row[4], "feed_info.txt", no, "feed_end_date")));
-            ps.setString(8, GtfsFields.requireText(row, 5, "feed_info.txt", no, "feed_version"));
-        });
-    }
-
-    private long importStops(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_stop (dataset_id, stop_id, stop_name, stop_lat, stop_lon, location_type) "
-                + "VALUES (?,?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("stops.txt"), 5, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "stops.txt", no, "stop_id"));
-            ps.setString(3, GtfsFields.optionalText(row, 1));
-            ps.setBigDecimal(4, BigDecimal.valueOf(
-                    GtfsFields.requireLatitude(row[2], "stops.txt", no, "stop_lat")));
-            ps.setBigDecimal(5, BigDecimal.valueOf(
-                    GtfsFields.requireLongitude(row[3], "stops.txt", no, "stop_lon")));
-            ps.setInt(6, GtfsFields.requireNonNegativeInt(row[4], "stops.txt", no, "location_type"));
-        });
-    }
-
-    private long importRoutes(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_route (dataset_id, route_id, agency_id, route_short_name, route_type) "
-                + "VALUES (?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("routes.txt"), 4, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "routes.txt", no, "route_id"));
-            ps.setString(3, GtfsFields.requireText(row, 1, "routes.txt", no, "agency_id"));
-            ps.setString(4, GtfsFields.optionalText(row, 2));
-            ps.setInt(5, GtfsFields.parseInt(row[3], "routes.txt", no, "route_type"));
-        });
-    }
-
-    private long importTrips(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_trip (dataset_id, trip_id, route_id, service_id, trip_short_name, "
-                + "trip_headsign, shape_id) VALUES (?,?,?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("trips.txt"), 6, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 2, "trips.txt", no, "trip_id"));
-            ps.setString(3, GtfsFields.requireText(row, 0, "trips.txt", no, "route_id"));
-            ps.setString(4, GtfsFields.requireText(row, 1, "trips.txt", no, "service_id"));
-            ps.setString(5, GtfsFields.optionalText(row, 3));
-            ps.setString(6, GtfsFields.optionalText(row, 4));
-            String shapeId = GtfsFields.optionalText(row, 5).trim();
-            if (shapeId.isEmpty()) {
-                ps.setNull(7, java.sql.Types.VARCHAR);
-            } else {
-                ps.setString(7, shapeId);
-            }
-        });
-    }
-
-    private long importStopTimes(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_stop_time (dataset_id, trip_id, stop_sequence, stop_id, arrival_time, "
-                + "departure_time, arrival_seconds, departure_seconds) VALUES (?,?,?,?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("stop_times.txt"), 5, sql, (ps, row, no) -> {
-            String arrival = GtfsFields.requireText(row, 1, "stop_times.txt", no, "arrival_time");
-            String departure = GtfsFields.requireText(row, 2, "stop_times.txt", no, "departure_time");
-            int arrivalSeconds = GtfsFields.parseCumulativeSeconds(arrival, "stop_times.txt", no, "arrival_time");
-            int departureSeconds = GtfsFields.parseCumulativeSeconds(departure, "stop_times.txt", no, "departure_time");
-            // The fixed release contains 193 rows whose arrival time is later than the departure time
-            // of the same stop (upstream source anomaly, e.g. arrival 47:53:00 vs departure 24:15:00).
-            // They are imported verbatim and reported as a data-quality warning instead of blocking
-            // activation; see README "已知源数据异常" and the contract conflict raised in the handoff.
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "stop_times.txt", no, "trip_id"));
-            ps.setInt(3, GtfsFields.requireNonNegativeInt(row[4], "stop_times.txt", no, "stop_sequence"));
-            ps.setString(4, GtfsFields.requireText(row, 3, "stop_times.txt", no, "stop_id"));
-            ps.setString(5, arrival);
-            ps.setString(6, departure);
-            ps.setInt(7, arrivalSeconds);
-            ps.setInt(8, departureSeconds);
-        });
-    }
-
-    private long importCalendarDates(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_calendar_date (dataset_id, service_id, service_date, exception_type) "
-                + "VALUES (?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("calendar_dates.txt"), 3, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "calendar_dates.txt", no, "service_id"));
-            LocalDate date = GtfsFields.parseGtfsDate(row[1], "calendar_dates.txt", no, "date");
-            if (date.isBefore(FixedPackage.COVERAGE_START) || date.isAfter(FixedPackage.COVERAGE_END)) {
-                throw GtfsFields.invalid("calendar_dates.txt", no, "服务日超出 feed 覆盖范围");
-            }
-            ps.setDate(3, Date.valueOf(date));
-            int exceptionType = GtfsFields.parseInt(row[2], "calendar_dates.txt", no, "exception_type");
-            if (exceptionType != 1 && exceptionType != 2) {
-                throw GtfsFields.invalid("calendar_dates.txt", no, "exception_type 只能为 1 或 2");
-            }
-            ps.setInt(4, exceptionType);
-        });
-    }
-
-    private long importShapePoints(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_shape_point (dataset_id, shape_id, shape_pt_sequence, shape_pt_lat, "
-                + "shape_pt_lon) VALUES (?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("shapes.txt"), 4, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setString(2, GtfsFields.requireText(row, 0, "shapes.txt", no, "shape_id"));
-            ps.setInt(3, GtfsFields.requireNonNegativeInt(row[3], "shapes.txt", no, "shape_pt_sequence"));
-            ps.setBigDecimal(4, BigDecimal.valueOf(
-                    GtfsFields.requireLatitude(row[1], "shapes.txt", no, "shape_pt_lat")));
-            ps.setBigDecimal(5, BigDecimal.valueOf(
-                    GtfsFields.requireLongitude(row[2], "shapes.txt", no, "shape_pt_lon")));
-        });
-    }
-
-    private long importTranslations(Connection connection, long datasetId, ZipFile zip) {
-        String sql = "INSERT INTO gtfs_translation (dataset_id, row_no, table_name, field_name, language, "
-                + "translation, record_id) VALUES (?,?,?,?,?,?,?)";
-        return importFile(connection, datasetId, zip, fileSpec("translations.txt"), 5, sql, (ps, row, no) -> {
-            ps.setLong(1, datasetId);
-            ps.setInt(2, (int) no);
-            ps.setString(3, GtfsFields.requireText(row, 0, "translations.txt", no, "table_name"));
-            ps.setString(4, GtfsFields.requireText(row, 1, "translations.txt", no, "field_name"));
-            ps.setString(5, GtfsFields.optionalText(row, 2));
-            ps.setString(6, GtfsFields.optionalText(row, 3));
-            ps.setString(7, GtfsFields.optionalText(row, 4));
-        });
-    }
-
-    private FixedPackage.FileSpec fileSpec(String fileName) {
-        for (FixedPackage.FileSpec spec : FixedPackage.FILES) {
-            if (spec.fileName().equals(fileName)) {
-                return spec;
-            }
+    // Only fixed identifiers from this list enter SQL. All data values use JDBC parameters.
+    private record ImportFile(String name, String table, String columns, RowBinder binder) {
+        String sql() {
+            return "INSERT INTO " + table + " (dataset_id, " + columns + ") VALUES (?"
+                    + ",?".repeat(columns.split(",").length) + ")";
         }
-        throw new IllegalStateException("unknown file " + fileName);
     }
+
+    private static final List<ImportFile> IMPORT_ORDER = List.of(
+            new ImportFile("agency.txt", "gtfs_agency",
+                    "agency_id, agency_name, agency_url, agency_timezone",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "agency.txt", no, "agency_id"));
+                        ps.setString(3, GtfsFields.requireText(row, 1, "agency.txt", no, "agency_name"));
+                        ps.setString(4, GtfsFields.requireText(row, 2, "agency.txt", no, "agency_url"));
+                        ps.setString(5, GtfsFields.requireText(row, 3, "agency.txt", no, "agency_timezone"));
+                    }),
+            new ImportFile("feed_info.txt", "gtfs_feed_info",
+                    "row_no, feed_publisher_name, feed_publisher_url, feed_lang, feed_start_date, feed_end_date, feed_version",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setInt(2, (int) no);
+                        ps.setString(3, GtfsFields.requireText(row, 0, "feed_info.txt", no, "feed_publisher_name"));
+                        ps.setString(4, GtfsFields.requireText(row, 1, "feed_info.txt", no, "feed_publisher_url"));
+                        ps.setString(5, GtfsFields.requireText(row, 2, "feed_info.txt", no, "feed_lang"));
+                        ps.setDate(6, Date.valueOf(GtfsFields.parseGtfsDate(row[3], "feed_info.txt", no, "feed_start_date")));
+                        ps.setDate(7, Date.valueOf(GtfsFields.parseGtfsDate(row[4], "feed_info.txt", no, "feed_end_date")));
+                        ps.setString(8, GtfsFields.requireText(row, 5, "feed_info.txt", no, "feed_version"));
+                    }),
+            new ImportFile("stops.txt", "gtfs_stop",
+                    "stop_id, stop_name, stop_lat, stop_lon, location_type",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "stops.txt", no, "stop_id"));
+                        ps.setString(3, GtfsFields.optionalText(row, 1));
+                        ps.setBigDecimal(4, BigDecimal.valueOf(
+                                GtfsFields.requireLatitude(row[2], "stops.txt", no, "stop_lat")));
+                        ps.setBigDecimal(5, BigDecimal.valueOf(
+                                GtfsFields.requireLongitude(row[3], "stops.txt", no, "stop_lon")));
+                        ps.setInt(6, GtfsFields.requireNonNegativeInt(row[4], "stops.txt", no, "location_type"));
+                    }),
+            new ImportFile("routes.txt", "gtfs_route",
+                    "route_id, agency_id, route_short_name, route_type",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "routes.txt", no, "route_id"));
+                        ps.setString(3, GtfsFields.requireText(row, 1, "routes.txt", no, "agency_id"));
+                        ps.setString(4, GtfsFields.optionalText(row, 2));
+                        ps.setInt(5, GtfsFields.parseInt(row[3], "routes.txt", no, "route_type"));
+                    }),
+            new ImportFile("trips.txt", "gtfs_trip",
+                    "trip_id, route_id, service_id, trip_short_name, trip_headsign, shape_id",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 2, "trips.txt", no, "trip_id"));
+                        ps.setString(3, GtfsFields.requireText(row, 0, "trips.txt", no, "route_id"));
+                        ps.setString(4, GtfsFields.requireText(row, 1, "trips.txt", no, "service_id"));
+                        ps.setString(5, GtfsFields.optionalText(row, 3));
+                        ps.setString(6, GtfsFields.optionalText(row, 4));
+                        String shapeId = GtfsFields.optionalText(row, 5).trim();
+                        if (shapeId.isEmpty()) {
+                            ps.setNull(7, java.sql.Types.VARCHAR);
+                        } else {
+                            ps.setString(7, shapeId);
+                        }
+                    }),
+            new ImportFile("stop_times.txt", "gtfs_stop_time",
+                    "trip_id, stop_sequence, stop_id, arrival_time, departure_time, arrival_seconds, departure_seconds",
+                    (ps, datasetId, row, no) -> {
+                        String arrival = GtfsFields.requireText(row, 1, "stop_times.txt", no, "arrival_time");
+                        String departure = GtfsFields.requireText(row, 2, "stop_times.txt", no, "departure_time");
+                        int arrivalSeconds = GtfsFields.parseCumulativeSeconds(arrival, "stop_times.txt", no, "arrival_time");
+                        int departureSeconds = GtfsFields.parseCumulativeSeconds(departure, "stop_times.txt", no, "departure_time");
+                        // The fixed release contains 193 rows whose arrival time is later than the departure time
+                        // of the same stop (upstream source anomaly, e.g. arrival 47:53:00 vs departure 24:15:00).
+                        // They are imported verbatim and reported as a data-quality warning instead of blocking
+                        // activation; see README "已知源数据异常" and the contract conflict raised in the handoff.
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "stop_times.txt", no, "trip_id"));
+                        ps.setInt(3, GtfsFields.requireNonNegativeInt(row[4], "stop_times.txt", no, "stop_sequence"));
+                        ps.setString(4, GtfsFields.requireText(row, 3, "stop_times.txt", no, "stop_id"));
+                        ps.setString(5, arrival);
+                        ps.setString(6, departure);
+                        ps.setInt(7, arrivalSeconds);
+                        ps.setInt(8, departureSeconds);
+                    }),
+            new ImportFile("calendar_dates.txt", "gtfs_calendar_date",
+                    "service_id, service_date, exception_type",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "calendar_dates.txt", no, "service_id"));
+                        LocalDate date = GtfsFields.parseGtfsDate(row[1], "calendar_dates.txt", no, "date");
+                        if (date.isBefore(FixedPackage.COVERAGE_START) || date.isAfter(FixedPackage.COVERAGE_END)) {
+                            throw GtfsFields.invalid("calendar_dates.txt", no, "服务日超出 feed 覆盖范围");
+                        }
+                        ps.setDate(3, Date.valueOf(date));
+                        int exceptionType = GtfsFields.parseInt(row[2], "calendar_dates.txt", no, "exception_type");
+                        if (exceptionType != 1 && exceptionType != 2) {
+                            throw GtfsFields.invalid("calendar_dates.txt", no, "exception_type 只能为 1 或 2");
+                        }
+                        ps.setInt(4, exceptionType);
+                    }),
+            new ImportFile("shapes.txt", "gtfs_shape_point",
+                    "shape_id, shape_pt_sequence, shape_pt_lat, shape_pt_lon",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setString(2, GtfsFields.requireText(row, 0, "shapes.txt", no, "shape_id"));
+                        ps.setInt(3, GtfsFields.requireNonNegativeInt(row[3], "shapes.txt", no, "shape_pt_sequence"));
+                        ps.setBigDecimal(4, BigDecimal.valueOf(
+                                GtfsFields.requireLatitude(row[1], "shapes.txt", no, "shape_pt_lat")));
+                        ps.setBigDecimal(5, BigDecimal.valueOf(
+                                GtfsFields.requireLongitude(row[2], "shapes.txt", no, "shape_pt_lon")));
+                    }),
+            new ImportFile("translations.txt", "gtfs_translation",
+                    "row_no, table_name, field_name, language, translation, record_id",
+                    (ps, datasetId, row, no) -> {
+                        ps.setLong(1, datasetId);
+                        ps.setInt(2, (int) no);
+                        ps.setString(3, GtfsFields.requireText(row, 0, "translations.txt", no, "table_name"));
+                        ps.setString(4, GtfsFields.requireText(row, 1, "translations.txt", no, "field_name"));
+                        ps.setString(5, GtfsFields.optionalText(row, 2));
+                        ps.setString(6, GtfsFields.optionalText(row, 3));
+                        ps.setString(7, GtfsFields.optionalText(row, 4));
+                    }));
+
+    // Preserve the original validation, cleanup and audit order.
+    private static final List<ImportFile> BUSINESS_TABLES = IMPORT_ORDER.stream()
+            .sorted(java.util.Comparator.comparing(ImportFile::name)).toList();
 
     // ---------------------------------------------------------------- validation
 
@@ -837,38 +781,17 @@ public class ImportService {
                                  KnownSourceAnomalies knownSourceAnomalies, List<String> warnings)
             throws SQLException {
         // 1. per-table row counts against the fixed manifest
-        expectCount(connection, "gtfs_agency", datasetId, manifest.file("agency.txt").sourceRows());
-        expectCount(connection, "gtfs_calendar_date", datasetId, manifest.file("calendar_dates.txt").sourceRows());
-        expectCount(connection, "gtfs_feed_info", datasetId, manifest.file("feed_info.txt").sourceRows());
-        expectCount(connection, "gtfs_route", datasetId, manifest.file("routes.txt").sourceRows());
-        expectCount(connection, "gtfs_shape_point", datasetId, manifest.file("shapes.txt").sourceRows());
-        expectCount(connection, "gtfs_stop_time", datasetId, manifest.file("stop_times.txt").sourceRows());
-        expectCount(connection, "gtfs_stop", datasetId, manifest.file("stops.txt").sourceRows());
-        expectCount(connection, "gtfs_translation", datasetId, manifest.file("translations.txt").sourceRows());
-        expectCount(connection, "gtfs_trip", datasetId, manifest.file("trips.txt").sourceRows());
+        for (ImportFile file : BUSINESS_TABLES) {
+            expectCount(connection, file.table(), datasetId, manifest.file(file.name()).sourceRows());
+        }
         expectCount(connection, "dataset_file", datasetId, FixedPackage.FILES.size());
 
         // 2. logical references
-        expectZero(connection, "gtfs_trip→gtfs_route",
-                "SELECT COUNT(*) FROM gtfs_trip t LEFT JOIN gtfs_route r "
-                        + "ON r.dataset_id=t.dataset_id AND r.route_id=t.route_id "
-                        + "WHERE t.dataset_id=? AND r.route_id IS NULL", datasetId);
-        expectZero(connection, "gtfs_trip→gtfs_calendar_date",
-                "SELECT COUNT(*) FROM gtfs_trip t LEFT JOIN gtfs_calendar_date c "
-                        + "ON c.dataset_id=t.dataset_id AND c.service_id=t.service_id "
-                        + "WHERE t.dataset_id=? AND c.service_id IS NULL", datasetId);
-        expectZero(connection, "gtfs_stop_time→gtfs_trip",
-                "SELECT COUNT(*) FROM gtfs_stop_time s LEFT JOIN gtfs_trip t "
-                        + "ON t.dataset_id=s.dataset_id AND t.trip_id=s.trip_id "
-                        + "WHERE s.dataset_id=? AND t.trip_id IS NULL", datasetId);
-        expectZero(connection, "gtfs_stop_time→gtfs_stop",
-                "SELECT COUNT(*) FROM gtfs_stop_time s LEFT JOIN gtfs_stop o "
-                        + "ON o.dataset_id=s.dataset_id AND o.stop_id=s.stop_id "
-                        + "WHERE s.dataset_id=? AND o.stop_id IS NULL", datasetId);
-        expectZero(connection, "gtfs_route→gtfs_agency",
-                "SELECT COUNT(*) FROM gtfs_route r LEFT JOIN gtfs_agency a "
-                        + "ON a.dataset_id=r.dataset_id AND a.agency_id=r.agency_id "
-                        + "WHERE r.dataset_id=? AND a.agency_id IS NULL", datasetId);
+        expectReference(connection, datasetId, "gtfs_trip", "gtfs_route", "route_id");
+        expectReference(connection, datasetId, "gtfs_trip", "gtfs_calendar_date", "service_id");
+        expectReference(connection, datasetId, "gtfs_stop_time", "gtfs_trip", "trip_id");
+        expectReference(connection, datasetId, "gtfs_stop_time", "gtfs_stop", "stop_id");
+        expectReference(connection, datasetId, "gtfs_route", "gtfs_agency", "agency_id");
 
         // 3. shapes may be missing: warning only, never a stop/route/service reference failure
         long tripsWithoutShape = queryCount(connection,
@@ -946,6 +869,15 @@ public class ImportService {
             throw new ImportFailure(CliError.PACKAGE_CONTENT_INVALID,
                     "固定样例参考服务日 2026-11-16 的日历校验失败，实际匹配 " + sampleServices + " 条");
         }
+    }
+
+    // Table and column names are fixed by validateDataset, never taken from the ZIP.
+    private void expectReference(Connection connection, long datasetId, String child, String parent, String key)
+            throws SQLException {
+        String sql = "SELECT COUNT(*) FROM " + child + " c LEFT JOIN " + parent + " p "
+                + "ON p.dataset_id=c.dataset_id AND p." + key + "=c." + key
+                + " WHERE c.dataset_id=? AND p." + key + " IS NULL";
+        expectZero(connection, child + "→" + parent, sql, datasetId);
     }
 
     private void expectCount(Connection connection, String table, long datasetId, long expected) throws SQLException {
@@ -1050,13 +982,9 @@ public class ImportService {
     // ---------------------------------------------------------------- cleanup and stats
 
     private void cleanupDataset(Connection connection, long datasetId) throws SQLException {
-        for (String table : BUSINESS_TABLES) {
-            deleteInChunks(connection, "DELETE FROM " + table + " WHERE dataset_id=? LIMIT 100000", datasetId);
+        for (ImportFile file : BUSINESS_TABLES) {
+            deleteInChunks(connection, "DELETE FROM " + file.table() + " WHERE dataset_id=? LIMIT 100000", datasetId);
         }
-        deleteDatasetFiles(connection, datasetId);
-    }
-
-    private void deleteDatasetFiles(Connection connection, long datasetId) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement("DELETE FROM dataset_file WHERE dataset_id=?")) {
             ps.setLong(1, datasetId);
             ps.executeUpdate();
@@ -1088,8 +1016,8 @@ public class ImportService {
 
     private Map<String, Long> tableCounts(Connection connection, long datasetId) throws SQLException {
         Map<String, Long> counts = new LinkedHashMap<>();
-        for (String table : BUSINESS_TABLES) {
-            counts.put(table, queryCount(connection, "SELECT COUNT(*) FROM " + table + " WHERE dataset_id=?",
+        for (ImportFile file : BUSINESS_TABLES) {
+            counts.put(file.table(), queryCount(connection, "SELECT COUNT(*) FROM " + file.table() + " WHERE dataset_id=?",
                     datasetId));
         }
         counts.put("dataset_file", queryCount(connection, "SELECT COUNT(*) FROM dataset_file WHERE dataset_id=?",
@@ -1115,19 +1043,6 @@ public class ImportService {
         }
         storage.put("tables", tables);
         return storage;
-    }
-
-    private List<Map<String, Object>> fileCountMap(List<ImportSummary.FileCount> counts) {
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (ImportSummary.FileCount count : counts) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("fileName", count.fileName());
-            entry.put("sourceRows", count.sourceRows());
-            entry.put("importedRows", count.importedRows());
-            entry.put("sha256", count.sha256());
-            list.add(entry);
-        }
-        return list;
     }
 
     private String toJson(Map<String, Object> value) {
