@@ -135,7 +135,7 @@ export function createAiTurn({ id, routeVersion, onChange, limits: { maxCalls, t
     call,
     runBatch,
     complete: () => finish("completed", "goal_reached"),
-    needsInput: () => finish("needs_input", "needs_input"),
+    needsInput: (reason = "needs_input") => finish("needs_input", reason),
     fail,
     cancel: (reason = "user_cancelled") => finish("cancelled", reason),
   };
@@ -150,28 +150,4 @@ export function requireAiResponse(response) {
   const reason = ["REQUEST_TIMEOUT", "AI_TIMEOUT", "PLACE_SEARCH_TIMEOUT"].includes(error?.code)
     ? "service_timeout" : "service_error";
   throw new AiTurnError(reason, errorText(error));
-}
-
-export function requireCompleteRailPlan(plan, orderedNodes, suggestion = "") {
-  if (!Array.isArray(plan.legs)) {
-    throw new AiTurnError("service_error", "历史规划未返回有效的铁路行程，请重试。");
-  }
-  const { legs, emptyReason, failedLegIndex } = plan;
-  const from = orderedNodes[failedLegIndex];
-  const to = orderedNodes[failedLegIndex + 1];
-  const segment = Number.isInteger(failedLegIndex) && from && to ? `${from.city.name} → ${to.city.name} ` : "";
-  const prefix = legs.length ? `已匹配前 ${legs.length} 段。` : "";
-  if (emptyReason === "DATE_OUTSIDE_COVERAGE") {
-    throw new AiTurnError("date_outside_coverage", `${suggestion}${prefix}${segment}超出历史数据日期范围。`);
-  }
-  if (emptyReason === "NO_ROUTE") {
-    throw legs.length
-      ? new AiTurnError("no_connection", `${suggestion}${prefix}${segment}无法衔接。可调整日期、车站或路线。`)
-      : new AiTurnError("no_match", `${suggestion}${segment}未找到可行车次。可调整日期、车站或路线。`);
-  }
-  if (emptyReason) throw new AiTurnError("service_error", "历史规划返回未知结果，请重试。");
-  if (legs.length !== orderedNodes.length - 1 || legs.some((leg) => !leg?.trains?.length)) {
-    throw new AiTurnError("partial_result", "历史规划仅返回部分结果，无法生成完整行程。可重试或调整条件。");
-  }
-  return plan;
 }
