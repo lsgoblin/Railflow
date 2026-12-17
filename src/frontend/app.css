@@ -1833,6 +1833,47 @@ svg {
   flex: none;
 }
 
+/* 本机草稿 */
+.field-hint[data-tone="error"] {
+  color: var(--color-danger);
+}
+
+.draft-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-block: var(--space-3);
+}
+
+.draft-save .field-hint {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+.drafts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.drafts-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.drafts-title {
+  font-size: var(--font-size-title);
+  line-height: var(--line-height-title);
+  font-weight: var(--font-weight-strong);
+}
+
+.drafts-list .trip-list {
+  margin: 0;
+  padding: 0;
+}
+
 /* 开发入口（?dev=1） */
 .dev-root {
   position: fixed;

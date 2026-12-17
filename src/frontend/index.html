@@ -33,6 +33,7 @@
         <div class="panel-tabs" role="tablist" aria-label="行程工作面板">
           <button class="panel-tab" type="button" id="route-tab" role="tab" aria-controls="route-panel" aria-selected="true">路线</button>
           <button class="panel-tab" type="button" id="ai-tab" role="tab" aria-controls="ai-panel" aria-selected="false" tabindex="-1">AI 助手</button>
+          <button class="panel-tab" type="button" id="drafts-tab" role="tab" aria-controls="drafts-panel" aria-selected="false" tabindex="-1">我的行程</button>
         </div>
       </div>
 
@@ -54,6 +55,10 @@
           <label class="field"><span class="field-label">参考自然日</span><input class="date-input" id="reference-date" type="date" required></label>
           <label class="field"><span class="field-label">最短换乘间隔（分钟）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1" required></label>
         </div>
+        <div class="draft-save">
+          <button class="button button-secondary" id="save-draft" type="button">暂存到本机</button>
+          <p class="field-hint" id="draft-save-status" role="status">仅本机：只保存在这个浏览器，不写入服务器。</p>
+        </div>
         <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
         <div id="replay-results"></div>
@@ -71,6 +76,14 @@
               <button id="ai-cancel" class="button button-secondary" type="button" hidden>取消本轮</button>
             </div>
           </form>
+        </section>
+        <section id="drafts-panel" class="drafts-panel" role="tabpanel" aria-labelledby="drafts-tab" hidden>
+          <div class="drafts-head">
+            <h2 class="drafts-title">我的行程</h2>
+            <p class="field-hint">仅本机：草稿只保存在这个浏览器，不写入服务器，也不跨设备同步。</p>
+          </div>
+          <p id="drafts-status" class="field-hint" role="status"></p>
+          <div id="drafts-list" class="drafts-list"></div>
         </section>
       </div>
     </aside>

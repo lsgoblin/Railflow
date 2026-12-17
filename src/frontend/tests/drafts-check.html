@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow 本机草稿验收夹具</title>
+<h1>本机草稿验收夹具</h1>
+<pre id="result" role="status">正在运行…</pre>
+<iframe title="RailFlow 固定数据页面" width="100%" height="700"></iframe>
+<script type="module">
+const output = document.querySelector("#result");
+const frame = document.querySelector("iframe");
+const base = new URL("../", location.href);
+const key = "railflow.drafts.v1";
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function check(value, label) {
+  if (!value) throw new Error(label);
+}
+async function waitFor(test, label) {
+  const end = performance.now() + 12000;
+  while (!test()) {
+    if (performance.now() >= end) throw new Error(label);
+    await delay(10);
+  }
+}
+
+const date = "2026-11-16";
+const dataset = { version: "test-drafts", coverageStart: "2026-11-01", coverageEnd: "2026-11-30" };
+const coordinates = [[116, 40], [122, 32], [105, 28], [112, 20]];
+const cities = ["北京", "天津", "南京", "济南"].map((name, i) => ({
+  cityId: `city-${i}`, name, stationCount: 1, longitude: coordinates[i][0], latitude: coordinates[i][1],
+}));
+const stations = cities.map((city, i) => ({ cityId: city.cityId, station: {
+  stopId: `STOP-${i}`, stopName: `${city.name}站`, longitude: city.longitude, latitude: city.latitude,
+} }));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const stop = (cityId) => stations.find((entry) => entry.cityId === cityId).station;
+let pending;
+let immediate = false;
+
+function lateReceipt(body, request) {
+  const { datasetVersion, departureDate, referenceDate, nodes } = request;
+  const rides = nodes.slice(1).map((to, index) => {
+    const from = nodes[index];
+    return { index, fromCityId: from.cityId, toCityId: to.cityId, connections: [], trains: [{
+      fromStation: stop(from.cityId), toStation: stop(to.cityId), referenceServiceDate: referenceDate,
+      departureDateTime: `${date}T08:00:00`, arrivalDateTime: `${date}T10:00:00`,
+      trip: { tripId: "G999", trainName: "G999", from: stop(from.cityId), to: stop(to.cityId),
+        boardSequence: 1, alightSequence: 2 },
+      fromCityId: from.cityId, toCityId: to.cityId, referenceServiceDate: referenceDate,
+    }] };
+  });
+  const plan = { datasetVersion, departureDate, referenceDate, nodes: nodes.map((node, index) => ({
+    ...node, stayDays: !index || index === nodes.length - 1 ? 0 : node.stayDays ?? 1,
+  })), legs: rides };
+  const geometries = rides.map((leg) => {
+    const { trip } = leg.trains[0];
+    const segment = { legIndex: leg.index, tripId: trip.tripId, referenceServiceDate: referenceDate,
+      fromStopId: trip.from.stopId, toStopId: trip.to.stopId, boardSequence: 1, alightSequence: 2 };
+    return { segment, outcome: "COMPLETE", geometry: { ...segment, datasetVersion, coordinateSystem: "WGS84",
+      status: "READY", points: [[116, 36], [117, 35]] } };
+  });
+  const calls = [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: request },
+    ...geometries.map(() => ({ tool: "RAIL_GEOMETRY" }))];
+  return { requestId: body.requestId, targetTrip: body.targetTrip, dispatchedCalls: calls.length, request,
+    action: "APPLY", reason: "goal_reached",
+    receipt: { requestId: body.requestId, itineraryVersion: body.itineraryVersion, operation: body.operation,
+      boundary: body.boundary, datasetVersion, departureDate, referenceDate, planVersion: `${body.requestId}-plan`,
+      outcome: "COMPLETE", plan, geometries, calls },
+    calls };
+}
+
+window.fixtureFetch = (url, options = {}) => {
+  const { pathname } = new URL(url, location.href);
+  if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: date });
+  if (pathname === "/api/replay/cities") return json({ items: cities });
+  if (pathname === "/api/replay/locations") {
+    const term = new URL(url, location.href).searchParams.get("q") ?? "";
+    return json({ items: cities.filter((city) => city.name.includes(term))
+      .map((city) => ({ type: "CITY", city, station: null })), hasMore: false });
+  }
+  if (pathname === "/api/replay/stations") return json({ items: stations });
+  if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
+  if (pathname === "/api/replay/plans") return json({ error: { code: "UNKNOWN_ERROR" } }, 500);
+  if (pathname === "/api/ai/intent") return json({ operation: "CREATE", boundary: "ITINERARY_CHANGE",
+    origin: "北京", destination: "南京", departureDate: date, referenceDate: date,
+    minimumTransferMinutes: 30, stops: [] });
+  if (pathname.startsWith("/api/ai/rail-turn/") && options.method === "DELETE") {
+    return new Response(null, { status: 204 });
+  }
+  if (pathname === "/api/ai/rail-turn") {
+    const body = JSON.parse(options.body);
+    if (immediate) return json(lateReceipt(body, body.primary));
+    return new Promise((resolve) => { pending = () => resolve(json(lateReceipt(body, body.primary))); });
+  }
+  throw new Error(`Unexpected path: ${pathname}`);
+};
+
+try {
+  localStorage.removeItem(key);
+  const html = await (await fetch(new URL("index.html", base))).text();
+  let bootSeq = 0;
+  const boot = () => {
+    const seq = String(++bootSeq);
+    frame.srcdoc = html.replace("<head>", `<head><base href="${base}"><script>
+      document.documentElement.dataset.boot = "${seq}";
+      fetch = parent.fixtureFetch;
+    <\/script>`);
+    return seq;
+  };
+  const reload = async (label) => {
+    const seq = boot();
+    await waitFor(() => frame.contentDocument.documentElement?.dataset.boot === seq && ui("#drafts-tab"), label);
+  };
+  boot();
+  const ui = (selector) => frame.contentDocument.querySelector(selector);
+  await waitFor(() => ui("#drafts-tab"), "页面加载");
+  await waitFor(() => ui("#dataset-summary").textContent.includes(dataset.version), "固定数据加载");
+
+  const addCity = async (name) => {
+    const input = ui("#location-search");
+    input.value = name;
+    input.dispatchEvent(new Event("input"));
+    let target;
+    await waitFor(() => {
+      target = [...ui("#location-results").querySelectorAll("button")]
+        .find((item) => item.textContent.includes(name));
+      return Boolean(target);
+    }, `搜索应有${name}`);
+    target.click();
+  };
+  const nodeCount = () => ui("#itinerary").querySelectorAll(":scope > li").length;
+  const routeNames = () => [...ui("#itinerary").querySelectorAll(":scope > li strong")]
+    .map((node) => node.textContent).join("→");
+  const stored = () => JSON.parse(localStorage.getItem(key) ?? "[]");
+  const modalButton = (label) => [...ui("#modal-root").querySelectorAll("button")]
+    .find((item) => item.textContent.trim() === label);
+
+  await addCity("北京");
+  await addCity("天津");
+  await waitFor(() => nodeCount() === 2, "两座城市就绪");
+  ui("#transfer-minutes").value = "30";
+  ui("#transfer-minutes").dispatchEvent(new Event("input"));
+  ui("#save-draft").click();
+  check(stored().length === 1 && stored()[0].plan.nodes.length === 2 && stored()[0].synthetic === true,
+    "暂存写入本机且记录两个城市");
+  check(stored()[0].plan.departureDate === date && stored()[0].plan.referenceDate === date &&
+    stored()[0].plan.minimumTransferMinutes === 30, "暂存保留日期与换乘条件");
+  check(ui("#drafts-list").querySelectorAll('[data-testid="draft-row"]').length === 1, "草稿列表显示一条");
+
+  await addCity("南京");
+  await waitFor(() => nodeCount() === 3, "第三座城市就绪");
+  ui("#ai-tab").click();
+  ui("#ai-input").value = "规划北京到南京";
+  ui("#ai-input").dispatchEvent(new Event("input"));
+  await waitFor(() => !ui("#ai-send").disabled, "AI 发送可用");
+  ui("#ai-send").click();
+  await waitFor(() => ui("#ai-status").dataset.state === "processing" && pending, "AI 回合处理中");
+
+  ui("#drafts-tab").click();
+  ui('#drafts-list [data-testid="draft-open"]').click();
+  await waitFor(() => modalButton("替换并打开"), "打开草稿确认");
+  modalButton("替换并打开").click();
+  await waitFor(() => nodeCount() === 2 && routeNames() === "北京→天津", "草稿恢复两座城市");
+  check(ui("#ai-status").dataset.state === "cancelled" && ui("#ai-status").dataset.reason === "route_changed",
+    "打开草稿终止旧 AI 回合");
+
+  const beforeLate = ui("#replay-results").textContent;
+  pending();
+  await delay(50);
+  check(nodeCount() === 2 && routeNames() === "北京→天津" && ui("#replay-results").textContent === beforeLate,
+    "迟到回执不改写已恢复的草稿路线");
+
+  immediate = true;
+  ui("#ai-tab").click();
+  ui("#ai-input").value = "再规划北京到南京";
+  ui("#ai-input").dispatchEvent(new Event("input"));
+  await waitFor(() => !ui("#ai-send").disabled, "对照回合发送可用");
+  ui("#ai-send").click();
+  await waitFor(() => ui("#ai-status").dataset.state === "completed" && routeNames() === "北京→南京",
+    "对照回合可应用同一回执");
+  check(ui("#replay-results").textContent.includes("G999"), "未取消时回执确实能改写路线");
+
+  const legacy = [{ draftId: "legacy-1", title: "北京 → 南京", updatedAt: new Date().toISOString(), synthetic: true,
+    plan: { nodes: [
+      { nodeId: 1, cityId: "city-0", cityName: "北京", province: "北京市", coordinate: [116, 36],
+        stationId: "STOP-0", stationName: "北京站" },
+      { nodeId: 2, cityId: "city-2", cityName: "南京", province: "江苏省", coordinate: [118, 32],
+        stationId: "STOP-2", stationName: "南京站" },
+    ], startDate: "2026-11-20" } }];
+  localStorage.setItem(key, JSON.stringify(legacy));
+  ui("#drafts-tab").click();
+  ui('#drafts-list [data-testid="draft-open"]').click();
+  await waitFor(() => modalButton("替换并打开"), "旧草稿打开确认");
+  modalButton("替换并打开").click();
+  await waitFor(() => routeNames() === "北京→南京", "旧草稿恢复城市");
+  check(ui("#departure-date").value === "2026-11-20", "旧草稿恢复出发日期");
+
+  localStorage.setItem(key, "{bad");
+  ui("#drafts-tab").click();
+  await waitFor(() => ui("#drafts-list").textContent.includes("无法读取"), "损坏数据提示");
+  const clearButton = [...ui("#drafts-list").querySelectorAll("button")]
+    .find((item) => item.textContent.trim() === "清除损坏数据");
+  check(clearButton, "损坏数据提供清除入口");
+  clearButton.click();
+  await waitFor(() => modalButton("清除"), "清除损坏数据确认");
+  modalButton("清除").click();
+  await waitFor(() => localStorage.getItem(key) === null, "损坏数据已清除");
+  check(ui("#drafts-list").textContent.includes("暂无本机草稿"), "清除后回到空态");
+
+  // 混合坏记录：铁路目录仍初始化，有效草稿可读，可显式只清理坏记录。
+  localStorage.setItem(key, JSON.stringify([null, legacy[0]]));
+  await reload("混合记录重新加载");
+  await waitFor(() => ui("#dataset-summary").textContent.includes(dataset.version), "混合记录下铁路目录仍加载");
+  ui("#drafts-tab").click();
+  await waitFor(() => ui("#drafts-status").textContent.includes("无法读取"), "混合记录提示");
+  check(ui("#drafts-list").querySelectorAll('[data-testid="draft-row"]').length === 1, "混合记录仍显示可读草稿");
+  const cleanButton = [...ui("#drafts-list").querySelectorAll("button")]
+    .find((item) => item.textContent.trim() === "清理损坏记录");
+  check(cleanButton, "混合记录提供清理入口");
+  cleanButton.click();
+  await waitFor(() => modalButton("清理"), "清理损坏记录确认");
+  modalButton("清理").click();
+  await waitFor(() => stored().length === 1 && stored()[0].draftId === "legacy-1", "清理只删除坏记录并保留有效草稿");
+
+  // 损坏键在用户确认前不得被暂存覆盖。
+  const broken = "{bad";
+  localStorage.setItem(key, broken);
+  await reload("损坏键重新加载");
+  await waitFor(() => ui("#dataset-summary").textContent.includes(dataset.version), "损坏键下铁路目录仍加载");
+  await addCity("北京");
+  await waitFor(() => nodeCount() === 1, "损坏键下可添加城市");
+  ui("#save-draft").click();
+  check(localStorage.getItem(key) === broken, "未确认清除时暂存覆盖了损坏原值");
+  check(ui("#draft-save-status").dataset.tone === "error", "损坏键下暂存应报错");
+
+  // 已有多条草稿时新增不得静默淘汰。
+  const many = Array.from({ length: 50 }, (_, i) => ({ ...legacy[0], draftId: `keep-${i}` }));
+  localStorage.setItem(key, JSON.stringify(many));
+  await reload("多条草稿重新加载");
+  await waitFor(() => ui("#dataset-summary").textContent.includes(dataset.version), "多条草稿下铁路目录仍加载");
+  await addCity("北京");
+  await waitFor(() => nodeCount() === 1, "多条草稿下可添加城市");
+  ui("#save-draft").click();
+  await waitFor(() => stored().length === 51, "新增一条后保留全部旧草稿");
+  check(many.every((old) => stored().some((row) => row.draftId === old.draftId)), "旧草稿被静默淘汰");
+
+  output.textContent = "通过：暂存条件、草稿列表、旧草稿兼容、打开草稿终止 AI 回合、迟到回执隔离、混合/损坏数据处理与多草稿保留。";
+} catch (error) {
+  output.textContent = `失败：${error.message}`;
+  throw error;
+}
+</script>
+</html>

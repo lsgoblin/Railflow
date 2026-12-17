@@ -8,6 +8,8 @@ import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
+import { clearDrafts, clearInvalidDrafts, draftStorageStatus, getDraft, invalidDraftCount, listDrafts,
+  removeDraft, saveDraft } from "./drafts.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -31,6 +33,10 @@ const aiCancel = $("#ai-cancel");
 const aiStatus = $("#ai-status");
 const aiRecovery = $("#ai-recovery");
 const aiLog = $("#ai-log");
+const draftsList = $("#drafts-list");
+const draftsStatus = $("#drafts-status");
+const saveDraftButton = $("#save-draft");
+const draftSaveStatus = $("#draft-save-status");
 const nodes = [];
 const stationLists = new Map();
 const stations = new Map();
@@ -122,7 +128,8 @@ function addCity(city, station) {
 
 function mapFocusTarget() {
   if (panel.dataset.compact === "true") return toggle;
-  return $("#route-panel").hidden ? $("#ai-tab") : search;
+  if ($("#route-panel").hidden) return $("#drafts-panel").hidden ? $("#ai-tab") : $("#drafts-tab");
+  return search;
 }
 
 function addMapLocation(city, station, keyboard) {
@@ -227,7 +234,10 @@ function renderNodes() {
             const previous = [...nodes];
             nodes.splice(index, 1);
             editNodes(previous, (nodes[index] ?? nodes.at(-1))?.id, "trash");
-            if (!nodes.length) search.focus();
+            if (!nodes.length) {
+              clearVisibleDraftIdentity();
+              search.focus();
+            }
           }))),
       el("div", { class: "replay-node-stations" },
         !first && stationSelect(node, "arrivalStopId", "到站", entry?.items),
@@ -544,13 +554,14 @@ function renderGeometryStatuses() {
 
 function showTab(name, focus = false) {
   setCollapsed(false);
-  for (const tab of [$("#route-tab"), $("#ai-tab")]) {
+  for (const tab of [$("#route-tab"), $("#ai-tab"), $("#drafts-tab")]) {
     const active = tab.id === `${name}-tab`;
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = active ? 0 : -1;
     $(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
     if (active && focus) tab.focus();
   }
+  if (name === "drafts") renderDrafts();
 }
 
 function syncAiInput() {
@@ -633,6 +644,414 @@ function visibleRoute() {
   return { nodes: [...nodes], plan, geometry, selectedTrain, appliedSuggestion, departureEdited,
     departureDate: departure.value, referenceDate: reference.value, transferValue: transfer.value, status: status.textContent };
 }
+
+/* ---------- 本机草稿（FR-SAVE-01） ---------- */
+
+const draftTimeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
+
+function formatDraftTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : draftTimeFormat.format(date);
+}
+
+function draftNodeSnapshot(node) {
+  return {
+    cityId: node.city.cityId,
+    cityName: node.city.name,
+    arrivalStopId: node.arrivalStopId,
+    departureStopId: node.departureStopId,
+    stayDays: node.stayDays,
+  };
+}
+
+function currentPlanSnapshot() {
+  return {
+    nodes: nodes.map(draftNodeSnapshot),
+    startDate: departure.value,
+    departureDate: departure.value,
+    referenceDate: reference.value,
+    minimumTransferMinutes: transfer.validity.valid ? transfer.valueAsNumber : undefined,
+  };
+}
+
+function normalizeDraftNode(node) {
+  if (!node || typeof node !== "object") {
+    return { cityId: "", cityName: "", arrivalStopId: "", departureStopId: "", stayDays: "" };
+  }
+  return {
+    cityId: node.cityId ?? node.city?.cityId ?? "",
+    cityName: node.cityName ?? node.city?.name ?? "",
+    arrivalStopId: node.arrivalStopId ?? node.stationId ?? "",
+    departureStopId: node.departureStopId ?? node.stationId ?? "",
+    stayDays: Number.isFinite(node.stayDays) ? node.stayDays : "",
+  };
+}
+
+function normalizedDraftPlan(plan = {}) {
+  const source = Array.isArray(plan.nodes) ? plan.nodes : [];
+  return {
+    nodes: source.map((node, index) => {
+      const normalized = normalizeDraftNode(node);
+      const last = index === source.length - 1;
+      if (index === 0) normalized.arrivalStopId = "";
+      if (last) normalized.departureStopId = "";
+      if (index === 0 || last) normalized.stayDays = "";
+      else normalized.stayDays = Number.isFinite(normalized.stayDays) ? normalized.stayDays : 1;
+      return normalized;
+    }),
+    departureDate: plan.departureDate ?? plan.startDate ?? "",
+    referenceDate: plan.referenceDate ?? "",
+    minimumTransferMinutes: Number.isFinite(plan.minimumTransferMinutes) ? plan.minimumTransferMinutes : "",
+  };
+}
+
+function draftSignature(plan) {
+  return JSON.stringify(normalizedDraftPlan(plan));
+}
+
+function hasWorkspaceContent() {
+  return nodes.length > 0;
+}
+
+/* 草稿身份按趟保存：同一趟更新同一条，不同趟各存各的。 */
+function visibleDraftId() {
+  return trips.get(visibleTrip)?.draftId;
+}
+
+function visibleDraftSignature() {
+  return trips.get(visibleTrip)?.draftSignature;
+}
+
+function setVisibleDraftIdentity(draftId, signature) {
+  const trip = trips.get(visibleTrip);
+  if (!trip) return;
+  if (draftId) trip.draftId = draftId;
+  else delete trip.draftId;
+  if (signature) trip.draftSignature = signature;
+  else delete trip.draftSignature;
+}
+
+function clearVisibleDraftIdentity() {
+  setVisibleDraftIdentity(undefined, undefined);
+}
+
+/* 同一草稿 ID 在会话内只允许一个趟次持有：写入身份前先释放其他趟的旧绑定，
+   避免旧趟凭同一 ID 静默覆盖较新的存档。 */
+function claimDraftIdentity(draftId, signature) {
+  if (draftId) {
+    for (const [number, trip] of trips) {
+      if (number !== visibleTrip && trip.draftId === draftId) {
+        delete trip.draftId;
+        delete trip.draftSignature;
+      }
+    }
+  }
+  setVisibleDraftIdentity(draftId, signature);
+}
+
+function clearDraftIdentity(draftId) {
+  for (const trip of trips.values()) {
+    if (trip.draftId && trip.draftId === draftId) {
+      delete trip.draftId;
+      delete trip.draftSignature;
+    }
+  }
+}
+
+function isWorkspaceDirty() {
+  if (!hasWorkspaceContent()) return false;
+  if (!visibleDraftId()) return true;
+  return draftSignature(currentPlanSnapshot()) !== visibleDraftSignature();
+}
+
+function setDraftSaveStatus(text, error = false) {
+  draftSaveStatus.textContent = text;
+  draftSaveStatus.dataset.tone = error ? "error" : "muted";
+}
+
+function setDraftsStatus(text, error = false) {
+  draftsStatus.textContent = text;
+  draftsStatus.dataset.tone = error ? "error" : "muted";
+  draftsStatus.setAttribute("role", error ? "alert" : "status");
+}
+
+function draftChain(plan = {}) {
+  return (Array.isArray(plan.nodes) ? plan.nodes : [])
+    .map((node) => node?.cityName ?? node?.city?.name ?? "")
+    .filter(Boolean)
+    .join(" → ");
+}
+
+function draftMeta(draft) {
+  const plan = draft.plan ?? {};
+  const conditions = [
+    plan.departureDate ?? plan.startDate,
+    plan.referenceDate && `参考 ${plan.referenceDate}`,
+    Number.isFinite(plan.minimumTransferMinutes) && `换乘 ${plan.minimumTransferMinutes} 分钟`,
+  ].filter(Boolean);
+  return [draftChain(plan), ...conditions, formatDraftTime(draft.updatedAt)].filter(Boolean).join(" · ");
+}
+
+function renderDrafts() {
+  draftsList.replaceChildren();
+  setDraftsStatus("");
+  const storage = draftStorageStatus();
+  if (storage === "unavailable") {
+    draftsList.append(el("div", { class: "empty-state" },
+      el("p", { class: "state-note", text: "浏览器本地存储不可用，无法保存或打开本机草稿。" })));
+    return;
+  }
+  if (storage === "corrupt") {
+    draftsList.append(el("div", { class: "empty-state" },
+      el("p", { class: "state-note", text: "本机草稿数据无法读取，可能已损坏。" }),
+      el("div", { class: "state-action" }, button("清除损坏数据", () => {
+        openModal({
+          title: "清除损坏的本机草稿数据？",
+          body: el("p", { class: "state-note", text: "这些数据已经无法读取，清除后不会影响当前行程。" }),
+          actions: [
+            { label: "取消", variant: "secondary" },
+            { label: "清除", variant: "primary", onClick: () => {
+              const result = clearDrafts();
+              if (!result.ok) {
+                setDraftsStatus(errorText(result.error), true);
+                return false;
+              }
+              renderDrafts();
+              refreshDraftAvailability();
+              setDraftsStatus("已清除损坏的本机草稿数据。");
+            } },
+          ],
+        });
+      }))));
+    return;
+  }
+  const drafts = listDrafts();
+  if (storage === "mixed") {
+    const invalid = invalidDraftCount();
+    setDraftsStatus(`有 ${invalid} 条草稿记录无法读取，原数据已保留。`, true);
+    draftsList.append(el("div", { class: "state-action" }, button("清理损坏记录", () => {
+      openModal({
+        title: "清理无法读取的草稿记录？",
+        body: el("p", { class: "state-note", text: `将删除 ${invalid} 条无法读取的记录，保留全部可读草稿。` }),
+        actions: [
+          { label: "取消", variant: "secondary" },
+          { label: "清理", variant: "primary", onClick: () => {
+            const result = clearInvalidDrafts();
+            if (!result.ok) {
+              setDraftsStatus(errorText(result.error), true);
+              return false;
+            }
+            renderDrafts();
+            setDraftsStatus(`已清理 ${result.removed} 条无法读取的记录。`);
+          } },
+        ],
+      });
+    })));
+  }
+  if (!drafts.length) {
+    draftsList.append(el("div", { class: "empty-state" },
+      el("p", { class: "state-note", text: "暂无本机草稿。在「路线」里暂存当前行程后会显示在这里。" })));
+    return;
+  }
+  const list = el("ul", { class: "trip-list" });
+  for (const draft of drafts) {
+    const title = draft.title || "未命名行程";
+    const main = el("button", {
+      class: "trip-main",
+      attrs: { type: "button", "data-testid": "draft-open", "data-draft-id": draft.draftId },
+      on: { click: () => requestOpenDraft(draft) },
+    },
+      el("span", { class: "trip-title", text: title }),
+      el("span", { class: "trip-meta", text: draftMeta(draft) }));
+    const discard = el("button", {
+      class: "icon-button",
+      html: ICONS.trash,
+      attrs: { type: "button", "aria-label": `丢弃 ${title}`, title: "丢弃",
+        "data-testid": "draft-discard", "data-draft-id": draft.draftId },
+      on: { click: () => requestDiscardDraft(draft) },
+    });
+    list.append(el("li", { class: "trip-row", dataset: { testid: "draft-row", draftId: draft.draftId } },
+      main, el("div", { class: "trip-actions" }, discard)));
+  }
+  draftsList.append(list);
+}
+
+function saveCurrentDraft({ quiet = false } = {}) {
+  if (!context) {
+    setDraftSaveStatus("历史数据仍在加载，暂时无法暂存。", true);
+    return false;
+  }
+  if (!nodes.length) {
+    setDraftSaveStatus("还没有可暂存的城市。", true);
+    return false;
+  }
+  const snapshot = currentPlanSnapshot();
+  const result = saveDraft({ ...snapshot, draftId: visibleDraftId() ?? undefined });
+  if (!result.ok) {
+    setDraftSaveStatus(errorText(result.error), true);
+    return false;
+  }
+  /* 身份记录在所属趟上，切到另一趟再暂存不会改写这一趟的草稿。 */
+  claimDraftIdentity(result.draft.draftId, draftSignature(result.draft.plan));
+  renderDrafts();
+  setDraftSaveStatus(`已暂存到本机 · ${formatDraftTime(result.draft.updatedAt)}`);
+  if (!quiet) setDraftsStatus(`已暂存「${result.draft.title}」。`);
+  return true;
+}
+
+function requestOpenDraft(draft) {
+  const latest = getDraft(draft.draftId) ?? draft;
+  if (!hasWorkspaceContent() || (latest.draftId === visibleDraftId() && !isWorkspaceDirty())) {
+    restoreDraft(latest);
+    return;
+  }
+  const error = el("p", { class: "field-error", attrs: { role: "alert" } });
+  error.hidden = true;
+  const modal = openModal({
+    title: "打开这个本机草稿？",
+    description: latest.title || "未命名行程",
+    body: el("div", {},
+      el("p", { class: "state-note", text: isWorkspaceDirty()
+        ? "当前行程还有未暂存的修改。打开草稿会替换当前路线和日期。"
+        : "打开草稿会替换当前路线和日期。" }),
+      error),
+    actions: [
+      { label: "取消", variant: "secondary" },
+      { label: "先暂存当前行程", variant: "secondary", onClick: () => {
+        error.hidden = true;
+        if (!saveCurrentDraft({ quiet: true })) {
+          /* 暂存失败时留在当前弹窗里说明原因，不把用户丢回隐藏的路线页。 */
+          error.textContent = draftSaveStatus.textContent || "暂存失败，当前修改仍保留。";
+          error.hidden = false;
+          return false;
+        }
+        /* 保存后再取一次存储中的最新快照，避免打开保存前的旧对象。 */
+        const saved = getDraft(draft.draftId) ?? draft;
+        const restored = restoreDraft(saved);
+        closeModal({ restoreFocus: false });
+        if (!restored) showTab("drafts", true);
+        return false;
+      } },
+      { label: "替换并打开", variant: "primary", onClick: () => {
+        const restored = restoreDraft(latest);
+        closeModal({ restoreFocus: false });
+        if (!restored) showTab("drafts", true);
+        return false;
+      } },
+    ],
+  });
+  return modal;
+}
+
+function draftCityFor(node) {
+  if (!node || typeof node !== "object") return undefined;
+  const cityId = node.cityId ?? node.city?.cityId;
+  if (cityId && cities.has(cityId)) return cities.get(cityId);
+  const name = node.cityName ?? node.city?.name;
+  if (!name) return undefined;
+  const matches = [...cities.values()].filter((city) => city.name === name);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function restoreDraft(draft) {
+  if (!cities.size) {
+    setDraftsStatus("城市目录仍在加载，请稍后再打开草稿。", true);
+    return false;
+  }
+  const savedNodes = Array.isArray(draft.plan?.nodes) ? draft.plan.nodes : [];
+  if (!savedNodes.length) {
+    setDraftsStatus("这个草稿没有可恢复的城市。", true);
+    return false;
+  }
+  const ordered = [];
+  const missing = [];
+  savedNodes.forEach((saved, index) => {
+    const city = draftCityFor(saved);
+    if (!city) {
+      missing.push(saved?.cityName ?? saved?.city?.name ?? `第 ${index + 1} 个城市`);
+      return;
+    }
+    const stationId = saved.stationId ?? undefined;
+    const last = index === savedNodes.length - 1;
+    ordered.push({
+      id: nextNodeId++,
+      city,
+      arrivalStopId: index === 0 ? undefined : (saved.arrivalStopId ?? stationId),
+      departureStopId: last ? undefined : (saved.departureStopId ?? stationId),
+      stayDays: index > 0 && !last ? (Number.isFinite(saved.stayDays) ? saved.stayDays : 1) : undefined,
+    });
+  });
+  if (missing.length) {
+    setDraftsStatus(`草稿中的城市「${missing.join("、")}」不在当前数据目录，无法打开。`, true);
+    return false;
+  }
+
+  planRequest?.abort();
+  planRequest = undefined;
+  invalidateAi();
+  if (targetTrip !== visibleTrip) selectAiTarget(visibleTrip);
+  const trip = trips.get(visibleTrip);
+  delete trip.route;
+  Object.assign(trip, { aiDraft: undefined, aiQueryDraft: undefined, aiPreview: undefined,
+    transfer: undefined, window: undefined, preference: undefined });
+  aiDraft = undefined;
+  aiQueryDraft = undefined;
+  aiPreview = undefined;
+  clearAiPlanActions();
+  renderAiSummary();
+
+  nodes.splice(0, nodes.length, ...ordered);
+  plan = undefined;
+  geometry = new Map();
+  selectedTrain = undefined;
+  appliedSuggestion = undefined;
+  departureEdited = true;
+  departure.value = draft.plan.departureDate || draft.plan.startDate || context.defaultReferenceServiceDate;
+  reference.value = draft.plan.referenceDate || context.defaultReferenceServiceDate;
+  transfer.value = Number.isFinite(draft.plan.minimumTransferMinutes) ? draft.plan.minimumTransferMinutes : "";
+  /* 换乘条件同时写回趟状态，让同一趟的 AI 查询沿用恢复值。 */
+  if (Number.isFinite(draft.plan.minimumTransferMinutes)) trip.transfer = draft.plan.minimumTransferMinutes;
+  else delete trip.transfer;
+  status.textContent = "";
+  claimDraftIdentity(draft.draftId, draftSignature(currentPlanSnapshot()));
+  renderNodes();
+  renderResults();
+  renderMap();
+  for (const { city } of nodes) if (!stationLists.has(city.cityId)) loadStations(city.cityId);
+  showTab("route", true);
+  recalculate();
+  renderDrafts();
+  setDraftsStatus(`已打开「${draft.title || "未命名行程"}」。`);
+  return true;
+}
+
+function requestDiscardDraft(draft) {
+  openModal({
+    title: "丢弃这个本机草稿？",
+    description: draft.title || "未命名行程",
+    body: el("p", { class: "state-note", text: "只删除这个浏览器保存的草稿，不影响当前正在编辑的行程。" }),
+    actions: [
+      { label: "取消", variant: "secondary" },
+      { label: "丢弃", variant: "primary", onClick: () => {
+        const result = removeDraft(draft.draftId);
+        if (!result.ok) {
+          setDraftsStatus(errorText(result.error), true);
+          return false;
+        }
+        clearDraftIdentity(draft.draftId);
+        renderDrafts();
+        setDraftsStatus(`已丢弃「${draft.title || "未命名行程"}」。`);
+      } },
+    ],
+  });
+}
+
+function refreshDraftAvailability() {
+  const unavailable = draftStorageStatus() === "unavailable";
+  saveDraftButton.disabled = unavailable;
+  if (unavailable) setDraftSaveStatus("浏览器本地存储不可用，无法暂存。", true);
+}
+
 
 function selectAiTarget(number) {
   if (number === targetTrip) return;
@@ -1243,9 +1662,13 @@ async function loadContext() {
     details.append(el("ul", {}, context.dataset.warnings.map((warning) => el("li", { text: warning }))));
   }
   status.textContent = "";
-  search.disabled = false;
   recalculate();
-  await loadCities();
+  /* 城市目录就绪后再放开搜索：打开草稿依赖 cities，避免恢复时目录仍为空。 */
+  try {
+    await loadCities();
+  } finally {
+    search.disabled = false;
+  }
 }
 
 async function loadCities() {
@@ -1278,15 +1701,21 @@ async function loadMapStations() {
 }
 
 toggle.addEventListener("click", () => setCollapsed(toggle.getAttribute("aria-expanded") === "true"));
-for (const name of ["route", "ai"]) {
+const tabNames = ["route", "ai", "drafts"];
+for (const name of tabNames) {
   const tab = $(`#${name}-tab`);
   tab.addEventListener("click", () => showTab(name));
   tab.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    showTab(event.key === "Home" ? "route" : event.key === "End" ? "ai" : name === "ai" ? "route" : "ai", true);
+    const index = tabNames.indexOf(name);
+    const next = event.key === "Home" ? tabNames[0]
+      : event.key === "End" ? tabNames.at(-1)
+        : tabNames[(index + (event.key === "ArrowRight" ? 1 : -1) + tabNames.length) % tabNames.length];
+    showTab(next, true);
   });
 }
+saveDraftButton.addEventListener("click", () => saveCurrentDraft());
 aiInput.addEventListener("input", syncAiInput);
 aiCancel.addEventListener("click", () => {
   if (aiTurn?.cancel()) aiInput.focus();
@@ -1380,4 +1809,6 @@ initMapController({
   renderMap();
   if (selectedPlace) map.locatePlace(mapPadding());
 });
+renderDrafts();
+refreshDraftAvailability();
 loadContext();
