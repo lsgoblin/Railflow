@@ -77,7 +77,7 @@ function fixedResult(body, request, type = "complete") {
     DATE_OUTSIDE_COVERAGE: "date_outside_coverage" }[outcome] ?? "goal_reached";
   const action = { NO_MATCH: "ASK", UNCONNECTABLE: "EXPLAIN", PARTIAL: "EXPLAIN", TIMEOUT: "END",
     DATE_OUTSIDE_COVERAGE: "EXPLAIN" }[outcome] ?? (boundary === "QUERY_ONLY" ? "PREVIEW" : "APPLY");
-  return { requestId, dispatchedCalls: calls.length, request: type === "invalid" ? { ...request, minimumTransferMinutes: 1 } : request,
+  return { requestId, targetTrip: body.targetTrip, dispatchedCalls: calls.length, request: type === "invalid" ? { ...request, minimumTransferMinutes: 1 } : request,
     action, reason, receipt, calls };
 }
 window.fixtureTimeout = (ms) => {

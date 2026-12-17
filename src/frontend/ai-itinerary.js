@@ -127,7 +127,7 @@ export function questions(draft, coverageStart, coverageEnd) {
   if (!draft.referenceDate || draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd) {
     needs.push(`请给出 ${coverageStart} 至 ${coverageEnd} 内的历史参考日。`);
   }
-  if (draft.minimumTransferMinutes == null) needs.push("最短换乘间隔设为多少分钟？");
+  if (draft.minimumTransferMinutes == null && !draft.transferConflict) needs.push("换乘至少留多少分钟？");
   if (draft.stops.some((node) => !Number.isInteger(node.stayDays ?? 1))) needs.push("请给出有效的停留天数。");
   return needs;
 }
