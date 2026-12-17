@@ -32,3 +32,10 @@ target/
 
 # Local tool hooks (Java modernization assistant)
 /.github/modernize/
+
+# Railway data bundles and database backups
+/data/**/*.gz
+/data/**/*.zip
+/data/**/*.pbf
+/data/**/*.geojson
+/data/**/*.sql

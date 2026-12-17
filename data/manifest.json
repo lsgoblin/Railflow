@@ -1,0 +1,18 @@
+{
+  "release": "data-v1.0.0",
+  "base": {
+    "version": "gtfs-20261116-085531",
+    "file": "gtfs-20261116-085531.zip",
+    "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261116-085531/output_gtfs.zip",
+    "bytes": 73465159,
+    "sha256": "4D60E72512C4595B516A5E13BE41235C87620A1C39D38FD2310E1094A5D9666D",
+    "originalTrips": 9195
+  },
+  "supplement": {
+    "file": "rail-geometry.ndjson.gz",
+    "bytes": 63267773,
+    "sha256": "3206E1BB78B4C02A143801F8F66945AD6EA9E778A92C311B10798449CCA6AAEC",
+    "contentSha256": "d07b5c7d011d4d32ef1bd0dfe28d2dd8b3b6b85dcb6a0b783af0223a28d98dce",
+    "counts": {"HISTORICAL_MATCH": 609, "HISTORICAL_PROXY": 22, "INFERRED_UNVERIFIED": 1980}
+  }
+}

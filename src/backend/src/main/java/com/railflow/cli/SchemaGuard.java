@@ -196,6 +196,20 @@ public final class SchemaGuard {
         return EXPECTED;
     }
 
+    static List<TableSpec> supplementTables() {
+        return List.of(new TableSpec("rail_geometry_supplement", List.of(
+                col("dataset_id", "bigint", false), id("trip_id", "varchar(128)"),
+                id("route_id", "varchar(128)"),
+                id("source_type", "enum('HISTORICAL_MATCH','HISTORICAL_PROXY','INFERRED_UNVERIFIED')"),
+                id("method", "varchar(100)"), col("point_count", "int unsigned", false),
+                text("geometry_geojson", "longtext"), bin("geometry_sha256", "char(64)", "ascii_general_ci"),
+                col("provenance", "json", false), col("imported_at", "timestamp", true)),
+                List.of("dataset_id", "trip_id"),
+                List.of(new IndexSpec(false, List.of("dataset_id", "source_type"))),
+                List.of(CheckSpec.expression("rail_geometry_supplement_chk_1",
+                        "(point_count >= 2) and json_valid(geometry_geojson)"))));
+    }
+
     static List<TableSpec> savedTables() {
         var owner = col("owner_id", "bigint", false);
         var identifier = bin("id", "char(36)", "ascii_bin");
