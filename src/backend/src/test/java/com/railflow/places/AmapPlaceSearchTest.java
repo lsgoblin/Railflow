@@ -29,7 +29,77 @@ class AmapPlaceSearchTest {
     private static final String FIXTURE_KEY = "test-only-key";
     private final AtomicInteger calls = new AtomicInteger();
     private final AtomicReference<String> rawQuery = new AtomicReference<>();
+    private final AtomicReference<String> path = new AtomicReference<>();
     private HttpServer server;
+
+    private static final String CITY = """
+            {"status":"1","pois":[
+              {"id":"A","name":"人民公园","cityname":"南宁市","location":"108,22","type":"公园"},
+              {"id":"A","name":"重复","cityname":"南宁市","location":"108,22"},
+              {"id":"B","name":"人民公园","cityname":"南宁市","adname":"兴宁区","address":[],"location":"108,22.01"},
+              {"id":"C","name":"人民公园","cityname":"桂林市","location":"108,22.02"},
+              {"id":"D","name":"未核实","location":"108,22.03"},
+              {"name":"缺ID","cityname":"南宁市","location":"108,22.04"},
+              {"id":"E","name":"远处","cityname":"南宁市","location":"108,23"}
+            ]}
+            """;
+
+    @Test
+    void citySearchKeepsDistinctNamesakesAndOptionalFields() throws Exception {
+        var search = start(FIXTURE_KEY, 200, CITY, Duration.ZERO, Duration.ZERO);
+        var result = search.attractions("南宁", null, null, 2, null);
+        assertNull(result.center());
+        assertEquals(3, result.items().size());
+        assertEquals("公园", result.items().get(0).category());
+        assertNull(result.items().get(1).category());
+        assertEquals("兴宁区", result.items().get(1).district());
+        assertNull(result.items().get(1).address());
+        assertNull(result.items().get(1).distanceMeters());
+        assertTrue(rawQuery.get().contains("city=%E5%8D%97%E5%AE%81&citylimit=true&types=110000"));
+        assertTrue(rawQuery.get().contains("&page=2"));
+        search.attractions("南宁市", "人民公园", null, 1, null);
+        assertFalse(rawQuery.get().contains("types="));
+        assertTrue(rawQuery.get().contains("keywords="));
+    }
+
+    @Test
+    void nearbyUsesRoundedCenterAndComputesDistanceWithoutProviderDistance() throws Exception {
+        var search = start(FIXTURE_KEY, 200, CITY, Duration.ZERO, Duration.ZERO);
+        var station = new AmapPlaceSearch.Center("STATION", "南宁站", new BigDecimal("108.0000004"),
+                new BigDecimal("22"), null);
+        var result = search.attractions("南宁", null, "110101", 1, station);
+        assertEquals("/around", path.get());
+        assertTrue(rawQuery.get().contains("types=110101&location=108.000000,22.000000&radius=5000"));
+        assertEquals(station, result.center());
+        assertEquals(2, result.items().size());
+        assertEquals(0, result.items().get(0).distanceMeters());
+        var poi = new AmapPlaceSearch.Center("POI", "人民公园", station.longitude(), station.latitude(), "A");
+        var nearby = search.attractions("南宁", null, null, 1, poi);
+        assertEquals(1, nearby.items().size());
+        assertEquals("B", nearby.items().get(0).poiId());
+        assertEquals(1112, nearby.items().get(0).distanceMeters());
+    }
+
+    @Test
+    void invalidScopeNeverConsumesQuotaAndEmptyResultsStayEmpty() throws Exception {
+        var search = start(FIXTURE_KEY, 200, EMPTY, Duration.ZERO, Duration.ofMinutes(1));
+        assertThrows(ApiException.class, () -> search.attractions(" ", "公园", null, 1, null));
+        assertThrows(ApiException.class, () -> search.attractions("南宁", null, "bad", 1, null));
+        assertThrows(ApiException.class, () -> new AmapPlaceSearch.Center("POI","地点", BigDecimal.ONE, BigDecimal.ONE, null));
+        assertThrows(ApiException.class, () -> new AmapPlaceSearch.Center("STATION","站", BigDecimal.ONE, BigDecimal.TEN.pow(2), null));
+        assertEquals(0, calls.get());
+        assertTrue(search.attractions("南宁", null, null, 1, null).items().isEmpty());
+        assertEquals(ErrorCode.PLACE_SEARCH_RATE_LIMITED, assertThrows(ApiException.class, () -> search.search("站")).code());
+    }
+
+    @Test
+    void unverifiedCityIsNotReportedAsAnEmptySearch() throws Exception {
+        var search = start(FIXTURE_KEY, 200, """
+                {"status":"1","pois":[{"id":"A","name":"公园","location":"108,22","cityname":[]}]}
+                """, Duration.ZERO, Duration.ZERO);
+        assertEquals(ErrorCode.PLACE_SEARCH_UNAVAILABLE, assertThrows(ApiException.class,
+                () -> search.attractions("南宁", null, null, 1, null)).code());
+    }
 
     @AfterEach
     void stopServer() {
@@ -127,9 +197,10 @@ class AmapPlaceSearchTest {
 
     private AmapPlaceSearch start(String key, int status, String body, Duration bodyDelay, Duration interval) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/fixture", exchange -> {
+        server.createContext("/", exchange -> {
             try (exchange) {
                 calls.incrementAndGet();
+                path.set(exchange.getRequestURI().getPath());
                 rawQuery.set(exchange.getRequestURI().getRawQuery());
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(status, bytes.length);

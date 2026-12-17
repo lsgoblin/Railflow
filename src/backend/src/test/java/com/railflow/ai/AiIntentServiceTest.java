@@ -297,6 +297,83 @@ class AiIntentServiceTest {
                 () -> controller.question(data, connection)).code());
     }
 
+    @Test
+    void pendingDateAllowsOnlyExactReadOnlyReferenceAndPreservesDraft() throws Exception {
+        var ctx = mapper.readTree("""
+                {"intentRouting":true,"naturalDialogue":true,"pendingQuestion":"哪天出发？",
+                 "origin":"广州","destination":"桂林","stops":[{"place":"南宁","stayDays":2}],
+                 "operation":"CREATE","boundary":"ITINERARY_CHANGE","targetTrip":1,
+                 "attraction":{"city":"南宁","names":["甲公园","乙山"]}}
+                """);
+        JsonNode original = ctx.deepCopy();
+        var request = new AtomicReference<JsonNode>();
+        var model = fixture(200, """
+                {"operation":"CREATE","boundary":"ITINERARY_CHANGE","departureOffsetDays":1}
+                """, Duration.ofSeconds(3), request);
+        for (String query : List.of("第二个附近呢？", "第2项周边", "第二个景点附近呢?")) {
+            var result = model.parse(query, ctx);
+            assertEquals(AiIntentService.Operation.ATTRACTIONS, result.operation());
+            assertEquals(AiIntentService.AttractionAction.NEARBY, result.attraction().action());
+            assertEquals(List.of(2), result.attraction().indices());
+            assertNull(result.boundary());
+            assertNull(result.railPreferences());
+            assertNull(result.departureDate());
+        }
+        assertNull(request.get());
+        assertEquals(original, ctx);
+        var answer = model.parse("明天出发", ctx);
+        assertEquals(LocalDate.of(2026, 11, 27), answer.departureDate());
+        assertEquals(original, mapper.readTree(request.get().at("/messages/1/content").asText()).get("context"));
+    }
+
+    @Test
+    void ambiguousOrMixedReferencesStillRequireStrictModelDecoding() throws Exception {
+        var ctx = mapper.readTree("""
+                {"pendingQuestion":"哪天出发？","attraction":{"city":"南宁","names":["甲","乙"]}}
+                """);
+        var model = fixture(200, """
+                {"operation":"ATTRACTIONS","operation":null,"attraction":{"action":"NEARBY","indices":[2]}}
+                """, Duration.ofSeconds(3), new AtomicReference<>());
+        for (String query : List.of("第三个附近呢？", "第二个附近呢？加入第一项", "明天出发，第二个附近呢？")) {
+            assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class, () -> model.parse(query, ctx)).code());
+        }
+        assertThrows(ApiException.class, () -> model.parse("第二个附近呢？", mapper.createObjectNode()));
+    }
+
+    @Test
+    void keepsMixedGoalsAndRoutesFollowUpWithoutRailConditions() throws Exception {
+        var service = service(Duration.ofSeconds(3));
+        var today = LocalDate.of(2026, 12, 16);
+        var mixed = service.decode(response("stop", """
+                {"operation":"CREATE","boundary":"ITINERARY_CHANGE","origin":"广州","destination":"桂林",
+                 "stops":[{"place":"南宁","action":"STOP"}],"attraction":{"action":"SEARCH","city":"南宁"}}
+                """), today);
+        assertEquals("桂林", mixed.destination());
+        assertEquals("南宁", mixed.stops().get(0).place());
+        assertNull(mixed.departureDate());
+        assertEquals("南宁", mixed.attraction().city());
+        var follow = service.decode(response("stop", """
+                {"operation":"ATTRACTIONS","attraction":{"action":"NEARBY","indices":[2]}}
+                """), today);
+        assertNull(follow.boundary());
+        assertEquals(List.of(2), follow.attraction().indices());
+        var answer = service.decode(response("stop", """
+                {"operation":"CREATE","boundary":"ITINERARY_CHANGE","departureOffsetDays":1}
+                """), today);
+        assertEquals(today.plusDays(1), answer.departureDate());
+        assertNull(answer.attraction());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"action\":\"ADD\",\"all\":true}", "{\"action\":\"REMOVE\",\"indices\":[0]}",
+            "{\"action\":\"NEARBY\",\"longitude\":120}", "{\"action\":\"PLAN\"}"})
+    void rejectsUncontrolledAttractionCommands(String command) throws Exception {
+        var service = service(Duration.ofSeconds(3));
+        byte[] body = response("stop", "{\"operation\":\"ATTRACTIONS\",\"attraction\":" + command + "}");
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class,
+                () -> service.decode(body, LocalDate.of(2026, 12, 16))).code());
+    }
+
     private AiIntentService fixture(int status, String content, Duration timeout,
                                     AtomicReference<JsonNode> request) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -313,7 +390,7 @@ class AiIntentServiceTest {
     }
 
     private AiIntentService service(Duration timeout) {
-        return new AiIntentService("test-only-key", URI.create("http://127.0.0.1:" + server.getAddress().getPort()
+        return new AiIntentService("test-only-key", URI.create("http://127.0.0.1:" + (server == null ? 1 : server.getAddress().getPort())
                 + "/chat/completions"), "fixture", mapper, BEIJING, timeout);
     }
 

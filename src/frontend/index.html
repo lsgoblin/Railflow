@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
   <link rel="stylesheet" href="./atlas.css?v=20261216-calendar">
+  <link rel="stylesheet" href="./attractions.css">
 </head>
 <body>
   <svg class="map-color-definitions" width="0" height="0" aria-hidden="true" focusable="false">
@@ -124,6 +125,7 @@
 
     <section class="map-region" id="map-region" aria-label="城市与铁路轨迹地图">
       <div class="map-canvas" id="map-canvas"></div>
+      <aside id="stay-preview" aria-label="景点详情" hidden></aside>
       <p class="map-notice" id="map-status" role="status" hidden></p>
       <button type="button" id="map-preview" hidden>预览中 · 退出预览</button>
       <div class="map-tools" role="group" aria-label="地图工具">
@@ -150,6 +152,6 @@
 
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=20261216-calendar"></script>
+  <script type="module" src="./app.js?v=20261216-stay"></script>
 </body>
 </html>

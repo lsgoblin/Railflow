@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -41,10 +42,10 @@ import org.springframework.stereotype.Service;
 @Profile("web")
 public class AiIntentService {
     private static final String PROMPT = """
-            你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，使用下面的字段，未知或本轮未改字段填 null。
-            {"origin":null,"destination":null,"region":null,"suggestedCity":null,"departureDate":null,
-             "departureOffsetDays":null,"referenceDate":null,"minimumTransferMinutes":null,"preference":null,"stops":[],
-            "operation":null,"boundary":null,"continueWhen":null,"alternatives":null,"railPreferences":null,"reply":null}
+            你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，先写 operation，每个键只能出现一次。
+            省略未知或本轮未改字段。允许的字段为 operation、boundary、origin、destination、region、suggestedCity、
+            departureDate、departureOffsetDays、referenceDate、minimumTransferMinutes、preference、stops、continueWhen、
+            alternatives、railPreferences、reply、attraction。不要把 context 原样复制进回复。
             operation 必填：CREATE 新建行程、MODIFY 明确要求修改行程、QUERY 查询或仅预览、COMPARE 比较、
             EXPLAIN 解释已有方案、ATTRACTIONS 查询停留景点、GREETING 问候、OUT_OF_SCOPE 超出范围。
             纯问候、致谢、简短闲聊（包括“哈哈，我还没想好”）用 GREETING，能力咨询或无关请求用 OUT_OF_SCOPE。
@@ -87,7 +88,7 @@ public class AiIntentService {
             用户未指定换乘下限时无需补问。明确说某趟恢复默认或清空换乘下限时，使用 clearTransfer=true，分钟数用 null。
             不把当前时窗、已确认换乘或会话值复制到本轮输出。第二趟的条件不可指派给第一趟。
             撤销会话设置时同时标明会话范围。跨午夜先确认具体日期和该日时段，不猜测是哪一天。
-            EXPLAIN 可只填目标趟次，其他普通对话将 railPreferences 留空。
+            EXPLAIN 和 ATTRACTIONS 可只填目标趟次，其他普通对话将 railPreferences 留空。
             用户只说明软偏好或补充信息且尚未要求查车时，collectOnly 为 true。已进入查询、正在补答查询条件时为 false。
             中间停靠变更填 stops 数组，字段为 place、action、stayDays、position、relativeTo。
             动作为 STOP（加停或修改停留天数）、REMOVE（移除中间节点）、PASS（仅经过）、TRANSFER（指定换乘）、
@@ -116,10 +117,10 @@ public class AiIntentService {
             例如有两趟时“其中一趟改到明天”输出 {"operation":"MODIFY","boundary":"ITINERARY_CHANGE",
             "departureOffsetDays":1,"railPreferences":{"targetTrip":-1},"stops":[],"reply":null}。
             仅当 context.naturalDialogue 为 true 时启用 reply，使用简短自然的中文纯文本，最多160字，不带换行：
-            1. GREETING、OUT_OF_SCOPE、ATTRACTIONS 必须给 reply。贴合用户语气和当下对话。
+            1. GREETING、OUT_OF_SCOPE 必须给 reply。ATTRACTIONS 有结构化动作时省略 reply。贴合用户语气和当下对话。
             仅在单独打招呼且有 pendingQuestion 时，回应后顺势带回这一个问题；无待答问题就简单回应。
             用户还没想好时只表示理解，不提任何问题。可按本地时刻表和短期模拟规律规划，模拟结果未经实际开行确认，不能查实时余票、购票或支付，
-            查景点引导到路线卡片，不执行无关任务。不能假装已查询或修改。
+            景点由工具处理，reply 不给事实或执行结果。不执行无关任务。不能假装已查询或修改。
             2. 用户纠正条件时用 reply 简短确认本轮新条件，如“好，那就从深圳北出发。”，不追问，不承诺执行结果。
             3. 其他情况 reply 为 null，补问另行生成。只输出上述 JSON 字段，不编造路线、车次、票价或坐标。
             先逐项填全所有新条件，再决定是否需要 reply。不能只在 reply 里提到条件。补答中没有纠正就不要确认或追问。
@@ -129,6 +130,18 @@ public class AiIntentService {
             当前 QUERY 待补日期，“说错了，从深圳北走，明天”输出 {"operation":"QUERY","boundary":"QUERY_ONLY",
             "origin":"深圳北","departureOffsetDays":1,"stops":[],"reply":"好，改从深圳北出发。"}
             待补日期时“哈哈，我还没想好”输出 {"operation":"GREETING","reply":"没关系，想好了再告诉我就行。"}
+            景点请求必须另填 attraction，格式为
+            {"action":"SEARCH","city":"南宁","all":false,"keyword":"山水","exclude":["商业街"],"indices":[],"names":[],"station":false}。
+            纯景点和景点追问一律 ATTRACTIONS，即使铁路待补也不改变铁路条件。混合时保留铁路 operation 和全部铁路条件，
+            如“广州经南宁到桂林，顺便推荐南宁景点”填 CREATE，南宁为 STOP，并填 attraction 的 SEARCH 和 city 南宁。
+            city 仅填用户明确的目标城市，否则 null。全程或沿途推荐 all=true。只把本次兴趣关键词放 keyword，无则 null。
+            “想拍山水，不看商业街”如上例。“沿途呢”SEARCH all=true。“换一批”NEXT。“第二个附近呢”NEARBY indices=[2]，
+            “它附近”NEARBY 不填序号或名称，“三街两巷附近的公园”NEARBY names=["三街两巷"] keyword="公园"，
+            “下车附近”NEARBY station=true。问玩法或适合拍照吗用 DETAIL。仅在明确要求增删景点时才用 ADD 或 REMOVE，
+            “把第一和第三个加入南宁”ADD indices=[1,3]，“移除青秀山”REMOVE names=["青秀山"]。序号从1起，仅提取原话中的名称或序号，
+            不从 context.attraction 猜测身份。“看看我的旅行计划”或汇总已选用 SUMMARY。其余消息 attraction=null。
+            即使 pendingQuestion 正在补问出发日，“第二个附近呢？”的完整输出也只有
+            {"operation":"ATTRACTIONS","attraction":{"action":"NEARBY","indices":[2]}}。
             """;
     private static final String TRIP_ANSWER_PROMPT = """
             现在正在确认 context.pendingTripRequest 的目标趟次。若本轮只回答目标趟次，额外输出 resumeTrip=true，
@@ -146,7 +159,7 @@ public class AiIntentService {
             """;
     private static final Set<String> FIELDS = Set.of("origin", "destination", "region", "suggestedCity", "departureDate",
             "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops",
-            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip");
+            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction");
     private static final Set<String> RAIL_PREFERENCE_FIELDS = Set.of(
             "targetTrip", "earliest", "latest", "clearWindow", "clearTransfer", "sessionTransfer", "sessionPreference",
             "clarification", "collectOnly");
@@ -194,10 +207,33 @@ public class AiIntentService {
         return null;
     }
 
+    private static final Pattern NEARBY_INDEX = Pattern.compile(
+            "第\\s*([一二两三四五六七八九十]|[1-9]|10)\\s*(?:个|处|项)?\\s*(?:景点)?\\s*(?:附近|周边)(?:呢)?[？?。]?");
+
+    // Only an entire, unambiguous read-only list reference can bypass model extraction.
+    private static Intent nearbyReference(String message, JsonNode context) {
+        JsonNode list = context.path("attraction");
+        JsonNode names = list.path("names");
+        if (!names.isArray() || !list.path("city").isTextual() || list.path("city").asText().isBlank()) return null;
+        var match = NEARBY_INDEX.matcher(message);
+        if (!match.matches()) return null;
+        String ordinal = match.group(1).replace('两', '二');
+        int index = Character.isDigit(ordinal.charAt(0)) ? Integer.parseInt(ordinal) : "一二三四五六七八九十".indexOf(ordinal) + 1;
+        if (!names.path(index - 1).isTextual() || names.get(index - 1).asText().isBlank()) return null;
+        var nearby = new AttractionCommand(AttractionAction.NEARBY, null, false, null, List.of(),
+                List.of(index), List.of(), false);
+        return new Intent(null, null, null, null, null, null, null, null, List.of(),
+                Operation.ATTRACTIONS, null, null, null, null, null, false, nearby);
+    }
+
     Intent parse(String message, JsonNode context) {
         LocalDate today = LocalDate.now(clock);
         boolean pendingTrip = context.path("pendingTripRequest").isTextual()
                 && !Params.trimUnicodeWhitespace(context.path("pendingTripRequest").textValue()).isEmpty();
+        if (!pendingTrip) {
+            Intent nearby = nearbyReference(message, context);
+            if (nearby != null) return nearby;
+        }
         String prompt = PROMPT + (pendingTrip ? TRIP_ANSWER_PROMPT : "") + "当前北京时间日期：" + today;
         Intent intent = decode(requestModel(prompt, Map.of("message", message, "context", context),
                 null, () -> {}, null), today);
@@ -207,7 +243,7 @@ public class AiIntentService {
                 intent.railPreferences().targetTrip() < 1)) throw invalid();
         if (context.path("naturalDialogue").asBoolean(false) && intent.reply() == null &&
                 (intent.operation() == Operation.GREETING || intent.operation() == Operation.OUT_OF_SCOPE ||
-                        intent.operation() == Operation.ATTRACTIONS)) throw invalid();
+                        intent.operation() == Operation.ATTRACTIONS && intent.attraction() == null)) throw invalid();
         return intent;
     }
 
@@ -401,14 +437,19 @@ public class AiIntentService {
                         if (boundary != null || continueWhen != null || alternatives != null || origin != null ||
                                 destination != null || region != null || departure != null || reference != null ||
                                 transfer != null || preference != null || !stops.isEmpty() ||
-                                (railPreferences != null && (operation != Operation.EXPLAIN ||
+                                (railPreferences != null && (operation != Operation.EXPLAIN && operation != Operation.ATTRACTIONS ||
                                         railPreferences.hasConditionChange()))) throw invalid();
                     }
                 }
             }
+            AttractionCommand command = null;
+            if (data.hasNonNull("attraction")) {
+                if (operation == null || operation == Operation.GREETING || operation == Operation.OUT_OF_SCOPE) throw invalid();
+                command = AttractionCommand.decode(data.get("attraction"));
+            }
             return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
                     preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives, railPreferences,
-                    text(data, "reply", 160, false), flag(data, "resumeTrip"));
+                    text(data, "reply", 160, false), flag(data, "resumeTrip"), command);
         } catch (IOException | DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
@@ -518,7 +559,8 @@ public class AiIntentService {
                          Operation operation, Boundary boundary, ContinueWhen continueWhen, List<Alternative> alternatives,
                          @JsonInclude(JsonInclude.Include.NON_NULL) RailPreferences railPreferences,
                          @JsonInclude(JsonInclude.Include.NON_NULL) String reply,
-                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean resumeTrip) {}
+                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean resumeTrip,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AttractionCommand attraction) {}
 
     public record RailPreferences(Integer targetTrip, String earliest, String latest, boolean clearWindow,
                                   boolean clearTransfer, boolean sessionTransfer, boolean sessionPreference,
@@ -530,6 +572,44 @@ public class AiIntentService {
     }
 
     public enum Clarification { WINDOW, TRANSFER }
+
+    public enum AttractionAction { SEARCH, NEXT, NEARBY, DETAIL, ADD, REMOVE, SUMMARY }
+
+    public record AttractionCommand(AttractionAction action, String city, boolean all, String keyword,
+                                    List<String> exclude, List<Integer> indices, List<String> names, boolean station) {
+        static AttractionCommand decode(JsonNode data) {
+            if (data == null || !data.isObject()) throw invalid();
+            checkFields(data, Set.of("action", "city", "all", "keyword", "exclude", "indices", "names", "station"));
+            var action = enumValue(data, "action", AttractionAction.class);
+            boolean all = flag(data, "all");
+            if (action == null || all && action != AttractionAction.SEARCH && action != AttractionAction.SUMMARY) throw invalid();
+            var indices = new ArrayList<Integer>();
+            for (JsonNode value : array(data, "indices")) {
+                if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 1 || value.intValue() > 1000)
+                    throw invalid();
+                indices.add(value.intValue());
+            }
+            return new AttractionCommand(action, text(data, "city", 64, false), all, text(data, "keyword", 64, false),
+                    terms(data, "exclude"), List.copyOf(indices), terms(data, "names"), flag(data, "station"));
+        }
+
+        private static Iterable<JsonNode> array(JsonNode data, String field) {
+            if (!data.hasNonNull(field)) return List.of();
+            JsonNode values = data.get(field);
+            if (!values.isArray() || values.size() > 10) throw invalid();
+            return values;
+        }
+
+        private static List<String> terms(JsonNode data, String field) {
+            var terms = new ArrayList<String>();
+            for (JsonNode value : array(data, field)) {
+                if (!value.isTextual() || value.textValue().isBlank() || value.textValue().length() > 64
+                        || value.textValue().chars().anyMatch(Character::isISOControl)) throw invalid();
+                terms.add(value.textValue().strip());
+            }
+            return List.copyOf(terms);
+        }
+    }
 
     public record Stop(String place, String action, Integer stayDays, String position, String relativeTo) {}
 

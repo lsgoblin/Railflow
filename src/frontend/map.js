@@ -52,7 +52,7 @@ function transformLng(lng, lat) {
   return ret;
 }
 
-function wgs84ToGcj02(lng, lat) {
+export function wgs84ToGcj02(lng, lat) {
   if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lng, lat];
   let dLat = transformLat(lng - 105.0, lat - 35.0);
   let dLng = transformLng(lng - 105.0, lat - 35.0);
@@ -447,6 +447,19 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
     label(point, 0, 15, marker.name, { fontSize: 11, weight: "400", textClass: "map-label map-label--muted" });
   }
 
+  for (const pin of view.attractions ?? []) {
+    const point = projected(pin.coord);
+    if (!point) continue;
+    const group = svgEl("g", { class: "stay-pin", tabindex: 0, role: "button",
+      "aria-label": pin.label, "data-selected": String(pin.selected), "data-preview": String(pin.preview) });
+    const glyph = svgEl("text", { y: -14, "text-anchor": "middle" });
+    glyph.textContent = pin.selected ? "✓" : pin.number;
+    group.append(svgEl("path", { d: "M0 0 Q-13-10-13-18 A13 13 0 1 1 13-18 Q13-10 0 0Z" }), glyph);
+    bindMapButton(group, pin.open);
+    groupMarkers.append(group);
+    anchor(point, group, (x, y) => { group.style.display = isVisible({ x, y }) ? "" : "none"; });
+  }
+
   const placePoint = view.place && projected(view.place.coord);
   if (placePoint) {
     const group = svgEl("g", { class: "overlay-place", "aria-hidden": "true" });
@@ -523,12 +536,13 @@ function createOfflineAdapter({ container, callbacks }) {
       minLat = Math.min(minLat, coord[1]);
       maxLat = Math.max(maxLat, coord[1]);
     }
-    const spanLng = Math.max(0.4, maxLng - minLng);
-    const spanLat = Math.max(0.4, maxLat - minLat);
+    const sightseeing = lastView?.attractions?.some(pin => pin.coord === points[0]);
+    const spanLng = Math.max(sightseeing ? 0.025 : 0.4, maxLng - minLng);
+    const spanLat = Math.max(sightseeing ? 0.025 : 0.4, maxLat - minLat);
     const availableWidth = Math.max(120, width - pad.left - pad.right);
     const availableHeight = Math.max(120, height - pad.top - pad.bottom);
     scale = Math.min(availableWidth / spanLng, availableHeight / spanLat);
-    scale = Math.max(0.5, Math.min(scale, 3000));
+    scale = Math.max(0.5, Math.min(scale, sightseeing ? 24000 : 3000));
     center = [(minLng + maxLng) / 2, (minLat + maxLat) / 2];
     anchor = { x: pad.left + availableWidth / 2, y: pad.top + availableHeight / 2 };
     redraw();
@@ -551,7 +565,7 @@ function createOfflineAdapter({ container, callbacks }) {
   }
 
   const onPointerDown = (event) => {
-    if (event.button !== 0 || event.target.closest(".overlay-city, .overlay-station, .overlay-marker, .overlay-hit")) return;
+    if (event.button !== 0 || event.target.closest(".overlay-city, .overlay-station, .overlay-marker, .overlay-hit, .stay-pin")) return;
     dragging = { x: event.clientX, y: event.clientY, center: [...center] };
     container.classList.add("dragging");
     container.setPointerCapture?.(event.pointerId);
@@ -568,7 +582,7 @@ function createOfflineAdapter({ container, callbacks }) {
   const onWheel = (event) => {
     event.preventDefault();
     const factor = event.deltaY > 0 ? 0.84 : 1.18;
-    scale = Math.max(1.2, Math.min(scale * factor, 4000));
+    scale = Math.max(1.2, Math.min(scale * factor, lastView?.attractions?.length ? 48000 : Math.max(4000, scale)));
     redraw();
   };
   const onResize = () => {
@@ -603,7 +617,7 @@ function createOfflineAdapter({ container, callbacks }) {
       fitChina(60);
     },
     zoomIn() {
-      scale = Math.min(scale * 1.45, 4000);
+      scale = Math.min(scale * 1.45, lastView?.attractions?.length ? 48000 : Math.max(4000, scale));
       redraw();
     },
     zoomOut() {
@@ -688,7 +702,8 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
     }
     const { padding, points } = pendingFit;
     pendingFit = null;
-    if (!points || lastView?.place?.coord === points[0]) adapterRef.fit(padding, points);
+    if (!points || lastView?.place?.coord === points[0] ||
+      lastView?.attractions?.some(pin => pin.coord === points[0])) adapterRef.fit(padding, points);
   }
 
   function normalizePadding(padding) {
@@ -714,7 +729,8 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
     if (!lastView) return;
     const transform = drawOverlay({ svg, view: lastView, project, width, height, callbacks });
     syncView = null;
-    if (!width || !height || !(lastView.lines?.length || lastView.markers?.length || lastView.place || lastView.gaps?.length)) return;
+    if (!width || !height || !(lastView.lines?.length || lastView.markers?.length || lastView.attractions?.length ||
+      lastView.place || lastView.gaps?.length)) return;
     // 北向二维视图用同一经线上的两个参考点测量实际比例，避免动画中缩放级别取整的误差。
     const center = map.getCenter();
     const reference = map.containerToLngLat(new window.AMap.Pixel(width / 2, height * 0.75));
@@ -814,8 +830,9 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       if (!points.length) return;
       const pad = normalizePadding(padding);
       const { minLng, maxLng, minLat, maxLat } = boundsOf(points);
-      const spanLng = Math.max(0.4, maxLng - minLng);
-      const spanLat = Math.max(0.4, maxLat - minLat);
+      const minimumSpan = lastView?.attractions?.some(pin => pin.coord === points[0]) ? 0.025 : 0.4;
+      const spanLng = Math.max(minimumSpan, maxLng - minLng);
+      const spanLat = Math.max(minimumSpan, maxLat - minLat);
       const boundsCenterLng = (minLng + maxLng) / 2;
       const boundsCenterLat = (minLat + maxLat) / 2;
       const availableWidth = Math.max(200, width - pad.left - pad.right);
@@ -976,7 +993,7 @@ export async function initMapController({ container, sourceEl, noticeEl, config,
   let lastView = null;
 
   function renderView() {
-    adapter?.render(degraded ? { place: lastView.place } : lastView);
+    adapter?.render(degraded ? { place: lastView.place, attractions: lastView.attractions } : lastView);
   }
 
   await start();

@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>广州经南宁至桂林 · 景点联调</title>
+<button disabled>运行景点联调（调用高德，意图使用夹具）</button>
+<button id="live" disabled>验证待补日期时的连续追问（调用模型和高德）</button>
+<button id="transfer" disabled>验证昆明南换乘不计入停留</button>
+<output>正在加载…</output>
+<iframe title="景点联调" src="../?map=offline" style="width:100%;height:90vh;border:0"></iframe>
+<script type="module">
+const frame = document.querySelector("iframe");
+const output = document.querySelector("output");
+const ui = selector => frame.contentDocument.querySelector(selector);
+const all = selector => [...frame.contentDocument.querySelectorAll(selector)];
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function check(value, reason) {
+  if (!value) throw Error(reason);
+}
+async function until(test, reason) {
+  for (let i = 0; i < 500; i++) {
+    if (test()) return;
+    await delay(50);
+  }
+  throw Error(reason);
+}
+function input(element, value) {
+  element.value = value;
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
+async function addCity(name) {
+  const search = ui("#location-search");
+  search.focus();
+  input(search, name);
+  await until(() => ui("#location-city-matches button")?.textContent.includes(name), name);
+  ui("#location-city-matches button").click();
+}
+const trains = () => all("#replay-results .replay-train strong").map(el => el.textContent).join("/");
+let railCalls = 0;
+const start = document.querySelector("button");
+const slots = "#replay-results [data-stay]";
+const stay = city => all(slots).find(el => el.querySelector("strong")?.textContent.startsWith(city));
+const count = (city, n) => stay(city)?.querySelector("strong").textContent.endsWith("已选 " + n);
+function click(root, label) {
+  const button = [...root.querySelectorAll("button")].find(el => el.textContent === label && !el.disabled);
+  check(button, "缺少操作 " + label);
+  button.click();
+}
+let intent, turn, fault, release, model;
+async function send(message, action, city, indices = [], options = {}) {
+  ui("#ai-tab").click();
+  input(ui("#ai-input"), message);
+  await until(() => !ui("#ai-send").disabled, "发送 " + message);
+  intent = action ? { action, city, indices, all: false, station: false, keyword: null, exclude: [], names: [], ...options } : null;
+  model = null;
+  turn = null;
+  ui("#ai-send").click();
+  await until(() => !intent && ui("#ai-cancel").hidden, message);
+  check(!model?.error && !turn?.error, model?.error?.code ?? turn?.error?.code);
+}
+async function checkDraft() {
+  output.textContent = "正在验证规划和推荐混合请求…";
+  await send("我想从广州经南宁去桂林，在南宁停留两天，顺便推荐南宁的景点");
+  check(model?.operation === "CREATE" && model.attraction?.action === "SEARCH", "混合意图");
+  const second = turn?.list?.items[1];
+  check(second && !turn.nodeId && !turn.list.center && second.city.startsWith("南宁"), "无站时按城市探索");
+  check(all("#ai-log [data-poi]").length >= 2 &&
+    all("#ai-log button").every(button => !button.textContent.startsWith("加入")), "草稿只能浏览");
+  output.textContent = "正在验证待补日期时追问第二项…";
+  await send("第二个附近呢？");
+  check(turn?.list?.center?.poiId === second.poiId && !railCalls, "草稿序号追问不触发铁路");
+  check(!ui("#ai-summary").hidden && ui("#ai-summary").textContent.includes("桂林"), "保留铁路草稿");
+  output.textContent = "通过 · 模型解析混合意图、高德城市探索、待补日期时序号追问与草稿保留";
+}
+try {
+  await until(() => ui("#location-search")?.disabled === false, "行程初始化");
+  const win = frame.contentWindow;
+  const request = win.fetch.bind(win);
+  win.fetch = async (url, init) => {
+    const path = new URL(url, win.location.href).pathname;
+    if (path === "/api/replay/plans" || path === "/api/ai/rail-turn") railCalls++;
+    if (path === "/api/ai/intent" && intent) {
+      const attraction = intent;
+      intent = null;
+      return Response.json({ operation: "ATTRACTIONS", attraction });
+    }
+    if (path === "/api/ai/attraction-turn" || path === "/api/ai/intent") {
+      const response = await request(url, init);
+      if (path === "/api/ai/intent") model = await response.clone().json();
+      else turn = await response.clone().json();
+      return response;
+    }
+    if (path === "/api/places/attractions" && fault) {
+      const mode = fault;
+      fault = null;
+      if (mode === "timeout") return Response.json({ error: { code: "PLACE_SEARCH_TIMEOUT" } }, { status: 504 });
+      // Simulate an obsolete empty page arriving despite cancellation.
+      await new Promise(resolve => { release = resolve; });
+      return Response.json({ source: "AMAP", coordinateSystem: "GCJ-02", city: "桂林市", items: [] });
+    }
+    return request(url, init);
+  };
+  output.textContent = "选择用例，刷新后可再次运行。";
+  const cases = [[start, checkRoute], [document.querySelector("#live"), checkDraft],
+    [document.querySelector("#transfer"), checkTransfer]];
+  const run = await new Promise(resolve => {
+    for (const [button, test] of cases) {
+      button.disabled = false;
+      button.onclick = () => resolve(test);
+    }
+  });
+  for (const [button] of cases) button.disabled = true;
+  await run();
+} catch (error) {
+  output.textContent = "失败 " + error.message;
+}
+async function checkTransfer() {
+  output.textContent = "正在查询广州至丽江的换乘方案…";
+  input(ui("#departure-date"), "2026-12-16");
+  await addCity("广州市");
+  await addCity("丽江市");
+  await until(() => ui(".replay-connection")?.textContent.includes("昆明南") &&
+    trains() === "G2937/C454", "昆明南换乘样例");
+  check(all(slots).length === 1 && stay("丽江"), "换乘不应显示找景点");
+  await send("看看我的旅行计划", "SUMMARY");
+  const summary = ui("#ai-log").textContent;
+  check(summary.includes("丽江") && !summary.includes("昆明"), "汇总不包含换乘点");
+  output.textContent = "通过 · 广州至丽江，昆明南换乘不计入游玩停留";
+}
+async function checkRoute() {
+  output.textContent = "正在核对铁路行程…";
+  input(ui("#departure-date"), "2026-12-16");
+  for (const name of ["广州市", "南宁市", "桂林市"]) await addCity(name);
+  input(ui('[data-control="stay"]'), "2");
+  await until(() => ui(".replay-connection")?.textContent.includes("停留 2 天") &&
+    trains() === "D3638/D3904", "南宁两天及两段历史车次");
+  const baseline = railCalls;
+  check(baseline > 0, "未观测到铁路请求");
+  output.textContent = "正在验证南宁到达站与地图预览…";
+  check(all(slots).length === 2, "仅明确停留与终点");
+  click(stay("南宁"), "找景点");
+  await until(() => stay("南宁").querySelectorAll("[data-poi]").length >= 2, "南宁至少两个真实候选");
+  check(stay("南宁").textContent.includes("南宁东附近"), "应以到达站南宁东为中心");
+  const second = stay("南宁").querySelectorAll("[data-poi]")[1];
+  click(second, "地图查看");
+  check(count("南宁", 0) && ui("#stay-preview [data-poi]")?.dataset.poi === second.dataset.poi, "仅预览第二项");
+  await until(() => ui('.stay-pin[data-preview="true"][data-selected="false"]'), "预览图钉");
+  await send("第二个附近呢", "NEARBY", null, [2]);
+  check(turn?.list?.center?.poiId === second.dataset.poi && turn.list.items.length >= 2, "按第二项查周边");
+  const nearby = turn.list.items;
+  await send("第一个适合拍照吗", "DETAIL", "南宁", [1]);
+  check(turn?.poiIds?.[0] === nearby[0].poiId && turn.reply.includes("类别") && count("南宁", 0), "玩法依据与只读查看");
+  output.textContent = "正在验证跨城增删与汇总…";
+  for (let i = 0; i < 2; i++) {
+    await send("把第一和第二个加入南宁", "ADD", "南宁", [1, 2]);
+    check(turn?.poiIds?.length === 2 && count("南宁", 2), "明确加入与重复去重");
+  }
+  ui("#route-tab").click();
+  fault = "timeout";
+  click(stay("桂林"), "找景点");
+  await until(() => stay("桂林").textContent.includes("重试"), "超时后提供重试");
+  check(count("南宁", 2) && count("桂林", 0), "失败保留清单");
+  click(stay("桂林"), "重试");
+  await until(() => stay("桂林").querySelector("[data-poi]"), "重试恢复");
+  click(stay("桂林").querySelector("[data-poi]"), "加入桂林市停留");
+  await send("看看我的旅行计划", "SUMMARY");
+  check(ui("#ai-log").textContent.includes("共选 3 处景点"), "全程三处");
+  ui("#route-tab").click();
+  fault = "late";
+  click(stay("桂林"), "找景点");
+  await until(() => release, "拦截迟到响应");
+  click(stay("南宁").querySelector("[data-poi]"), "移除");
+  release();
+  await send("看看我的旅行计划", "SUMMARY");
+  check(!stay("桂林").textContent.includes("没有匹配") && !stay("桂林").textContent.includes("重试"), "过期空结果被应用");
+  check(count("南宁", 1) && count("桂林", 1) && ui("#ai-log").textContent.includes("共选 2 处景点"), "分城移除及汇总");
+  check(all('.stay-pin[data-selected="true"]').length === 2, "地图已选图钉数量");
+  const name = nearby[1].name;
+  await send("从南宁移除" + name, "REMOVE", "南宁", [], { names: [name] });
+  check(count("南宁", 0) && count("桂林", 1), "对话按名称移除");
+  await send("在南宁找公园，排除商业街", "SEARCH", "南宁", [], { keyword: "公园", exclude: ["商业街"] });
+  const previous = turn?.list;
+  check(previous?.items.length > 0 && previous.center?.name === "南宁东", "兴趣筛选及实际到达站");
+  await send("换一批", "NEXT", "南宁");
+  check(turn?.list?.keyword === "公园" && turn.list.exclude.includes("商业街") &&
+    turn.list.center?.name === previous.center.name && turn.list.page === 2 &&
+    turn.list.items.every(p => !previous.seen.includes(p.poiId)), "换批保留兴趣、排除条件与中心，排除已看项");
+  check(railCalls === baseline && trains() === "D3638/D3904", "景点操作触发铁路变更");
+  output.textContent = "通过 · 真实高德与景点回合，意图夹具 · 南宁东、预览、序号、玩法、去重、跨城、重试、汇总、换批，新增铁路请求 0";
+}
+</script>

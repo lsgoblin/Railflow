@@ -94,7 +94,7 @@ window.fixtureTimeout = (ms) => {
   if ((mode === "header-timeout" || mode === "body-timeout") && ms === 24000) return 100;
   return ms;
 };
-let savedSelection, finishSaving;
+let savedSelection, finishSaving, attractionBody;
 window.fixtureFetch = (url, options) => {
   const { pathname } = new URL(url, location.href);
   if (pathname === "/api/auth/session") return json({ id: "1", account: "fixture" });
@@ -117,8 +117,20 @@ window.fixtureFetch = (url, options) => {
     if (mode === "bad-question") return json({ error: { code: "AI_INVALID_RESPONSE" } }, 502);
     return json({ reply: "模型补问：" + questionBody.question });
   }
+  if (pathname === "/api/ai/attraction-turn") {
+    attractionBody = JSON.parse(options.body);
+    if (mode === "mixed") return json({ error: { code: "PLACE_SEARCH_TIMEOUT" } }, 504);
+    const { requestId, targetTrip, itineraryVersion, nodeId, city } = attractionBody;
+    const ref = { targetTrip, itineraryVersion, nodeId };
+    return json({ ...ref, requestId, action: "SEARCH", dispatchedCalls: 1, poiIds: [], tips: ["可拍风景"],
+      list: { ...ref, city, source: "AMAP", coordinateSystem: "GCJ-02",
+        items: [{ poiId: "fixture", city, name: "测试景点", longitude: 118, latitude: 34 }] } });
+  }
   if (pathname === "/api/ai/intent") {
     intentContext = JSON.parse(options.body).context;
+    if (["mixed", "mixed-missing", "mixed-geometry"].includes(mode)) return json({ operation: "CREATE", boundary: "ITINERARY_CHANGE",
+      origin: mode === "mixed-missing" ? null : "北京", destination: "南京", departureDate: date, referenceDate: date,
+      stops: [], attraction: { action: "SEARCH", city: "南京" } });
     if (mode === "timeout") return json({ error: { code: "AI_TIMEOUT" } }, 504);
     if (mode === "error") return json({ error: { code: "AI_UNAVAILABLE" } }, 502);
     if (mode === "header-timeout") return new Promise((_, reject) => {
@@ -210,7 +222,13 @@ window.fixtureFetch = (url, options) => {
       options.signal.addEventListener("abort", () => { clears++; }, { once: true });
     });
     const chosen = mode === "query-resume" ? { ...primary, departureDate: "2026-11-17", referenceDate: "2026-11-17" } : primary;
-    return json(fixedResult(body, chosen, mode));
+    const result = fixedResult(body, chosen, mode);
+    if (mode === "mixed-geometry") {
+      result.action = "EXPLAIN";
+      result.reason = "geometry_missing";
+      result.receipt.geometries = [];
+    }
+    return json(result);
   }
   throw new Error(`Unexpected path: ${pathname}`);
 };
@@ -546,6 +564,31 @@ try {
   send("你好", "greeting");
   await waitFor(() => state() === "completed", "手动补日期后问候");
   check(!intentContext.pendingQuestion && intentContext.departureDate === date && railCalls === beforeManualDate, "旧补问不再带回");
+  send("北京到南京并推荐南京景点", "mixed");
+  await waitFor(() => state() === "completed", "混合请求");
+  check(attractionBody.nodeId && attractionBody.targetTrip === railBody.targetTrip &&
+    attractionBody.station.name === "南京站" && attractionBody.itineraryVersion > railBody.itineraryVersion &&
+    route().includes("G100") && lastText().includes("重试"), "按已应用行程查景点，超时保留铁路");
+  const previousCalls = railCalls;
+  mode = "retry-stay";
+  ui("#ai-log").lastElementChild.querySelector("button").click();
+  await waitFor(() => state() === "completed" && lastText().includes("测试景点"), "仅重试景点");
+  check(previousCalls === railCalls && route().includes("G100") && ui("[data-stay]").textContent.includes("测试景点"),
+    "重试不派发铁路，候选同步");
+  send("去南京，推荐景点", "mixed-missing");
+  await waitFor(() => state() === "needs_input" && lastText().includes("测试景点"), "缺条件先按城市浏览");
+  check(attractionBody.nodeId === null && !attractionBody.station && !lastText().includes("加入南京停留") &&
+    previousCalls === railCalls, "待补答时不误用已有同城停留和到达站");
+  const savedVersion = visibleVersion();
+  attractionBody = null;
+  send("北京到南京并推荐南京景点", "mixed-geometry");
+  await waitFor(() => state() === "failed" && reason() === "geometry_missing", "缺轨迹保留铁路失败");
+  check(attractionBody?.nodeId === null && !attractionBody.station && !attractionBody.current &&
+    attractionBody.selected.length === 0 && lastText().includes("测试景点") && !lastText().includes("加入南京停留") &&
+    visibleVersion() === savedVersion && !ui("#ai-recovery").hidden, "只浏览草稿城市，不应用或误绑旧行程");
+  mode = "complete";
+  ui("#ai-recovery button").click();
+  await waitFor(() => state() === "completed" && visibleVersion() !== savedVersion, "保留铁路草稿并恢复");
   output.textContent = "通过：自然对话、分步补问、只读纠正、回合预算、状态与失败恢复、手动编辑、迟到回执、多趟续答、路线版本与默认换乘。";
 } catch (error) {
   output.textContent = `失败：${error.message}`;

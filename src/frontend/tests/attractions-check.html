@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>停留景点页面检查</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../atlas.css">
+<link rel="stylesheet" href="../attractions.css">
+<output>检查中</output>
+<div id="cards" style="width:340px"></div>
+<div id="chat"></div>
+<aside id="stay-preview"></aside>
+<div id="map" style="position:absolute;left:360px;top:20px;width:600px;height:520px"></div>
+<script type="module">
+import { createAttractions } from "../attractions.js";
+import { createAiTurn } from "../ai-turn.js";
+import { initMapController } from "../map.js?v=20261216-stay";
+
+const $ = selector => document.querySelector(selector);
+const check = (v, reason) => { if (!v) throw Error(reason); };
+const click = (root, text) => {
+  const button = [...root.querySelectorAll("button")].find(b => b.textContent === text);
+  check(button && !button.disabled, text);
+  button.click();
+};
+async function until(test, reason) {
+  for (let i = 0; i < 120; i++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw Error(reason);
+}
+
+try {
+  const map = await initMapController({ container: $("#map"), callbacks: {}, forceMode: "offline",
+    sourceEl: document.createElement("div"), noticeEl: document.createElement("div"), config: {} });
+  const visit = (id, name) => ({ id, city: { cityId: name, name } });
+  const first = visit(2, "南宁"), second = visit(4, "南宁");
+  const trip = { trip: 1, entry: {}, version: 1, nodes: [visit(1, "广州"), first, visit(3, "桂林"), second],
+    plan: { legs: [{ trains: [{ toStation: { longitude: 108.2, latitude: 22.8, stopName: "南宁东" } }] }] } };
+  const poi = { name: "公园", city: "南宁市", address: "东路", poiId: "a", longitude: 108.3, latitude: 22.8, distanceMeters: 120 };
+  const data = { source: "AMAP", coordinateSystem: "GCJ-02", city: "南宁",
+    items: [poi, { ...poi, poiId: "b", longitude: 108.4, address: "西路" }] };
+  let fail, late, release, request, invalid;
+  const api = {
+    async attractions(params) {
+      request = params;
+      if (late) await new Promise(resolve => { release = resolve; });
+      if (fail) return { ok: false, error: { message: "查询超时" } };
+      return { ok: true, data: { ...data, center: params.centerName ? { name: params.centerName } : null } };
+    },
+    async attractionTurn(body) {
+      const { requestId, nodeId, targetTrip, itineraryVersion, attraction } = body;
+      return { ok: true, data: { requestId, nodeId: invalid ? 99 : nodeId, targetTrip, itineraryVersion,
+        poiIds: ["b"], action: attraction.action, dispatchedCalls: 0 } };
+    },
+  };
+  const panel = $("#cards");
+  const log = $("#chat");
+  const popup = $("#stay-preview");
+  const stays = createAttractions({ getRoute: () => trip, api, popup,
+    redraw: () => map.render({ markers: [], lines: [], gaps: [], attractions: stays.pins() }),
+    fit: points => map.fit(40, points), say: (text, extra) => log.append(text, extra || ""), busy: () => false });
+  const render = () => {
+    panel.replaceChildren(...trip.nodes.slice(1).map(n => stays.slot(n.id)));
+    stays.render();
+  };
+  async function send(action, city) {
+    const turn = createAiTurn({ id: crypto.randomUUID(), routeVersion: trip.version });
+    await stays.handle(turn, { action, city }, "检查", { trip: 1, before: stays.generation });
+    turn.complete();
+  }
+  const slot = id => $('[data-stay="' + id + '"]');
+  const count = id => slot(id).querySelector("strong").textContent;
+  render();
+  click(slot(2), "找景点");
+  await until(() => slot(2).querySelector("[data-poi]"), "加载");
+  check(request.centerKind === "STATION" && request.longitude !== 108.2 && slot(2).textContent.includes("直线 120 米"), "到站转坐标及距离");
+  check(document.querySelectorAll(".stay-pin").length === 2, "候选图钉");
+  $(".stay-pin").dispatchEvent(new MouseEvent("click"));
+  check(!popup.hidden && count(2).endsWith("已选 0"), "预览不加入");
+  click(popup, "加入南宁停留");
+  check(count(2).endsWith("已选 1") && $('.stay-pin[data-selected=true]'), "图钉加入");
+  invalid = true;
+  await send("ADD");
+  check(count(2).endsWith("已选 1"), "拒绝错误停留回执");
+  invalid = false;
+  await send("ADD");
+  await send("ADD");
+  check(count(2).endsWith("已选 2") && log.textContent.includes("已在清单中"), "去重");
+  await send("REMOVE");
+  check(count(2).endsWith("已选 1"), "移除");
+  fail = true;
+  click(slot(4), "找景点");
+  await until(() => slot(4).textContent.includes("重试"), "超时");
+  check(!request.centerKind && count(2).endsWith("已选 1"), "缺站与失败保留");
+  fail = false;
+  click(slot(4), "重试");
+  await until(() => slot(4).querySelector("[data-poi]"), "恢复");
+  click(slot(4), "加入南宁停留");
+  await send("SUMMARY");
+  check(log.textContent.includes("共选 2 处景点"), "同城多停留");
+  const original = trip.entry;
+  trip.entry = {};
+  trip.trip = 2;
+  render();
+  check(stays.pins().length === 0 && count(2).endsWith("已选 0"), "跨行程隔离");
+  trip.entry = original;
+  trip.trip = 1;
+  render();
+  check(stays.pins().length === 2, "切回原行程");
+  await send("REMOVE", "南宁");
+  check(log.textContent.includes("请选择这次要操作的停留") && stays.pins().length === 2, "同城指代补问");
+  trip.nodes.splice(1, 3, second, first, trip.nodes[2]);
+  trip.version++;
+  render();
+  check(count(2).endsWith("已选 1") && count(4).endsWith("已选 1"), "重排");
+  late = true;
+  click(slot(4), "找景点");
+  await until(() => release, "挂起");
+  trip.nodes.splice(1, 1);
+  trip.version++;
+  render();
+  release();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  check(!slot(4) && stays.pins().length === 1 && count(2).endsWith("已选 1"), "删除后旧响应");
+  trip.nodes[1] = visit(2, "柳州");
+  trip.version++;
+  render();
+  check(stays.pins().length === 0, "改城解绑");
+  $("output").textContent = "PASS";
+} catch (error) {
+  $("output").textContent = "FAIL " + error.stack;
+}
+</script>

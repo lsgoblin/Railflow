@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
+import com.railflow.common.Params;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -30,6 +32,7 @@ public class AmapPlaceSearch {
 
     private static final URI AMAP_KEYWORD_SEARCH = URI.create("https://restapi.amap.com/v3/place/text");
     private static final int RESULT_LIMIT = 10;
+    private static final int RADIUS_METERS = 5000;
 
     private final String key;
     private final ObjectMapper mapper;
@@ -54,13 +57,81 @@ public class AmapPlaceSearch {
     }
 
     public Results search(String query) {
+        var results = new LinkedHashMap<String, Place>();
+        JsonNode pois = request(endpoint, "keywords=" + encode(query), 1);
+        for (JsonNode poi : pois) {
+            Place place = readPlace(poi);
+            if (place != null) {
+                results.putIfAbsent(place.poiId(), place);
+                if (results.size() == RESULT_LIMIT) break;
+            }
+        }
+        if (!pois.isEmpty() && results.isEmpty()) throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+        return new Results("AMAP", "GCJ-02", List.copyOf(results.values()));
+    }
+
+    public Attractions attractions(String city, String q, String types, int page, Center center) {
+        city = Params.requireText(Params.trimUnicodeWhitespace(city), "city", 64);
+        q = Params.trimUnicodeWhitespace(q);
+        types = Params.trimUnicodeWhitespace(types);
+        if (page < 1) throw new ApiException(ErrorCode.VALIDATION_FAILED, "页码须为正整数");
+        String params = "city=" + encode(city) + "&citylimit=true";
+        if (q != null && !q.isEmpty()) {
+            params += "&keywords=" + encode(Params.requireText(q, "q", 64));
+        } else if (types == null || types.isEmpty()) {
+            types = "110000";
+        }
+        if (types != null && !types.isEmpty()) {
+            if (!types.matches("[0-9]{6}")) throw new ApiException(ErrorCode.VALIDATION_FAILED, "类别码须为六位数字");
+            params += "&types=" + types;
+        }
+        if (center != null) {
+            params += "&location=" + center.longitude().toPlainString() + "," + center.latitude().toPlainString()
+                    + "&radius=" + RADIUS_METERS + "&sortrule=distance";
+        }
+        JsonNode pois = request(center == null ? endpoint : endpoint.resolve("around"), params, page);
+        var items = new LinkedHashMap<String, Attraction>();
+        boolean hasCity = false;
+        for (JsonNode poi : pois) {
+            Place p = readPlace(poi);
+            if (p == null || p.city() == null) continue;
+            hasCity = true;
+            if (!matchesCity(city, p.city())) continue;
+            if (center != null && p.poiId().equals(center.poiId())) continue;
+            Integer distance = center == null ? null : distanceMeters(center, p);
+            if (distance != null && distance > RADIUS_METERS) continue;
+            items.putIfAbsent(p.poiId(), new Attraction(p.poiId(), p.name(), p.city(), p.district(), p.address(),
+                    p.longitude(), p.latitude(), text(poi, "type"), distance));
+            if (items.size() == RESULT_LIMIT) break;
+        }
+        if (!pois.isEmpty() && !hasCity) throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+        return new Attractions("AMAP", "GCJ-02", city, center, List.copyOf(items.values()));
+    }
+
+    private static boolean matchesCity(String city, String actual) {
+        return city.equals(actual) || (city + "市").equals(actual) || city.equals(actual + "市");
+    }
+
+    private static int distanceMeters(Center from, Place to) {
+        double lat1 = Math.toRadians(from.latitude().doubleValue());
+        double lat2 = Math.toRadians(to.latitude().doubleValue());
+        double delta = Math.toRadians(to.longitude().doubleValue() - from.longitude().doubleValue());
+        double a = Math.pow(Math.sin((lat2 - lat1) / 2), 2)
+                + Math.cos(lat1) * Math.cos(lat2) * Math.pow(Math.sin(delta / 2), 2);
+        return (int) Math.round(2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, a))));
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private JsonNode request(URI target, String params, int page) {
         if (key.isEmpty()) {
             throw new ApiException(ErrorCode.PLACE_SEARCH_NOT_CONFIGURED);
         }
         reserveRequest();
-        URI uri = URI.create(endpoint + "?key=" + URLEncoder.encode(key, StandardCharsets.UTF_8)
-                + "&keywords=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
-                + "&extensions=base&offset=" + RESULT_LIMIT + "&page=1");
+        URI uri = URI.create(target + "?key=" + encode(key) + "&" + params
+                + "&extensions=base&offset=" + RESULT_LIMIT + "&page=" + page);
         HttpRequest request = HttpRequest.newBuilder(uri).header("Accept", "application/json").build();
         HttpResponse<byte[]> response = fetch(request);
         return switch (response.statusCode()) {
@@ -99,7 +170,7 @@ public class AmapPlaceSearch {
         }
     }
 
-    private Results parse(byte[] body) {
+    private JsonNode parse(byte[] body) {
         JsonNode root;
         try {
             root = mapper.readTree(body);
@@ -116,20 +187,7 @@ public class AmapPlaceSearch {
         if (!pois.isArray()) {
             throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
         }
-        var results = new LinkedHashMap<String, Place>();
-        for (JsonNode poi : pois) {
-            Place place = readPlace(poi);
-            if (place != null) {
-                results.putIfAbsent(place.poiId(), place);
-                if (results.size() == RESULT_LIMIT) {
-                    break;
-                }
-            }
-        }
-        if (!pois.isEmpty() && results.isEmpty()) {
-            throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
-        }
-        return new Results("AMAP", "GCJ-02", List.copyOf(results.values()));
+        return pois;
     }
 
     private static ErrorCode providerError(String infoCode) {
@@ -178,6 +236,31 @@ public class AmapPlaceSearch {
 
     public record Results(String source, String coordinateSystem, List<Place> items) {
     }
+
+    public record Center(String kind, String name, BigDecimal longitude, BigDecimal latitude, String poiId) {
+        public Center {
+            name = Params.requireText(Params.trimUnicodeWhitespace(name), "centerName", 128);
+            if ("POI".equals(kind)) {
+                poiId = Params.requireText(Params.trimUnicodeWhitespace(poiId), "poiId", 64);
+            } else if (!"STATION".equals(kind) || poiId != null) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "请确认查询中心类型");
+            }
+            longitude = rounded(longitude, 180);
+            latitude = rounded(latitude, 90);
+        }
+
+        private static BigDecimal rounded(BigDecimal value, int limit) {
+            if (value == null || value.abs().compareTo(BigDecimal.valueOf(limit)) > 0 || Math.abs((long)value.scale()) > 64) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "请确认查询中心坐标");
+            }
+            return value.setScale(6, RoundingMode.HALF_UP);
+        }
+    }
+
+    public record Attractions(String source, String coordinateSystem, String city, Center center, List<Attraction> items) {}
+
+    public record Attraction(String poiId, String name, String city, String district, String address,
+                             BigDecimal longitude, BigDecimal latitude, String category, Integer distanceMeters) {}
 
     public record Place(String poiId, String name, String city, String district, String address,
                         BigDecimal longitude, BigDecimal latitude) {
