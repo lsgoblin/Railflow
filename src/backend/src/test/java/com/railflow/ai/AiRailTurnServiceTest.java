@@ -391,7 +391,7 @@ class AiRailTurnServiceTest {
     private static MvpDtos.SegmentGeometry shape() {
         return new MvpDtos.SegmentGeometry(VERSION, SERVICE_DAY.toString(), TRIP, "shape-745", "VNP", "NKH", 1, 10,
                 "WGS84", "READY", null, List.of(new double[]{116.37338617947037, 39.86247196849267},
-                new double[]{116.37078958009374, 39.86083240046884}), "APPROXIMATE", null, null, null, "fixed fixture");
+                new double[]{116.37078958009374, 39.86083240046884}), "APPROXIMATE", null, null, null, "fixed fixture", "GTFS");
     }
 
     @Configuration(proxyBeanMethods = false)

@@ -18,6 +18,22 @@ import org.junit.jupiter.api.Test;
  */
 class SegmentGeometryCalculatorTest {
 
+    @Test
+    void explicitMileageResolvesRepeatedStationOnlyWhenOnTrackAndNearStation() {
+        var calculator = new SegmentGeometryCalculator();
+        var shape = List.of(metres(0, 0), metres(1000, 0), metres(0, 0), metres(0, 1000));
+        var stops = List.of(shape.get(0), shape.get(3));
+        assertEquals("BOUNDARY_AMBIGUOUS", calculator.compute(shape, stops, 0, 1).reason());
+        double secondVisit = SegmentGeometryCalculator.cumulative(shape)[2];
+        Result result = calculator.compute(shape, stops, 0, 1, List.of(secondVisit, 3000.0));
+        assertTrue(result.ready());
+        assertEquals(2, result.points().size());
+        for (double invalid : List.of(-1.0, 1000.0, 4000.0, Double.NaN)) {
+            assertEquals("BOUNDARY_AMBIGUOUS", calculator.compute(shape, stops, 0, 1,
+                    List.of(invalid, 3000.0)).reason());
+        }
+    }
+
     private static final double ORIGIN_LAT = 30.0;
     private static final double ORIGIN_LON = 120.0;
 

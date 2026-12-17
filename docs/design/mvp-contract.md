@@ -143,7 +143,7 @@ JSON ID、日期和原始时刻是 string；sequence/seconds/count 为非负整�
 - TripSummary：`segmentId:string, tripId:string, trainName:string, serviceId:string, shapeId:string nullable, boardSequence:integer, alightSequence:integer, from:StopTime, to:StopTime`。trainName 优先 trip_short_name，空时 route_short_name，再空时 trip_id；不修改 tripId。segmentId 为 `tripId:boardSequence:alightSequence`，在同一版本/日期查询上下文唯一，不能代替完整运行身份。
 - TripSearch：`datasetVersion:string, referenceServiceDate:string, fromStopId:string, toStopId:string, items:TripSummary[], total:integer, emptyReason:string nullable, replayLabel:string`；有结果 emptyReason=null，无结果仅上述两个值。
 - TripStops：`datasetVersion:string, referenceServiceDate:string, tripId:string, trainName:string, serviceId:string, shapeId:string nullable, stops:StopTime[]`；stops 按 stopSequence 升序。
-- SegmentGeometry：`datasetVersion:string, referenceServiceDate:string, tripId:string, shapeId:string nullable, fromStopId:string, toStopId:string, boardSequence:integer, alightSequence:integer, coordinateSystem:"WGS84", status:"READY"|"UNAVAILABLE", reason:string nullable, points:number[][], accuracy:"APPROXIMATE", method:"ORDERED_PROJECTION_200M_V1", fromDistanceMeters:number nullable, toDistanceMeters:number nullable, source:string`。points 是 `[longitude,latitude]` 数组；READY 至少两个有序不同位置点，reason=null、两端距离必有；UNAVAILABLE points=[]，reason 必有。不可将 READY 解读为当前开行、当前售票或已完成真实底图逐段核验。
+- SegmentGeometry：`datasetVersion:string, referenceServiceDate:string, tripId:string, shapeId:string nullable, fromStopId:string, toStopId:string, boardSequence:integer, alightSequence:integer, coordinateSystem:"WGS84", status:"READY"|"UNAVAILABLE", reason:string nullable, points:number[][], accuracy:"APPROXIMATE", method:"ORDERED_PROJECTION_200M_V1", fromDistanceMeters:number nullable, toDistanceMeters:number nullable, source:string, sourceType:string nullable`。points 是 `[longitude,latitude]` 数组；READY 至少两个有序不同位置点，reason=null、两端距离必有；UNAVAILABLE points=[]，reason 必有。不可将 READY 解读为当前开行、当前售票或已完成真实底图逐段核验。
 - ImportRun：`runId:integer, status:string, startedAt:string, finishedAt:string nullable, elapsedMs:integer nullable, errorCode:string nullable, message:string, fileCounts:object, warnings:string[]`；状态为 §3 的流水状态。SUCCEEDED/NOOP按§3.1带可追溯警告，API不能继续只取files而漏掉warnings。
 - ImportPage：`datasetVersion:string, items:ImportRun[], total:integer, offset:integer, limit:integer, hasMore:boolean`。
 
@@ -151,14 +151,14 @@ JSON ID、日期和原始时刻是 string；sequence/seconds/count 为非负整�
 
 ## 7. 几何匹配、精度与缺失语义
 
-轨迹始终来自同版本 shape，阈值是本轮明确的技术容差，不是已核实的测绘精度。固定包缺距离字段，采用以下保守、可复现判定，不能靠样例硬编码 shape 下标。
+优先使用同版本 shape，无关联或无点时按 dataset_id、trip_id 读取 rail_geometry_supplement 的 WGS84 LineString。响应保留原 shapeId，sourceType 区分 GTFS、HISTORICAL_MATCH、HISTORICAL_PROXY、INFERRED_UNVERIFIED，source 标明来源。补充轨迹附带 stop_projections 时须逐站匹配 trip_id、code 和 seq 后采用其站位重新投影，错配返回 BOUNDARY_UNRESOLVED；未附时使用 GTFS 站位。补充站位有多个候选时，允许使用该站明确记录的 s_m 沿线里程插值，须在折线范围内、距站位不超过 200 米并通过全程站序校验。无有效里程时保留原多解判定。两类数据共用以下裁剪规则，阈值是本轮明确的技术容差，不是已核实的测绘精度。固定包缺距离字段，采用以下保守、可复现判定，不能靠样例硬编码 shape 下标。
 
 1. 按 shape_pt_sequence 读 WGS84 折线，去除相邻相同坐标但保留映射；小于两点为 INVALID_SHAPE。累计里程 s 用相邻点球面距离，保持形状原方向。
 2. 对该 trip 的每个停站，将坐标投影到每条 shape 线段：在以站点为原点的局部等距近似平面 `x=R*cos(lat0)*(lon-lon0), y=R*(lat-lat0)`（弧度，R=6371008.8m）上作垂足，t 截到 [0,1]；得到 distance 和 s。非有限/越界站点坐标为 INVALID_STATION_COORDINATE。候选要求 distance<=200m。
 3. 只保留沿连续折线的距离函数局部极小，不把所有相邻线段投影合并为一个 run。每段以未截断的垂足参数 u 判定：若 0<u<1，保留内部垂足；内部顶点仅在前段 u>=1 且后段 u<=0 时保留；首点仅在首段 u<=0、末点仅在末段 u>=1 时保留。u 接近 0/1 的判断 epsilon=1e-9。然后应用 200m 距离阈值；仅将沿线 s 相差<=0.01m 的同一顶点/同一位置数值重复去重。不同 s 的两次经过即使坐标相近、线段相邻、s 间隔不足 400m，也必须分别保留，不能强选全局最近点。
 4. 在全趟 stop_sequence 顺序上保留 s 非递减的可行候选链；可用前向/后向可达性计算，不能指数枚举。无候选或无可行链为 BOUNDARY_UNRESOLVED；多个可行链若所乘起/终任一端仍对应多个不同 s 候选，为 BOUNDARY_AMBIGUOUS；只有两端候选均唯一且 sFrom<sTo 才允许返回 READY。
 5. 从原始 shape 取 sFrom 到 sTo 的折线，边界使用对应投影点，仅保留中间原始点，去除相邻重复点。不得追加车站到 shape 的直线、继续画到整趟终点、按停站下标切 shape 或强制反转轨迹来通过验收。
-6. 无 shape 关联/无对应点时为 NO_SHAPE；shape 不合法为 INVALID_SHAPE；站点坐标不合法为 INVALID_STATION_COORDINATE；200m 内无候选/顺序无法满足为 BOUNDARY_UNRESOLVED；多重匹配为 BOUNDARY_AMBIGUOUS。上述均 HTTP 200 + UNAVAILABLE，不清掉文字车次，不冒充 HTTP 故障。
+6. 原始与补充均缺时为 NO_SHAPE；shape 不合法为 INVALID_SHAPE；站点坐标不合法为 INVALID_STATION_COORDINATE；200m 内无候选/顺序无法满足为 BOUNDARY_UNRESOLVED；多重匹配为 BOUNDARY_AMBIGUOUS。上述均 HTTP 200 + UNAVAILABLE，不清掉文字车次，不冒充 HTTP 故障。
 
 通过边界定位仅表示“源关联与顺序边界可匹配”。200m 容差内的端点为近似，DTO 保留距离与 accuracy；实际铁路走向仍必须在真实底图逐段核对。若真实样例不满足上述规则，登记测量/失败交决策修订，不提高容差或硬选最近点掩盖失败。
 

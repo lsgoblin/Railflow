@@ -58,7 +58,7 @@ public final class MvpDtos {
                                   String fromStopId, String toStopId, int boardSequence, int alightSequence,
                                   String coordinateSystem, String status, String reason, List<double[]> points,
                                   String accuracy, String method, Double fromDistanceMeters,
-                                  Double toDistanceMeters, String source) {
+                                  Double toDistanceMeters, String source, String sourceType) {
     }
 
     public record ImportRun(long runId, String status, String startedAt, String finishedAt, Long elapsedMs,

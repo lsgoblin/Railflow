@@ -745,12 +745,21 @@ function adoptComparisonPlan(group, preview) {
   }
 }
 
+function trackLabel(shape) {
+  switch (shape.sourceType) {
+    case "HISTORICAL_MATCH": return "历史匹配轨迹";
+    case "HISTORICAL_PROXY": return "历史轨迹（站位推算）";
+    case "INFERRED_UNVERIFIED": return "推算轨迹（未核验）";
+    default: return shape.accuracy === "APPROXIMATE" ? "铁路轨迹（近似截取）" : "铁路轨迹可用";
+  }
+}
+
 function renderGeometryStatuses() {
   const shapes = routePreview?.geometry ?? geometry;
   for (const label of visibleResults().querySelectorAll("[data-geometry]")) {
     const shape = shapes.get(label.dataset.geometry);
     label.textContent = !shape ? "正在读取铁路轨迹…" : shape.status === "READY" && shape.points?.length > 1
-      ? shape.accuracy === "APPROXIMATE" ? "铁路轨迹（近似截取）" : "铁路轨迹可用"
+      ? trackLabel(shape)
       : shape.status === "ERROR" ? `轨迹加载失败（${errorText(shape.error)}）`
         : `铁路轨迹缺失${geometryReasons[shape.reason] ? `（${geometryReasons[shape.reason]}）` : ""}`;
   }
@@ -964,7 +973,7 @@ function explainAiPlan(number) {
     const shape = geometry.get(trainKey(leg, index));
     const track = !shape ? "轨迹仍在读取" : shape.status === "ERROR" ? "轨迹读取失败"
       : shape.status === "READY" && shape.points?.length > 1
-        ? shape.accuracy === "APPROXIMATE" ? "轨迹为近似截取" : "轨迹可用"
+        ? trackLabel(shape)
         : geometryReasons[shape.reason] ?? "轨迹缺失";
     return `${trip.trainName}${trip.calendarSource?.startsWith("SIMULATED_") ? "（模拟推算）" : ""}：${clock(departureDateTime)} ${trip.from.stopName} → ${clock(arrivalDateTime)} ${trip.to.stopName}（${track}）`;
   }));

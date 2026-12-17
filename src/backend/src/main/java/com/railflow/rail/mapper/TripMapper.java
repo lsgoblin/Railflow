@@ -13,6 +13,13 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface TripMapper {
 
+    record Supplement(String sourceType, int pointCount, String geometryGeojson, String projections) {}
+
+    @Select("SELECT source_type, point_count, geometry_geojson, "
+            + "JSON_EXTRACT(provenance, '$.stop_projections') AS projections FROM rail_geometry_supplement "
+            + "WHERE dataset_id = #{datasetId} AND trip_id = #{tripId}")
+    Supplement findSupplement(@Param("datasetId") long datasetId, @Param("tripId") String tripId);
+
     @Select("SELECT t.trip_id, t.route_id, t.service_id, t.trip_short_name, t.trip_headsign, t.shape_id, "
             + "r.route_short_name FROM gtfs_trip t "
             + "LEFT JOIN gtfs_route r ON r.dataset_id = t.dataset_id AND r.route_id = t.route_id "

@@ -473,7 +473,7 @@ class AiRailToolsTest {
         when(geometry.segment(VERSION, trip, day.toString(), from, to, Integer.toString(board),
                 Integer.toString(alight))).thenReturn(new MvpDtos.SegmentGeometry(VERSION, day.toString(), trip,
                         shape, from, to, board, alight, "WGS84", ready ? "READY" : "UNAVAILABLE",
-                        ready ? null : "NO_SHAPE", List.of(), "APPROXIMATE", null, null, null, "fixed fixture"));
+                        ready ? null : "NO_SHAPE", List.of(), "APPROXIMATE", null, null, null, "fixed fixture", "GTFS"));
     }
 
     private void trip(String id, String name, String service, String shape, LocalDate day, String from,

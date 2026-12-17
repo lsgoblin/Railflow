@@ -45,6 +45,11 @@ public final class SegmentGeometryCalculator {
     }
 
     public Result compute(List<Point> rawShape, List<Point> stops, int boardIndex, int alightIndex) {
+        return compute(rawShape, stops, boardIndex, alightIndex, List.of());
+    }
+
+    public Result compute(List<Point> rawShape, List<Point> stops, int boardIndex, int alightIndex,
+                          List<Double> stationMeters) {
         List<Point> shape = dedupeAdjacent(rawShape);
         if (shape.size() < 2) {
             return Result.unavailable("INVALID_SHAPE");
@@ -56,7 +61,26 @@ public final class SegmentGeometryCalculator {
             if (!isFinite(stop)) {
                 return Result.unavailable("INVALID_STATION_COORDINATE");
             }
-            candidates.add(candidatesForStop(shape, s, stop));
+            List<Candidate> options = candidatesForStop(shape, s, stop);
+            if (options.size() > 1 && !stationMeters.isEmpty()) {
+                // An explicit along-line position distinguishes repeated visits to the same station.
+                double meter = stationMeters.get(candidates.size());
+                if (Double.isFinite(meter) && meter >= 0 && meter <= s[s.length - 1]) {
+                    int i = 1;
+                    while (s[i] < meter) {
+                        i++;
+                    }
+                    double t = (meter - s[i - 1]) / (s[i] - s[i - 1]);
+                    Point a = shape.get(i - 1);
+                    Point b = shape.get(i);
+                    Point point = new Point(lerp(a.lat(), b.lat(), t), lerp(a.lon(), b.lon(), t));
+                    double distance = vertexDistance(stop, point);
+                    if (distance <= MAX_DISTANCE_METERS) {
+                        options = List.of(new Candidate(meter, distance, point.lat(), point.lon()));
+                    }
+                }
+            }
+            candidates.add(options);
         }
 
         int n = stops.size();

@@ -4,7 +4,10 @@ import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
 import com.railflow.geometry.SegmentGeometryCalculator;
-import com.railflow.importer.FixedPackage;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.railflow.geometry.SegmentGeometryCalculator.Point;
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.mapper.TripMapper;
 import com.railflow.rail.model.ShapePointRow;
@@ -29,7 +32,11 @@ public class GeometryService {
     private final TripMapper tripMapper;
     private final TripService tripService;
 
-    public GeometryService(DatasetResolver datasetResolver, TripMapper tripMapper, TripService tripService) {
+    private final ObjectMapper json;
+
+    public GeometryService(DatasetResolver datasetResolver, TripMapper tripMapper, TripService tripService,
+                           ObjectMapper json) {
+        this.json = json;
         this.datasetResolver = datasetResolver;
         this.tripMapper = tripMapper;
         this.tripService = tripService;
@@ -66,57 +73,103 @@ public class GeometryService {
             throw new ApiException(ErrorCode.SEGMENT_ORDER_INVALID);
         }
 
-        MvpDtos.SegmentGeometry unavailable = unavailable(version, referenceDate, trip, fromStopId, toStopId,
-                boardSequence, alightSequence);
-        if (trip.shapeId == null || trip.shapeId.isBlank()) {
-            return withReason(unavailable, "NO_SHAPE");
-        }
-        List<ShapePointRow> shapeRows = tripMapper.findShapePoints(datasetId, trip.shapeId);
-        if (shapeRows.isEmpty()) {
-            return withReason(unavailable, "NO_SHAPE");
-        }
-        List<SegmentGeometryCalculator.Point> shape = new ArrayList<>(shapeRows.size());
-        for (ShapePointRow row : shapeRows) {
-            if (row.shapePtLat == null || row.shapePtLon == null) {
-                return withReason(unavailable, "INVALID_SHAPE");
-            }
-            shape.add(new SegmentGeometryCalculator.Point(row.shapePtLat.doubleValue(),
-                    row.shapePtLon.doubleValue()));
-        }
-        List<SegmentGeometryCalculator.Point> stopPoints = new ArrayList<>(stops.size());
-        for (StopTimeRow stop : stops) {
-            if (stop.stopLat == null || stop.stopLon == null) {
-                return withReason(unavailable, "INVALID_STATION_COORDINATE");
-            }
-            stopPoints.add(new SegmentGeometryCalculator.Point(stop.stopLat.doubleValue(),
-                    stop.stopLon.doubleValue()));
-        }
-
-        SegmentGeometryCalculator.Result result =
-                new SegmentGeometryCalculator().compute(shape, stopPoints, boardIndex, alightIndex);
-        if (!result.ready()) {
-            return withReason(unavailable, result.reason());
-        }
+        List<ShapePointRow> rows = trip.shapeId == null || trip.shapeId.isBlank()
+                ? List.of() : tripMapper.findShapePoints(datasetId, trip.shapeId);
+        TripMapper.Supplement supplement = rows.isEmpty() ? tripMapper.findSupplement(datasetId, tripId) : null;
+        String type = supplement != null ? supplement.sourceType() : rows.isEmpty() ? null : "GTFS";
+        String source = supplement != null ? "rail_geometry_supplement · " + type + " · " + version
+                : source(version);
+        var result = clip(rows, supplement, stops, boardIndex, alightIndex);
         return new MvpDtos.SegmentGeometry(version, referenceDate.toString(), tripId, trip.shapeId, fromStopId,
-                toStopId, boardSequence, alightSequence, "WGS84", "READY", null, result.points(), "APPROXIMATE",
-                SegmentGeometryCalculator.METHOD, result.fromDistanceMeters(), result.toDistanceMeters(), source(version));
+                toStopId, boardSequence, alightSequence, "WGS84", result.status(), result.reason(), result.points(),
+                "APPROXIMATE", SegmentGeometryCalculator.METHOD, result.fromDistanceMeters(), result.toDistanceMeters(),
+                source, type);
     }
 
-    private MvpDtos.SegmentGeometry unavailable(String version, LocalDate referenceDate, TripRow trip,
-                                                String fromStopId, String toStopId, int boardSequence,
-                                                int alightSequence) {
-        return new MvpDtos.SegmentGeometry(version, referenceDate.toString(), trip.tripId, trip.shapeId, fromStopId,
-                toStopId, boardSequence, alightSequence, "WGS84", "UNAVAILABLE", null, List.of(), "APPROXIMATE",
-                SegmentGeometryCalculator.METHOD, null, null, source(version));
+    private SegmentGeometryCalculator.Result clip(List<ShapePointRow> rows, TripMapper.Supplement supplement,
+                                                  List<StopTimeRow> stops, int board, int alight) {
+        List<Point> shape = new ArrayList<>(rows.size());
+        if (rows.isEmpty()) {
+            if (supplement == null) {
+                return SegmentGeometryCalculator.Result.unavailable("NO_SHAPE");
+            }
+            if (!readSupplement(supplement, shape)) {
+                return SegmentGeometryCalculator.Result.unavailable("INVALID_SHAPE");
+            }
+        }
+        for (ShapePointRow row : rows) {
+            if (row.shapePtLat == null || row.shapePtLon == null) {
+                return SegmentGeometryCalculator.Result.unavailable("INVALID_SHAPE");
+            }
+            shape.add(new Point(row.shapePtLat.doubleValue(), row.shapePtLon.doubleValue()));
+        }
+        List<Double> meters = new ArrayList<>();
+        List<Point> stations = new ArrayList<>(stops.size());
+        if (supplement != null && supplement.projections() != null) {
+            if (!readStations(supplement.projections(), stops, stations, meters)) {
+                return SegmentGeometryCalculator.Result.unavailable("BOUNDARY_UNRESOLVED");
+            }
+        } else {
+            for (StopTimeRow stop : stops) {
+                if (stop.stopLat == null || stop.stopLon == null) {
+                    return SegmentGeometryCalculator.Result.unavailable("INVALID_STATION_COORDINATE");
+                }
+                stations.add(new Point(stop.stopLat.doubleValue(), stop.stopLon.doubleValue()));
+            }
+        }
+        return new SegmentGeometryCalculator().compute(shape, stations, board, alight, meters);
     }
 
-    private MvpDtos.SegmentGeometry withReason(MvpDtos.SegmentGeometry base, String reason) {
-        return new MvpDtos.SegmentGeometry(base.datasetVersion(), base.referenceServiceDate(), base.tripId(),
-                base.shapeId(), base.fromStopId(), base.toStopId(), base.boardSequence(), base.alightSequence(),
-                base.coordinateSystem(), "UNAVAILABLE", reason, List.of(), base.accuracy(), base.method(), null, null,
-                base.source());
+    // Some supplemental lines were generated against corrected station positions.
+    // Bind every position to the timetable before re-running the ordered projection.
+    private boolean readStations(String raw, List<StopTimeRow> stops, List<Point> stations, List<Double> meters) {
+        try {
+            JsonNode positions = json.readTree(raw);
+            if (!positions.isArray() || positions.size() != stops.size()) {
+                return false;
+            }
+            for (int i = 0; i < stops.size(); i++) {
+                StopTimeRow stop = stops.get(i);
+                JsonNode position = positions.get(i);
+                if (!stop.tripId.equals(position.path("trip_id").asText())
+                        || !stop.stopId.equals(position.path("code").asText())
+                        || !Integer.toString(stop.stopSequence).equals(position.path("seq").asText())) {
+                    return false;
+                }
+                meters.add(position.path("s_m").asDouble(Double.NaN));
+                stations.add(new Point(position.path("lat").asDouble(Double.NaN),
+                        position.path("lon").asDouble(Double.NaN)));
+            }
+            return true;
+        } catch (JsonProcessingException invalid) {
+            return false;
+        }
     }
 
+    private boolean readSupplement(TripMapper.Supplement row, List<Point> shape) {
+        try {
+            JsonNode line = json.readTree(row.geometryGeojson());
+            JsonNode coordinates = line.path("coordinates");
+            if (!"LineString".equals(line.path("type").asText()) || !coordinates.isArray()
+                    || coordinates.size() != row.pointCount()) {
+                return false;
+            }
+            for (JsonNode pair : coordinates) {
+                if (!pair.isArray() || pair.size() != 2 || !pair.get(0).isNumber() || !pair.get(1).isNumber()) {
+                    return false;
+                }
+                double lon = pair.get(0).doubleValue();
+                double lat = pair.get(1).doubleValue();
+                if (!Double.isFinite(lon) || !Double.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
+                    return false;
+                }
+                shape.add(new Point(lat, lon));
+            }
+            return true;
+        } catch (JsonProcessingException invalid) {
+            return false;
+        }
+    }
     private static String source(String version) {
         return "GTFS shapes.txt · wensimehrp/chinese-railway-gtfs " + version + " (CC BY 4.0)";
     }
