@@ -4,6 +4,7 @@ import { createApi, errorText } from "./api.js";
 import { gcj02ToWgs84, initMapController } from "./map.js";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
+import { AiTurnError, createAiTurn, requireAiResponse, requireCompleteRailPlan } from "./ai-turn.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -23,7 +24,9 @@ const transfer = $("#transfer-minutes");
 const toggle = $("#panel-toggle");
 const aiInput = $("#ai-input");
 const aiSend = $("#ai-send");
+const aiCancel = $("#ai-cancel");
 const aiStatus = $("#ai-status");
+const aiRecovery = $("#ai-recovery");
 const aiLog = $("#ai-log");
 const nodes = [];
 const stationLists = new Map();
@@ -42,7 +45,7 @@ let selectedPlace;
 let searchTimer;
 let composingSearch = false;
 let selectedTrain;
-let aiRequest;
+let aiTurn;
 let aiDraft;
 let aiPreference;
 let appliedSuggestion;
@@ -539,7 +542,30 @@ function showTab(name, focus = false) {
 }
 
 function syncAiInput() {
-  aiSend.disabled = !catalogStations.length || Boolean(aiRequest) || !aiInput.value.trim();
+  const processing = aiTurn?.state.status === "processing";
+  aiSend.disabled = !catalogStations.length || processing || !aiInput.value.trim();
+  aiCancel.hidden = !processing;
+}
+
+function renderAiTurn(state, retry) {
+  const labels = {
+    processing: state?.phase === "rail" ? "正在匹配历史铁路行程…" : "AI 正在理解行程…",
+    needs_input: "待补充行程条件。",
+    completed: "本轮已完成。",
+    failed: state?.message,
+    cancelled: state?.reason === "route_changed" ? "行程已手动修改，已结束本轮。" : "已取消本轮。",
+  };
+  aiStatus.dataset.state = state?.status ?? "";
+  aiStatus.dataset.reason = state?.reason ?? "";
+  aiStatus.textContent = labels[state?.status] ?? "";
+  const canRecover = state?.status === "failed" || state?.status === "cancelled";
+  aiRecovery.replaceChildren();
+  aiRecovery.hidden = !canRecover;
+  if (canRecover) {
+    aiRecovery.append(button("重试", retry), button("手动编辑", () => showTab("route", true)));
+  }
+  syncAiInput();
+  renderAiSummary();
 }
 
 function editAiNode(node, field) {
@@ -571,15 +597,10 @@ function invalidateAi(changes) {
       for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
     }
   }
-  if (aiRequest) {
-    aiRequest.abort();
-    aiRequest = undefined;
-    aiStatus.textContent = "行程已手动修改。可基于当前行程重新发送。";
-  } else {
-    aiStatus.textContent = "";
+  if (!aiTurn?.cancel("route_changed")) {
+    aiTurn = undefined;
+    renderAiTurn();
   }
-  syncAiInput();
-  renderAiSummary();
 }
 
 function clearAiPlanActions() {
@@ -644,8 +665,11 @@ function addAiMessage(role, text, action) {
   aiLog.scrollTop = aiLog.scrollHeight;
 }
 
-async function previewAiDraft(draft, signal) {
+async function previewAiDraft(draft, turn) {
   const { coverageStart, coverageEnd } = context.dataset;
+  if (draft.referenceDate && (draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd)) {
+    throw new AiTurnError("date_outside_coverage", `历史参考日超出数据范围。请选择 ${coverageStart} 至 ${coverageEnd} 内的日期。`);
+  }
   const missing = questions(draft, coverageStart, coverageEnd);
   const suggested = draft.suggestion?.node;
   const suggestionText = suggested ? `建议以${suggested.city.name}为目的城市，可更换。` : "";
@@ -653,33 +677,26 @@ async function previewAiDraft(draft, signal) {
     for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
     aiDraft = draft;
     const choose = suggested && !draft.suggestion.applied && button(`采用${suggested.city.name}`, () => {
-      if (aiDraft?.suggestion !== draft.suggestion || aiRequest) return;
+      if (aiDraft?.suggestion !== draft.suggestion || aiTurn?.state.status === "processing") return;
       runAi(null, { ...aiDraft, destination: suggested, suggestion: { ...draft.suggestion, applied: true } });
     }, { "data-ai-suggestion": "" });
     addAiMessage("assistant", [suggestionText, ...missing].join("\n"), choose);
-    return;
+    return null;
   }
 
   const ordered = [draft.origin, ...draft.stops, draft.destination];
-  aiStatus.textContent = "正在匹配历史铁路行程…";
   const body = planBody(ordered, draft.departureDate, draft.referenceDate, draft.minimumTransferMinutes);
-  const response = await api.replayPlan(body, signal);
-  if (signal.aborted) return;
-  if (!response.ok || !response.data) throw new Error(errorText(response.error));
-  const verified = response.data;
-  if (!Array.isArray(verified.legs) || (!verified.emptyReason &&
-      (verified.legs.length !== ordered.length - 1 || verified.legs.some((leg) => !leg.trains?.length)))) {
-    throw new Error("历史规划未返回完整的铁路行程，请重试。");
-  }
-  if (verified.emptyReason) {
-    for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
-    aiDraft = draft;
-    const index = verified.failedLegIndex;
-    const failed = Number.isInteger(index) && ordered[index] && ordered[index + 1]
-      ? `${ordered[index].city.name} → ${ordered[index + 1].city.name} ` : "";
-    const reason = verified.emptyReason === "DATE_OUTSIDE_COVERAGE" ? "续程超出历史数据日期范围" : "未找到可行车次";
-    throw new Error(`${suggestionText}${failed}${reason}。可调整日期、车站或路线。`);
-  }
+  const response = await turn.call("rail", (signal) => api.replayPlan(body, signal));
+  const verified = requireCompleteRailPlan(requireAiResponse(response), ordered, suggestionText);
+  return { ordered, body, verified, suggestionText };
+}
+
+function applyAiDraft(draft, { ordered, body, verified, suggestionText }) {
+  const trains = verified.legs.flatMap((leg) => leg.trains);
+  const labels = trains.map(({ trip }) => trip.trainName).join("、");
+  const first = trains[0];
+  const last = trains.at(-1);
+  const text = `${suggestionText}已按 ${verified.datasetVersion} 回放 ${labels}。${clock(first.departureDateTime)} 从${first.trip.from.stopName}出发，${clock(last.arrivalDateTime)} 抵达${last.trip.to.stopName}。轨迹状态见路线，历史票价未知。`;
 
   nodes.splice(0, nodes.length, ...ordered.map((node) => node.id ? node : { ...node, id: nextNodeId++ }));
   aiPreference = draft.preference;
@@ -694,32 +711,41 @@ async function previewAiDraft(draft, signal) {
   renderNodes();
   recalculate(verified);
   for (const { city } of nodes) if (!stationLists.has(city.cityId)) loadStations(city.cityId);
-  const trains = verified.legs.flatMap((leg) => leg.trains);
-  const labels = trains.map(({ trip }) => trip.trainName).join("、");
-  const first = trains[0];
-  const last = trains.at(-1);
-  const text = `${suggestionText}已按 ${verified.datasetVersion} 回放 ${labels}。${clock(first.departureDateTime)} 从${first.trip.from.stopName}出发，${clock(last.arrivalDateTime)} 抵达${last.trip.to.stopName}。轨迹状态见路线，历史票价未知。`;
   addAiMessage("assistant", text, button("查看路线", () => {
     showTab("route", true);
   }, { "data-ai-route": "" }));
 }
 
 async function runAi(message, acceptedDraft) {
-  if (aiRequest || !catalogStations.length || (!message && !acceptedDraft)) return;
-  const request = new AbortController();
-  aiRequest = request;
-  const { signal } = request;
-  const version = routeVersion;
+  if (aiTurn?.state.status === "processing" || !catalogStations.length || (!message && !acceptedDraft)) return;
   const inputValue = aiInput.value;
-  aiStatus.textContent = "AI 正在理解行程…";
-  syncAiInput();
+  let draft = acceptedDraft;
+  let turn;
+  const retry = () => {
+    if (aiTurn !== turn) return;
+    const edited = aiInput.value.trim();
+    if (edited && edited !== message) runAi(edited);
+    else if (turn.state.reason === "route_changed") runAi(message, message ? undefined : aiDraft);
+    else runAi(message, aiDraft === draft ? draft : acceptedDraft);
+  };
+  turn = createAiTurn({ id: crypto.randomUUID(), routeVersion, onChange: (state) => {
+    if (aiTurn === turn) renderAiTurn(state, retry);
+  } });
+  aiTurn = turn;
+  renderAiTurn(turn.state, retry);
+  const current = () => {
+    if (aiTurn !== turn || turn.state.routeVersion !== routeVersion) {
+      turn.cancel("route_changed");
+      return false;
+    }
+    return turn.isActive();
+  };
   if (message && lastUnanswered !== message) addAiMessage("user", message);
   if (message) lastUnanswered = message;
-  let draft = acceptedDraft;
   try {
     if (!draft) {
       const known = aiDraft ?? currentAiDraft();
-      const response = await api.aiIntent({ message, context: {
+      const response = await turn.call("intent", (signal) => api.aiIntent({ message, context: {
         origin: describeAiNode(known.origin), destination: describeAiNode(known.destination),
         stops: known.stops.map((node) => ({ place: describeAiNode(node), stayDays: node.stayDays ?? 1 })),
         departureDate: known.departureDate, referenceDate: known.referenceDate,
@@ -727,35 +753,30 @@ async function runAi(message, acceptedDraft) {
         pendingStops: known.pendingStops.map(({ place, action, stayDays, position, relativeTo }) =>
           ({ place, action, stayDays, position, relativeTo })),
         pendingPlaces: known.unresolved, region: known.suggestion?.region,
-      } }, signal);
-      if (signal.aborted || version !== routeVersion) return;
-      if (!response.ok || !response.data) throw new Error(errorText(response.error));
-      const changed = Object.values(response.data).some((value) => Array.isArray(value) ? value.length : value != null);
+      } }, signal));
+      if (!current()) return;
+      const intent = requireAiResponse(response);
+      const changed = Object.values(intent).some((value) => Array.isArray(value) ? value.length : value != null);
       if (changed || questions(known, context.dataset.coverageStart, context.dataset.coverageEnd).length) {
-        draft = mergeIntent(known, response.data, resolveAiPlace);
+        draft = mergeIntent(known, intent, resolveAiPlace);
       } else {
         addAiMessage("assistant", "可以告诉我想改的目的地、出发日期或停留城市。");
       }
     }
-    if (draft) await previewAiDraft(draft, signal);
-    if (signal.aborted) return;
+    const candidate = draft ? await previewAiDraft(draft, turn) : null;
+    if (!current()) return;
+    if (candidate) applyAiDraft(draft, candidate);
     if (message && aiInput.value === inputValue) aiInput.value = "";
     lastUnanswered = undefined;
-    aiStatus.textContent = "";
-    renderAiSummary();
+    if (draft && !candidate) turn.needsInput();
+    else turn.complete();
   } catch (error) {
-    if (signal.aborted) return;
-    aiStatus.textContent = error.message;
-    aiStatus.append(" ", button("重试", () => {
-      const edited = aiInput.value.trim();
-      if (message && edited && edited !== message) runAi(edited);
-      else runAi(message, aiDraft === draft ? draft : acceptedDraft);
-    }), " ",
-      button("手动编辑", () => showTab("route", true)));
-    renderAiSummary();
-  } finally {
-    if (aiRequest === request) aiRequest = undefined;
-    syncAiInput();
+    if (turn.state.status !== "processing" || !current()) return;
+    if (draft && error instanceof AiTurnError) {
+      for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
+      aiDraft = draft;
+    }
+    turn.fail(error);
   }
 }
 
@@ -913,6 +934,9 @@ for (const name of ["route", "ai"]) {
   });
 }
 aiInput.addEventListener("input", syncAiInput);
+aiCancel.addEventListener("click", () => {
+  if (aiTurn?.cancel()) aiInput.focus();
+});
 $("#ai-form").addEventListener("submit", (event) => {
   event.preventDefault();
   runAi(aiInput.value.trim());

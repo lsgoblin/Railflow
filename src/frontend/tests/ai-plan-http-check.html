@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailFlow AI 回执页面接线夹具</title>
+<h1>AI 回执页面接线夹具</h1>
+<p role="status">正在运行…</p>
+<div id="itinerary">既有行程</div>
+<script type="module">
+import { createAiTurn } from "../ai-turn.js";
+import { createAiPlanApplication } from "../ai-plan-receipt.js";
+
+const request = {
+  datasetVersion: "fixture", departureDate: "2026-11-16", referenceDate: "2026-11-16", minimumTransferMinutes: 30,
+  nodes: [{ cityId: "b", departureStopId: "BJP" }, { cityId: "t" }],
+};
+const authorization = { operation: "MODIFY", boundary: "ITINERARY_CHANGE" };
+const status = document.querySelector("[role=status]");
+const itinerary = document.querySelector("#itinerary");
+let routeVersion = 1;
+const turn = createAiTurn({ id: "fixture-http", routeVersion });
+let applied = 0;
+
+function check(value, message) {
+  if (!value) throw new Error(message);
+}
+
+const accept = createAiPlanApplication({
+  getCurrentTurn: () => turn,
+  getRouteVersion: () => routeVersion,
+  getDatasetVersion: () => request.datasetVersion,
+  apply({ plan, geometry, planVersion }) {
+    check(turn.isActive(), "调用应用入口时回合仍处理中");
+    const train = plan.legs[0].trains[0];
+    const route = document.createElement("p");
+    route.textContent = `${train.trip.from.stopName} → ${train.trip.to.stopName} · ${train.trip.trainName}`;
+    const map = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    map.setAttribute("viewBox", "115 38 3 2");
+    map.setAttribute("width", "180");
+    map.setAttribute("aria-label", "行程轨迹");
+    const line = document.createElementNS(map.namespaceURI, "polyline");
+    line.setAttribute("points", geometry.get("0-0").points.map((point) => point.join(",")).join(" "));
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-width", ".04");
+    map.append(line);
+    const reply = document.createElement("p");
+    reply.textContent = `已应用 ${train.trip.trainName}`;
+    for (const element of [route, map, reply]) element.dataset.planVersion = planVersion;
+    itinerary.replaceChildren(route, map, reply);
+    routeVersion++;
+    applied++;
+  },
+});
+
+try {
+  await turn.call("intent", () => authorization);
+  const result = await turn.runBatch("rail", async (signal) => {
+    const response = await fetch("./ai-plan-http-receipt.json", { signal, cache: "no-store" });
+    check(response.ok, `HTTP ${response.status}`);
+    return response.json();
+  });
+  check(turn.state.calls === 3 && itinerary.textContent === "既有行程", "回执到达后仅归并预算");
+  const input = { turn, receipt: result.receipt, authorization, request };
+  check(accept(input).status === "applied" && applied === 1 && routeVersion === 2, "processing 回合只应用一次");
+  check(accept(input).reason === "already_applied" && applied === 1, "完成前重复回执不能再次应用");
+  turn.complete();
+  check(accept(input).reason === "already_applied" && applied === 1 && turn.state.status === "completed", "终态保留已应用方案");
+  check([...itinerary.children].every((element) => element.dataset.planVersion === "server-plan-version") &&
+    itinerary.querySelector("polyline")?.getAttribute("points") === "116,39 117,39" && itinerary.textContent.includes("已应用 G2"),
+    "路线、地图与回复使用同一方案版本");
+  status.textContent = "通过：浏览器读取 HTTP 回执，归并实际预算，并在回合终态前应用一次。";
+} catch (error) {
+  status.textContent = `失败：${error.message}`;
+  throw error;
+}
+</script>
+</html>

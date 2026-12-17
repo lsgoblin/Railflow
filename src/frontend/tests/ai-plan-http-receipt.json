@@ -1,0 +1,55 @@
+{
+  "requestId": "fixture-http",
+  "dispatchedCalls": 2,
+  "receipt": {
+    "requestId": "fixture-http",
+    "itineraryVersion": 1,
+    "operation": "MODIFY",
+    "boundary": "ITINERARY_CHANGE",
+    "datasetVersion": "fixture",
+    "planVersion": "server-plan-version",
+    "outcome": "COMPLETE",
+    "departureDate": "2026-11-16",
+    "referenceDate": "2026-11-16",
+    "plan": {
+      "datasetVersion": "fixture",
+      "departureDate": "2026-11-16",
+      "referenceDate": "2026-11-16",
+      "nodes": [{"cityId": "b", "departureStopId": "BJP", "stayDays": 0}, {"cityId": "t", "stayDays": 0}],
+      "legs": [{
+        "index": 0,
+        "fromCityId": "b",
+        "toCityId": "t",
+        "connections": [],
+        "trains": [{
+          "referenceServiceDate": "2026-11-16",
+          "departureDateTime": "2026-11-16T08:00:00",
+          "arrivalDateTime": "2026-11-16T09:00:00",
+          "fromCityId": "b",
+          "toCityId": "t",
+          "fromStation": {"stopId": "BJP", "stopName": "北京站", "longitude": 116, "latitude": 39},
+          "toStation": {"stopId": "TJP", "stopName": "天津站", "longitude": 117, "latitude": 39},
+          "trip": {
+            "tripId": "1", "trainName": "G2", "boardSequence": 1, "alightSequence": 2,
+            "from": {"stopId": "BJP", "stopName": "北京站"},
+            "to": {"stopId": "TJP", "stopName": "天津站"}
+          }
+        }]
+      }]
+    },
+    "geometries": [{
+      "outcome": "COMPLETE",
+      "segment": {"legIndex": 0, "tripId": "1", "referenceServiceDate": "2026-11-16", "fromStopId": "BJP", "toStopId": "TJP", "boardSequence": 1, "alightSequence": 2},
+      "geometry": {"datasetVersion": "fixture", "tripId": "1", "referenceServiceDate": "2026-11-16", "fromStopId": "BJP", "toStopId": "TJP", "boardSequence": 1, "alightSequence": 2, "status": "READY", "coordinateSystem": "WGS84", "points": [[116, 39], [117, 39]]}
+    }],
+    "calls": [{
+      "sequence": 1,
+      "tool": "RAIL_PLAN",
+      "outcome": "COMPLETE",
+      "planRequest": {
+        "datasetVersion": "fixture", "departureDate": "2026-11-16", "referenceDate": "2026-11-16", "minimumTransferMinutes": 30,
+        "nodes": [{"cityId": "b", "departureStopId": "BJP"}, {"cityId": "t"}]
+      }
+    }, {"sequence": 2, "tool": "RAIL_GEOMETRY", "outcome": "COMPLETE"}]
+  }
+}
