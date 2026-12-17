@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>铁路工具回执文案检查</title>
+<pre id="report">Running…</pre>
+<script type="module">
+  import { formatAiRailResult } from "../ai-rail-result.js";
+
+  const report = document.querySelector("#report");
+  const names = new Map([["110000", "北京"], ["320100", "南京"], ["310000", "上海"]]);
+  const referenceDate = "2026-11-16";
+  const datasetVersion = "gtfs-20261116-085531";
+  const firstDay = "2026-12-01";
+  const nextDay = "2026-12-02";
+  const rail = (departureDate, outcome) => ({ tool: "RAIL_PLAN", planRequest: { departureDate }, outcome });
+  function complete(departureDate, calls) {
+    return { departureDate, referenceDate, datasetVersion, calls, outcome: "COMPLETE", plan: { legs: [{ trains: [{
+      trip: { trainName: "G531", from: { stopName: "北京南" }, to: { stopName: "南京南" } },
+      departureDateTime: `${departureDate}T06:08:00+08:00`, arrivalDateTime: `${departureDate}T10:42:00+08:00`,
+    }] }] } };
+  }
+  const render = (receipt, reason, options) => formatAiRailResult({ receipt, reason, ...options }, (id) => names.get(id));
+  const assert = (condition, text) => { if (!condition) throw new Error(text); };
+  try {
+    const first = complete(firstDay, [rail(firstDay, "COMPLETE")]);
+    const firstText = render(first, "goal_reached");
+    assert(firstText.includes(`查询出发日 ${firstDay}，历史参考日 ${referenceDate}，数据版本 ${datasetVersion}`), "首查日期与版本");
+    assert(firstText.includes("G531 北京南 06:08 → 南京南 10:42") && !firstText.includes("已应用"), "候选只显示回执事实");
+
+    const next = complete(nextDay, [rail(firstDay, "NO_MATCH"), rail(nextDay, "COMPLETE")]);
+    const nextText = render(next, "goal_reached");
+    assert(nextText.includes(`首查 ${firstDay} 无匹配`) && nextText.includes(`查询出发日 ${nextDay}`), "授权备选日期");
+
+    const timeout = { departureDate: firstDay, referenceDate, datasetVersion, calls: [rail(firstDay, "TIMEOUT")] };
+    const timeoutText = render(timeout, "service_timeout");
+    assert(timeoutText.includes("超时") && !timeoutText.includes("无匹配") && !timeoutText.includes(nextDay), "首查超时按故障显示");
+
+    const outside = { departureDate: firstDay, referenceDate: "2026-11-14", datasetVersion,
+      outcome: "DATE_OUTSIDE_COVERAGE", failedLeg: { fromCityId: "110000", toCityId: "320100" } };
+    const fallbackText = render(outside, "date_outside_coverage");
+    assert(fallbackText.includes("超出历史数据日期范围") && fallbackText.includes("2026-11-14") &&
+        fallbackText.includes("北京 → 南京") && !fallbackText.includes("铁路服务"), "模型失败后保留日期越界与区间");
+
+    const partial = { ...first, outcome: "PARTIAL", failedLeg: { fromCityId: "320100", toCityId: "310000" } };
+    const partialText = render(partial, "partial_result", { needsInput: true });
+    assert(partialText.includes("部分铁路区间") && partialText.includes("南京 → 上海") &&
+        partialText.includes("G531") && partialText.includes("你希望调整"), "部分结果保留事实并补问");
+
+    assert(render(first, "goal_reached", { applied: true }).includes("已应用铁路行程"), "通过应用门后的成功文案");
+    assert(render(null, "call_budget").includes("调用次数上限") && render(null, "time_budget").includes("时间上限"), "预算与服务故障有独立文案");
+    const invalidText = render(first, "invalid_receipt");
+    assert(invalidText.includes("校验失败") && !invalidText.includes("G531") && !invalidText.includes(firstDay), "无效回执不呈现业务事实");
+    report.textContent = "PASS 8 checks";
+  } catch (error) {
+    report.textContent = `FAIL: ${error.message}`;
+    throw error;
+  }
+</script>
+</html>
