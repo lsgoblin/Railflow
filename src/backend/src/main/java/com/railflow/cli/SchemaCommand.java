@@ -64,11 +64,12 @@ public class SchemaCommand implements ApplicationRunner {
                 try {
                     record Migration(String script, List<SchemaGuard.TableSpec> tables) {}
                     var accounts = new Migration("V2__accounts.sql", SchemaGuard.accountTables());
+                    var favorites = new Migration("V5__attraction_favorite.sql", SchemaGuard.favoriteTables());
                     var migrations = List.of(
                             new Migration("V1__mvp_schema.sql", SchemaGuard.expectedTables()),
                             accounts,
                             new Migration("V3__saved_itineraries.sql", SchemaGuard.savedTables()),
-                            new Migration("V4__rail_geometry_supplement.sql", SchemaGuard.supplementTables()));
+                            new Migration("V4__rail_geometry_supplement.sql", SchemaGuard.supplementTables()), favorites);
                     List<String> violations = List.of();
                     for (var migration : migrations) {
                         ScriptUtils.executeSqlScript(connection,
@@ -77,6 +78,9 @@ public class SchemaCommand implements ApplicationRunner {
                         violations = SchemaGuard.check(loadTableInfo(connection, tables), tables);
                         if (violations.isEmpty() && migration == accounts && !accountIdIsGenerated(connection)) {
                             violations = List.of("railflow_account.id 必须自动生成");
+                        }
+                        if (violations.isEmpty() && migration == favorites && !favoriteOwnerKeyExists(connection)) {
+                            violations = List.of("attraction_favorite.user_id 必须单独引用 railflow_account.id");
                         }
                         if (!violations.isEmpty()) {
                             break;
@@ -90,7 +94,7 @@ public class SchemaCommand implements ApplicationRunner {
                         registerMigration(connection);
                         Long activePointer = readActivePointer(connection);
                         summary.put("result", "SCHEMA_READY");
-                        summary.put("migration", 4);
+                        summary.put("migration", migrations.size());
                         summary.put("database", databaseName(connection));
                         summary.put("applicationTables", migrations.stream().mapToInt(m -> m.tables().size()).sum());
                         summary.put("activeDatasetId", activePointer);
@@ -116,7 +120,7 @@ public class SchemaCommand implements ApplicationRunner {
     private void registerMigration(Connection connection) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
                 "INSERT INTO schema_version (version, applied_at) VALUES "
-                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)), (3, UTC_TIMESTAMP(3)), (4, UTC_TIMESTAMP(3)) "
+                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)), (3, UTC_TIMESTAMP(3)), (4, UTC_TIMESTAMP(3)), (5, UTC_TIMESTAMP(3)) "
                         + "ON DUPLICATE KEY UPDATE version = version")) {
             ps.executeUpdate();
         }
@@ -124,6 +128,21 @@ public class SchemaCommand implements ApplicationRunner {
                 "INSERT INTO dataset_active (singleton_id, dataset_id) VALUES (1, NULL) "
                         + "ON DUPLICATE KEY UPDATE singleton_id = singleton_id")) {
             ps.executeUpdate();
+        }
+    }
+
+    private boolean favoriteOwnerKeyExists(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement("""
+                SELECT 1 FROM information_schema.key_column_usage
+                WHERE table_schema = DATABASE() AND table_name = 'attraction_favorite'
+                    AND referenced_table_name IS NOT NULL
+                GROUP BY constraint_name
+                HAVING COUNT(*) = 1 AND MAX(column_name) = 'user_id'
+                    AND MAX(referenced_table_schema) = DATABASE()
+                    AND MAX(referenced_table_name) = 'railflow_account'
+                    AND MAX(referenced_column_name) = 'id'
+                """); ResultSet rs = ps.executeQuery()) {
+            return rs.next();
         }
     }
 

@@ -1,4 +1,3 @@
--- Isolated synthetic tests only. This file is not an application migration.
 CREATE TABLE IF NOT EXISTS attraction_favorite (
     user_id BIGINT NOT NULL,
     poi_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,

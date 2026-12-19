@@ -26,6 +26,7 @@ src/backend/
         ├── db/migration/V2__accounts.sql     # 账号表
         ├── db/migration/V3__saved_itineraries.sql  # 行程与请求回执
         ├── db/migration/V4__rail_geometry_supplement.sql  # 版本化补充轨迹
+        ├── db/migration/V5__attraction_favorite.sql  # 账号收藏关系
         └── logback-spring.xml                 # 日志走 stderr，stdout 只留 JSON 摘要
 ```
 
@@ -88,7 +89,7 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 
 ### 预建账户与身份接口
 
-在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构、账号、行程和补充轨迹迁移，总计 18 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号。
+在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构、账号、行程、补充轨迹和收藏迁移，总计 19 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号。
 
 升级已有实例时先用新版 JAR 执行上面的 `schema`，确认 `SCHEMA_READY` 和 `migration=3` 后启动新版 Web 服务。[账号行程接口](../../docs/design/saved-itineraries.md)使用同源 Session。验证时在单独的 PowerShell 进程加载已激活固定 GTFS 的 `railflow_mvp_test` 测试库环境，设置 `$env:RAILFLOW_TEST_ITINERARIES='1'` 再运行 Maven 测试。测试创建临时账号并清理各自的数据，其他库名会在写入前被拒绝。
 
@@ -196,6 +197,12 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 {"status":"READY","coordinateSystem":"WGS84","accuracy":"APPROXIMATE","method":"ORDERED_PROJECTION_200M_V1",
  "fromDistanceMeters":140.489,"toDistanceMeters":42.728,"points":[[116.3733862,39.862472], "..."]}
 ```
+
+### 收藏服务注册
+
+Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapper。Web 启动不会建表。schema profile 执行 V5 建立空的 attraction_favorite 表并核对账号外键、主键和分页索引，重复运行保留已有记录。服务读取激活数据集的城市目录。非 Web profile 不加载这组三个组件。
+
+真实启用前须完成[收藏设计的启用条件](../../docs/design/attraction-favorites.md#启用约束)、部署收藏表、接入按 ID 精确核验的 Favorites.Verifier。配置 railflow.favorites.retention-approved 默认 false，仅在项目已获授权后才可设为 true。仅修改配置不能替代核验器。未获批准或缺失核验器时，已登录合法请求返回 503 FAVORITES_UNAVAILABLE，不读写收藏表。
 
 ## 6. 坐标系与几何
 

@@ -210,6 +210,18 @@ public final class SchemaGuard {
                         "(point_count >= 2) and json_valid(geometry_geojson)"))));
     }
 
+    static List<TableSpec> favoriteTables() {
+        return List.of(new TableSpec("attraction_favorite", List.of(
+                col("user_id", "bigint", false),
+                new ColumnSpec("poi_id", "varchar(64)", false, "utf8mb4_0900_bin", "utf8mb4"),
+                new ColumnSpec("city_id", "varchar(64)", false, "utf8mb4_0900_bin", "utf8mb4"),
+                col("created_at", "datetime(3)", false)),
+                List.of("user_id", "poi_id"), List.of(
+                        new IndexSpec(false, List.of("user_id", "created_at", "poi_id")),
+                        new IndexSpec(false, List.of("user_id", "city_id", "created_at", "poi_id"))),
+                List.of()));
+    }
+
     static List<TableSpec> savedTables() {
         var owner = col("owner_id", "bigint", false);
         var identifier = bin("id", "char(36)", "ascii_bin");

@@ -60,7 +60,7 @@ class FavoriteDatabaseTest {
         ownsTables = true;
         db.execute("CREATE TABLE railflow_account(id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB");
         db.update("INSERT INTO railflow_account(id) VALUES (1),(2),(3),(4),(5),(6),(7),(8)");
-        installTestTable();
+        applyFavoriteMigration();
 
         var config = new Configuration();
         config.setMapUnderscoreToCamelCase(true);
@@ -71,8 +71,8 @@ class FavoriteDatabaseTest {
         mapper = new SqlSessionTemplate(factory.getObject()).getMapper(FavoriteMapper.class);
     }
 
-    private static void installTestTable() {
-        new ResourceDatabasePopulator(new ClassPathResource("favorites/synthetic.sql")).execute(source);
+    private static void applyFavoriteMigration() {
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V5__attraction_favorite.sql")).execute(source);
     }
 
     private static Favorites service() {
@@ -143,7 +143,7 @@ class FavoriteDatabaseTest {
         favorites.put(5, "shared", CITY);
         favorites.delete(5, "shared");
         favorites.delete(5, "shared");
-        installTestTable();
+        applyFavoriteMigration();
         assertEquals(saved, service().put(4, "shared", CITY));
         assertEquals(Favorites.Availability.AVAILABLE, service().detail(4, "shared").availability());
         assertEquals(0, favorites.list(4, OTHER, null, 10).filteredTotal());
