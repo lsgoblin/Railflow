@@ -16,6 +16,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -58,7 +60,7 @@ public class AmapPlaceSearch {
 
     public Results search(String query) {
         var results = new LinkedHashMap<String, Place>();
-        JsonNode pois = request(endpoint, "keywords=" + encode(query), 1);
+        JsonNode pois = request(endpoint, "keywords=" + encode(query), 1, null, null).get("pois");
         for (JsonNode poi : pois) {
             Place place = readPlace(poi);
             if (place != null) {
@@ -71,6 +73,12 @@ public class AmapPlaceSearch {
     }
 
     public Attractions attractions(String city, String q, String types, int page, Center center) {
+        return page(city, q, types, page, center, null, null).result();
+    }
+
+    public record Page(Attractions result, Map<String, String> parents, boolean hasMore, boolean incomplete) {}
+
+    public Page page(String city, String q, String types, int page, Center center, Instant deadline, Runnable dispatched) {
         city = Params.requireText(Params.trimUnicodeWhitespace(city), "city", 64);
         q = Params.trimUnicodeWhitespace(q);
         types = Params.trimUnicodeWhitespace(types);
@@ -89,23 +97,36 @@ public class AmapPlaceSearch {
             params += "&location=" + center.longitude().toPlainString() + "," + center.latitude().toPlainString()
                     + "&radius=" + RADIUS_METERS + "&sortrule=distance";
         }
-        JsonNode pois = request(center == null ? endpoint : endpoint.resolve("around"), params, page);
+        JsonNode root = request(center == null ? endpoint : endpoint.resolve("around"), params, page, deadline, dispatched);
+        JsonNode pois = root.get("pois");
+        var parents = new LinkedHashMap<String, String>();
+        boolean incomplete = false;
         var items = new LinkedHashMap<String, Attraction>();
         boolean hasCity = false;
         for (JsonNode poi : pois) {
             Place p = readPlace(poi);
-            if (p == null || p.city() == null) continue;
+            if (p == null || p.city() == null || p.poiId().length() > 64 || p.name().length() > 128
+                    || p.name().chars().anyMatch(Character::isISOControl)
+                    || p.poiId().chars().anyMatch(Character::isISOControl)) {
+                incomplete = true;
+                continue;
+            }
             hasCity = true;
             if (!matchesCity(city, p.city())) continue;
             if (center != null && p.poiId().equals(center.poiId())) continue;
             Integer distance = center == null ? null : distanceMeters(center, p);
             if (distance != null && distance > RADIUS_METERS) continue;
+            String parent = text(poi, "parent");
+            if (parent != null && !parent.equals(p.poiId()) && !"0".equals(parent)) parents.putIfAbsent(p.poiId(), parent);
             items.putIfAbsent(p.poiId(), new Attraction(p.poiId(), p.name(), p.city(), p.district(), p.address(),
                     p.longitude(), p.latitude(), text(poi, "type"), distance));
             if (items.size() == RESULT_LIMIT) break;
         }
         if (!pois.isEmpty() && !hasCity) throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
-        return new Attractions("AMAP", "GCJ-02", city, center, List.copyOf(items.values()));
+        long count = root.path("count").asLong(-1);
+        boolean more = count < 0 ? !pois.isEmpty() : count > (long) page * RESULT_LIMIT;
+        return new Page(new Attractions("AMAP", "GCJ-02", city, center, List.copyOf(items.values())),
+                Map.copyOf(parents), more, incomplete);
     }
 
     public static boolean matchesCity(String city, String actual) {
@@ -125,15 +146,18 @@ public class AmapPlaceSearch {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private JsonNode request(URI target, String params, int page) {
+    private JsonNode request(URI target, String params, int page, Instant deadline, Runnable dispatched) {
         if (key.isEmpty()) {
             throw new ApiException(ErrorCode.PLACE_SEARCH_NOT_CONFIGURED);
         }
-        reserveRequest();
         URI uri = URI.create(target + "?key=" + encode(key) + "&" + params
                 + "&extensions=base&offset=" + RESULT_LIMIT + "&page=" + page);
         HttpRequest request = HttpRequest.newBuilder(uri).header("Accept", "application/json").build();
-        HttpResponse<byte[]> response = fetch(request);
+        reserveRequest(deadline);
+        Duration remaining = deadline == null ? timeout : Duration.between(Instant.now(), deadline);
+        if (remaining.toMillis() <= 0) throw new ApiException(ErrorCode.PLACE_SEARCH_TIMEOUT);
+        if (dispatched != null) dispatched.run();
+        HttpResponse<byte[]> response = fetch(request, remaining.compareTo(timeout) < 0 ? remaining : timeout);
         return switch (response.statusCode()) {
             case 200 -> parse(response.body());
             case 401, 403 -> throw new ApiException(ErrorCode.PLACE_SEARCH_PERMISSION_DENIED);
@@ -143,15 +167,30 @@ public class AmapPlaceSearch {
         };
     }
 
-    private synchronized void reserveRequest() {
-        long now = System.nanoTime();
-        if (now - nextRequestNanos < 0) {
-            throw new ApiException(ErrorCode.PLACE_SEARCH_RATE_LIMITED);
+    private void reserveRequest(Instant deadline) {
+        while (true) {
+            long delay;
+            synchronized (this) {
+                long now = System.nanoTime();
+                delay = nextRequestNanos - now;
+                if (deadline != null && Duration.between(Instant.now(), deadline).toNanos() <= Math.max(0, delay))
+                    throw new ApiException(ErrorCode.PLACE_SEARCH_TIMEOUT);
+                if (delay <= 0) {
+                    nextRequestNanos = now + minIntervalNanos;
+                    return;
+                }
+            }
+            if (deadline == null) throw new ApiException(ErrorCode.PLACE_SEARCH_RATE_LIMITED);
+            try {
+                TimeUnit.NANOSECONDS.sleep(delay);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+            }
         }
-        nextRequestNanos = now + minIntervalNanos;
     }
 
-    private HttpResponse<byte[]> fetch(HttpRequest request) {
+    private HttpResponse<byte[]> fetch(HttpRequest request, Duration timeout) {
         var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
             return pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -187,7 +226,7 @@ public class AmapPlaceSearch {
         if (!pois.isArray()) {
             throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
         }
-        return pois;
+        return root;
     }
 
     private static ErrorCode providerError(String infoCode) {

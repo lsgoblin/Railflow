@@ -131,10 +131,15 @@ public class AiIntentService {
             "origin":"深圳北","departureOffsetDays":1,"stops":[],"reply":"好，改从深圳北出发。"}
             待补日期时“哈哈，我还没想好”输出 {"operation":"GREETING","reply":"没关系，想好了再告诉我就行。"}
             景点请求必须另填 attraction，格式为
-            {"action":"SEARCH","city":"南宁","all":false,"keyword":"山水","exclude":["商业街"],"indices":[],"names":[],"station":false}。
+            {"action":"SEARCH","city":"南宁","all":false,"keyword":"山水","interests":["自然风光"],"exclude":["商业街"],"indices":[],"names":[],"station":false}。
             纯景点和景点追问一律 ATTRACTIONS，即使铁路待补也不改变铁路条件。混合时保留铁路 operation 和全部铁路条件，
             如“广州经南宁到桂林，顺便推荐南宁景点”填 CREATE，南宁为 STOP，并填 attraction 的 SEARCH 和 city 南宁。
             city 仅填用户明确的目标城市，否则 null。全程或沿途推荐 all=true。只把本次兴趣关键词放 keyword，无则 null。
+            只提取本轮增量。偏好追问也用 SEARCH。interests 为兴趣数组，exclude 为排除数组，补充时追加；
+            明确改为另一主题或撤销时在 replace 数组列出要替换或清空的字段名，未改字段省略。
+            “喜欢历史，别推荐商业街”填 interests=["历史文化"],exclude=["商业街"]；
+            “只有三小时，要回南京站”填 timeLimitMinutes=180,returnStation="南京站"，不转附近。
+            仅在明确要求附近时用 NEARBY。点名查某景点用 SEARCH names=[原名]。条件指代不清填 clarify=true。
             “想拍山水，不看商业街”如上例。“沿途呢”SEARCH all=true。“换一批”NEXT。“第二个附近呢”NEARBY indices=[2]，
             “它附近”NEARBY 不填序号或名称，“三街两巷附近的公园”NEARBY names=["三街两巷"] keyword="公园"，
             “下车附近”NEARBY station=true。问玩法或适合拍照吗用 DETAIL。仅在明确要求增删景点时才用 ADD 或 REMOVE，
@@ -221,7 +226,7 @@ public class AiIntentService {
         int index = Character.isDigit(ordinal.charAt(0)) ? Integer.parseInt(ordinal) : "一二三四五六七八九十".indexOf(ordinal) + 1;
         if (!names.path(index - 1).isTextual() || names.get(index - 1).asText().isBlank()) return null;
         var nearby = new AttractionCommand(AttractionAction.NEARBY, null, false, null, List.of(),
-                List.of(index), List.of(), false);
+                List.of(index), List.of(), false, List.of(), null, null, List.of(), false);
         return new Intent(null, null, null, null, null, null, null, null, List.of(),
                 Operation.ATTRACTIONS, null, null, null, null, null, false, nearby);
     }
@@ -245,6 +250,20 @@ public class AiIntentService {
                 (intent.operation() == Operation.GREETING || intent.operation() == Operation.OUT_OF_SCOPE ||
                         intent.operation() == Operation.ATTRACTIONS && intent.attraction() == null)) throw invalid();
         return intent;
+    }
+
+    List<String> attractionNames(String city, AttractionRecommendations.Preferences preferences,
+                                 Instant deadline, Runnable dispatched) {
+        String prompt = """
+                按城市与用户条件提出至多两个值得独立游览的代表景点名称，优先考虑兴趣和返站限制，
+                排除用户拒绝的类型、出入口和附属设施。仅输出 {"names":["景点全名"]}，不确定时返回空数组。
+                名称仅作查询线索，不提供地点标识、坐标、营业状态、用时或交通承诺。
+                """;
+        var data = responseContent(requestModel(prompt, Map.of("city", city, "preferences", preferences),
+                deadline, dispatched, null));
+        if (data == null || !data.isObject() || data.size() != 1 || !data.path("names").isArray()
+                || data.get("names").size() > 2) throw invalid();
+        return AttractionCommand.terms(data, "names").stream().distinct().toList();
     }
 
     String question(JsonNode input) {
@@ -568,10 +587,22 @@ public class AiIntentService {
     public enum AttractionAction { SEARCH, NEXT, NEARBY, DETAIL, ADD, REMOVE, SUMMARY }
 
     public record AttractionCommand(AttractionAction action, String city, boolean all, String keyword,
-                                    List<String> exclude, List<Integer> indices, List<String> names, boolean station) {
+                                    List<String> exclude, List<Integer> indices, List<String> names, boolean station,
+                                    List<String> interests, Integer timeLimitMinutes, String returnStation,
+                                    List<String> replace, boolean clarify) {
+        private static final Set<String> CONDITIONS = Set.of("interests", "exclude", "timeLimitMinutes", "returnStation");
         static AttractionCommand decode(JsonNode data) {
             if (data == null || !data.isObject()) throw invalid();
-            checkFields(data, Set.of("action", "city", "all", "keyword", "exclude", "indices", "names", "station"));
+            checkFields(data, Set.of("action", "city", "all", "keyword", "exclude", "indices", "names", "station",
+                    "interests", "timeLimitMinutes", "returnStation", "preferences", "replace", "clarify"));
+            JsonNode prefs = data;
+            if (data.hasNonNull("preferences")) {
+                prefs = data.get("preferences");
+                if (!prefs.isObject() || CONDITIONS.stream().anyMatch(data::hasNonNull)) throw invalid();
+                checkFields(prefs, CONDITIONS);
+            }
+            var replace = terms(data, "replace");
+            if (!CONDITIONS.containsAll(replace)) throw invalid();
             var action = enumValue(data, "action", AttractionAction.class);
             boolean all = flag(data, "all");
             if (action == null || all && action != AttractionAction.SEARCH && action != AttractionAction.SUMMARY) throw invalid();
@@ -582,7 +613,9 @@ public class AiIntentService {
                 indices.add(value.intValue());
             }
             return new AttractionCommand(action, text(data, "city", 64, false), all, text(data, "keyword", 64, false),
-                    terms(data, "exclude"), List.copyOf(indices), terms(data, "names"), flag(data, "station"));
+                    terms(prefs, "exclude"), List.copyOf(indices), terms(data, "names"), flag(data, "station"),
+                    terms(prefs, "interests"), integer(prefs, "timeLimitMinutes", 1, Integer.MAX_VALUE),
+                    text(prefs, "returnStation", 128, false), replace, flag(data, "clarify"));
         }
 
         private static Iterable<JsonNode> array(JsonNode data, String field) {

@@ -3,6 +3,7 @@ package com.railflow.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.railflow.ai.AiIntentService.AttractionAction;
 import com.railflow.ai.AiIntentService.AttractionCommand;
+import com.railflow.ai.AttractionRecommendations.Preferences;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.places.AmapPlaceSearch;
@@ -25,30 +26,31 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Profile("web")
 final class AiAttractionTurnController {
-    private final AmapPlaceSearch places;
+    private final AttractionRecommendations recommendations;
 
-    AiAttractionTurnController(AmapPlaceSearch places) {
-        this.places = places;
+    AiAttractionTurnController(AttractionRecommendations recommendations) {
+        this.recommendations = recommendations;
     }
 
     record Candidates(int targetTrip, long itineraryVersion, Long nodeId, String city, Center center,
                       String keyword, List<String> exclude, int page, List<String> seen, List<Attraction> items,
-                      String source, String coordinateSystem, String focusId) {}
+                      String source, String coordinateSystem, String focusId, String mode,
+                      Preferences preferences, boolean degraded, Boolean hasMore) {}
 
     record Input(String requestId, Integer targetTrip, Long itineraryVersion, Long nodeId, String city,
                  String message, JsonNode attraction, Center station, Candidates current, List<Attraction> selected) {
-        Result respond(String action, String reply, Candidates list, List<String> ids) {
-            return new Result(requestId, targetTrip, itineraryVersion, nodeId, action, reply, list == null ? 0 : 1,
-                    list, ids, list == null ? List.of() : list.items.stream().map(AiAttractionTurnController::tip).toList());
+        Result respond(String action, String reply, List<String> ids) {
+            return new Result(requestId, targetTrip, itineraryVersion, nodeId, action, reply, 0, 0,
+                    null, ids, List.of());
         }
 
         Result ask(String reply) {
-            return respond("ASK", reply, null, List.of());
+            return respond("ASK", reply, List.of());
         }
     }
 
     record Result(String requestId, int targetTrip, long itineraryVersion, Long nodeId, String action,
-                  String reply, int dispatchedCalls, Candidates list, List<String> poiIds, List<String> tips) {}
+                  String reply, int dispatchedCalls, int modelCalls, Candidates list, List<String> poiIds, List<String> tips) {}
 
     @PostMapping("/api/ai/attraction-turn")
     ResponseEntity<Result> turn(@RequestBody Input input, HttpServletRequest request) {
@@ -60,13 +62,14 @@ final class AiAttractionTurnController {
         AttractionCommand cmd;
         try {
             cmd = AttractionCommand.decode(in.attraction);
-        } catch (ApiException ex) {
+        } catch (ApiException | IllegalArgumentException ex) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED);
         }
-        if (!valid(in.requestId, 128) || !valid(in.message, 1000) || !valid(in.city, 64)
+        if (!valid(in.requestId, 128) || in.message == null || in.message.isBlank() || in.message.length() > 1000 || !valid(in.city, 64)
                 || in.targetTrip == null || in.targetTrip < 1 || in.itineraryVersion == null || in.itineraryVersion < 0
                 || in.nodeId != null && in.nodeId < 1 || in.station != null && !"STATION".equals(in.station.kind())
                 || in.selected == null || !validItems(in.selected, in.city)) throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        if (cmd.clarify()) return in.ask("请确认要查找的地点或筛选条件。");
         if (cmd.city() != null && !AmapPlaceSearch.matchesCity(in.city, cmd.city())) return in.ask("请确认要探索哪一次停留。");
         Candidates c = in.current;
         if (c != null && (c.targetTrip != in.targetTrip || c.itineraryVersion != in.itineraryVersion
@@ -75,28 +78,37 @@ final class AiAttractionTurnController {
             return in.ask("行程或停留已变化，请重新查询景点。");
         }
         if (c != null && (!"AMAP".equals(c.source) || !"GCJ-02".equals(c.coordinateSystem)
-                || c.page < 1 || c.page == Integer.MAX_VALUE || c.items == null || !validItems(c.items, in.city)
+                || c.page < 0 || c.page == 0 && !(c.degraded && Boolean.TRUE.equals(c.hasMore))
+                || c.page == Integer.MAX_VALUE || c.items == null || !validItems(c.items, in.city)
                 || c.seen == null || c.seen.stream().anyMatch(id -> !valid(id, 64))
+                || c.keyword != null && !valid(c.keyword, 64)
+                || c.preferences != null && (!c.preferences.valid() || !c.preferences.exclude().equals(c.exclude))
+                || c.mode != null && (!List.of("POPULAR", "PERSONALIZED", "NEARBY").contains(c.mode)
+                        || "NEARBY".equals(c.mode) != (c.center != null))
                 || c.exclude == null || c.exclude.size() > 10 || c.exclude.stream().anyMatch(s -> !valid(s, 64)))) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED);
         }
         return switch (cmd.action()) {
             case ADD, REMOVE -> edit(in, cmd);
             case DETAIL, NEARBY -> describeOrSearch(in, cmd);
-            case SEARCH -> search(in, cmd, in.station, false);
+            case SEARCH -> cmd.names().size() > 1 ? in.ask("请先指定一个景点。")
+                    : search(in, cmd, null, false);
             case NEXT -> c == null ? in.ask("请先选定要换一批的景点列表。") : search(in, cmd, c.center, false);
-            case SUMMARY -> in.respond("SUMMARY", "请查看按停留汇总的已选景点。", null, List.of());
+            case SUMMARY -> in.respond("SUMMARY", "请查看按停留汇总的已选景点。", List.of());
         };
     }
 
     private static boolean valid(String value, int max) {
-        return value != null && !value.isBlank() && value.length() <= max;
+        return value != null && !value.isBlank() && value.length() <= max
+                && value.chars().noneMatch(Character::isISOControl);
     }
 
     private static boolean validItems(List<Attraction> items, String city) {
-        return items.stream().allMatch(p -> p != null && valid(p.poiId(), 64) && valid(p.name(), 128)
-                && (AmapPlaceSearch.matchesCity(city, p.city()) || AmapPlaceSearch.matchesCity(city, p.district()))
-                && p.longitude() != null && p.latitude() != null);
+        var ids = new LinkedHashSet<String>();
+        return items.stream().allMatch(p -> p != null && valid(p.poiId(), 64) && ids.add(p.poiId()) && valid(p.name(), 128)
+                && AmapPlaceSearch.matchesCity(city, p.city() == null ? p.district() : p.city())
+                && p.longitude() != null && p.longitude().abs().compareTo(java.math.BigDecimal.valueOf(180)) <= 0
+                && p.latitude() != null && p.latitude().abs().compareTo(java.math.BigDecimal.valueOf(90)) <= 0);
     }
 
     private static Attraction unique(List<Attraction> items, String name) {
@@ -129,36 +141,15 @@ final class AiAttractionTurnController {
             else if (c.items.size() == 1) point = c.items.get(0);
         }
         if (point == null) return in.ask("请按当前列表序号或地图预览确认一个地点。");
-        if (!nearby) return in.respond("DETAIL", point.name() + "。" + tip(point), null, List.of(point.poiId()));
+        if (!nearby) return in.respond("DETAIL", point.name() + "。" + tip(point), List.of(point.poiId()));
         return search(in, cmd, new Center("POI", point.name(), point.longitude(), point.latitude(), point.poiId()), false);
     }
 
     private Result search(Input in, AttractionCommand cmd, Center center, boolean locating) {
-        Candidates c = in.current;
-        boolean next = cmd.action() == AttractionAction.NEXT;
-        int page = next ? c.page + 1 : 1;
-        String keyword = locating ? cmd.names().get(0) : next ? c.keyword : cmd.keyword();
-        var exclude = locating ? List.<String>of() : next ? c.exclude : cmd.exclude();
-        var seen = new LinkedHashSet<String>();
-        if (next) {
-            seen.addAll(c.seen);
-            c.items.forEach(p -> seen.add(p.poiId()));
-        }
-        var result = places.attractions(in.city, keyword, null, page, center);
-        var items = result.items().stream().filter(p -> !seen.contains(p.poiId()))
-                .filter(p -> exclude.stream().noneMatch(term -> p.name().contains(term)
-                        || p.category() != null && p.category().contains(term))).toList();
-        items.forEach(p -> seen.add(p.poiId()));
-        var list = new Candidates(in.targetTrip, in.itineraryVersion, in.nodeId, in.city, center, keyword,
-                exclude, page, List.copyOf(seen), items, result.source(), result.coordinateSystem(), null);
-        String scope = center != null ? "以" + center.name() + "为中心，距离为直线距离。"
-                : (cmd.station() ? "尚未匹配到达站，" : "") + "按" + in.city + "全城查询。";
-        String reply = items.isEmpty() ? (next ? "本批没有更多匹配，请调整条件。" : "没有匹配地点，请调整条件。")
-                : locating ? "请核对地址，按序号确认地点后继续。" : "以下是高德返回的候选。";
-        return in.respond(cmd.action().name(), scope + reply, list, List.of());
+        return recommendations.search(in, cmd, center, locating);
     }
 
-    private static String tip(Attraction p) {
+    static String tip(Attraction p) {
         String category = p.category();
         if (category == null || category.isBlank()) return "缺少类别资料，暂无法判断适合的玩法。";
         String suggestion = category.contains("博物馆") || category.contains("展览") ? "可先了解展览主题。"
@@ -193,7 +184,7 @@ final class AiAttractionTurnController {
         }
         String reply = unresolved.isEmpty() ? "" : "请确认" + String.join("、", unresolved) + "对应的地点。";
         if (ids.isEmpty()) return in.ask(reply.isEmpty() ? "请指出景点名称或序号。" : reply);
-        return in.respond(cmd.action().name(), reply, null, List.copyOf(ids));
+        return in.respond(cmd.action().name(), reply, List.copyOf(ids));
     }
 
     private static boolean mentionsIndex(String message, int n) {

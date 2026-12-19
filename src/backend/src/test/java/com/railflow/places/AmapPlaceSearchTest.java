@@ -195,6 +195,51 @@ class AmapPlaceSearchTest {
         assertEquals(1, calls.get());
     }
 
+    @Test
+    void pageUsesUnfilteredCountAndReliableParentIds() throws Exception {
+        var service = start(FIXTURE_KEY, 200, """
+                {"status":"1","count":"14","pois":[
+                  {"id":"main","name":"甲山","cityname":"南京市","location":"118,32"},
+                  {"id":"gate","name":"甲山东门","cityname":"南京市","parent":"main","location":"118,32"},
+                  {"id":"main","name":"甲山","cityname":"南京市","location":"118,32"},
+                  {"id":"other","name":"甲山","cityname":"南宁市","location":"108,22"},
+                  {"id":"ctrl","name":"甲\\n山","cityname":"南京市","location":"118,32"},
+                  {"id":"bad","name":"无坐标","cityname":"南京市"}]}
+                """, Duration.ZERO, Duration.ZERO);
+        var count = new AtomicInteger();
+        var page = service.page("南京", null, null, 1, null, java.time.Instant.now().plusSeconds(3), count::incrementAndGet);
+        assertEquals(2, page.result().items().size());
+        assertEquals("main", page.parents().get("gate"));
+        assertTrue(page.incomplete());
+        assertTrue(page.hasMore());
+        assertEquals(1, count.get());
+        assertFalse(rawQuery.get().contains("location="));
+    }
+
+    @Test
+    void sharedThrottleRefusesCallsBeyondTheRemainingBudget() throws Exception {
+        var service = start(FIXTURE_KEY, 200, EMPTY, Duration.ZERO, Duration.ofSeconds(30));
+        var count = new AtomicInteger();
+        var deadline = java.time.Instant.now().plusSeconds(5);
+        assertFalse(service.page("南京", null, null, 1, null, deadline, count::incrementAndGet).hasMore());
+        assertEquals(ErrorCode.PLACE_SEARCH_TIMEOUT, assertThrows(ApiException.class, () ->
+                service.page("南京", null, null, 2, null, deadline, count::incrementAndGet)).code());
+        assertEquals(1, count.get());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void providerBodyCannotOutliveTheRemainingRecommendationBudget() throws Exception {
+        var service = start(FIXTURE_KEY, 200, EMPTY, Duration.ofSeconds(2), Duration.ZERO);
+        var count = new AtomicInteger();
+        var deadline = java.time.Instant.now().plusMillis(350);
+        assertEquals(ErrorCode.PLACE_SEARCH_TIMEOUT, assertThrows(ApiException.class, () ->
+                service.page("南京", null, null, 1, null, deadline, count::incrementAndGet)).code());
+        assertTrue(java.time.Instant.now().isBefore(deadline.plusMillis(500)));
+        assertEquals(1, count.get());
+        assertEquals(1, calls.get());
+    }
+
     private AmapPlaceSearch start(String key, int status, String body, Duration bodyDelay, Duration interval) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {

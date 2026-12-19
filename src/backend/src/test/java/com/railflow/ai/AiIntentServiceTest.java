@@ -374,6 +374,45 @@ class AiIntentServiceTest {
                 () -> service.decode(body, LocalDate.of(2026, 12, 16))).code());
     }
 
+    @Test
+    void extractsOnlyPreferenceChangesAlongsideTheExistingOperation() throws Exception {
+        var service = service(Duration.ofSeconds(3));
+        var parsed = service.decode(response("stop", """
+                {"operation":"ATTRACTIONS","attraction":{"action":"SEARCH","interests":["历史文化"],
+                 "exclude":["商业街"],"timeLimitMinutes":180,"returnStation":"南京站","replace":["interests"]}}
+                """), LocalDate.now(BEIJING)).attraction();
+        assertEquals(List.of("历史文化"), parsed.interests());
+        assertEquals(List.of("商业街"), parsed.exclude());
+        assertEquals(180, parsed.timeLimitMinutes());
+        assertEquals("南京站", parsed.returnStation());
+        assertEquals(List.of("interests"), parsed.replace());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"names\":[\"甲\",\"乙\",\"丙\"]}", "{\"names\":[\"  \"]}",
+            "{\"names\":[{\"poiId\":\"X\"}]}", "{\"names\":[],\"address\":\"模型编造\"}"})
+    void suggestionsCannotSupplyFactsOrExceedProbeBudget(String content) throws Exception {
+        var service = fixture(200, content, Duration.ofSeconds(3), new AtomicReference<>());
+        var prefs = AttractionRecommendations.Preferences.previous(null);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        assertEquals(ErrorCode.AI_INVALID_RESPONSE, assertThrows(ApiException.class, () ->
+                service.attractionNames("南京", prefs, BEIJING.instant().plusSeconds(5), calls::incrementAndGet)).code());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void modelReceivesCityAndConditionsWithoutPrivateItineraryData() throws Exception {
+        var sent = new AtomicReference<JsonNode>();
+        var service = fixture(200, "{\"names\":[\"明城墙\",\"明城墙\"]}", Duration.ofSeconds(3), sent);
+        var prefs = new AttractionRecommendations.Preferences(List.of("历史"), List.of("商业街"), 180, "南京站");
+        assertEquals(List.of("明城墙"), service.attractionNames("南京", prefs,
+                BEIJING.instant().plusSeconds(5), () -> {}));
+        var payload = mapper.readTree(sent.get().at("/messages/1/content").textValue());
+        assertEquals(2, payload.size());
+        assertEquals("南京", payload.path("city").textValue());
+        assertEquals(180, payload.at("/preferences/timeLimitMinutes").intValue());
+    }
+
     private AiIntentService fixture(int status, String content, Duration timeout,
                                     AtomicReference<JsonNode> request) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
