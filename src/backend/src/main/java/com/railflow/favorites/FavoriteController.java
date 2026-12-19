@@ -15,7 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Optional;
 import java.util.Set;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.MediaType;
@@ -34,10 +33,10 @@ import org.springframework.web.bind.annotation.RestController;
 @Profile("web")
 @RequestMapping("/api/me/attraction-favorites")
 public class FavoriteController {
-    private final Optional<Favorites> service;
+    private final Favorites service;
     private final ObjectReader reader;
 
-    public FavoriteController(Optional<Favorites> service, ObjectMapper json) {
+    public FavoriteController(Favorites service, ObjectMapper json) {
         this.service = service;
         reader = json.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -68,7 +67,7 @@ public class FavoriteController {
         if (cursor != null && !cursor.matches("[A-Za-z0-9_-]{50,512}")) throw Favorites.invalid();
         String limit = request.getParameter("limit");
         if (limit != null && !limit.matches("[1-9]|1[0-9]|20")) throw Favorites.invalid();
-        return active().list(owner, city, cursor, limit == null ? 10 : Integer.parseInt(limit));
+        return service.list(owner, city, cursor, limit == null ? 10 : Integer.parseInt(limit));
     }
 
     @GetMapping("/status")
@@ -78,14 +77,14 @@ public class FavoriteController {
             throw Favorites.invalid();
         }
         for (String id : ids) checkId(id);
-        return active().status(owner, Arrays.stream(ids).distinct().toList());
+        return service.status(owner, Arrays.stream(ids).distinct().toList());
     }
 
     @GetMapping("/{poiId}/detail")
     Favorites.Item detail(@ModelAttribute("owner") Long owner, @PathVariable("poiId") String id,
                           HttpServletRequest request) {
         checkTarget(request, id);
-        return active().detail(owner, id);
+        return service.detail(owner, id);
     }
 
     @PutMapping("/{poiId}")
@@ -105,19 +104,15 @@ public class FavoriteController {
         if (command == null || command.size() != 1 || !command.path("cityId").isTextual()) throw Favorites.invalid();
         String city = command.get("cityId").textValue();
         checkId(city);
-        return active().put(owner, id, city);
+        return service.put(owner, id, city);
     }
 
     @DeleteMapping("/{poiId}")
     ResponseEntity<Void> delete(@ModelAttribute("owner") Long owner, @PathVariable("poiId") String id,
                                 HttpServletRequest request) {
         checkTarget(request, id);
-        active().delete(owner, id);
+        service.delete(owner, id);
         return ResponseEntity.noContent().build();
-    }
-
-    private Favorites active() {
-        return service.orElseThrow(Favorites::unavailable);
     }
 
     private static void checkTarget(HttpServletRequest request, String id) {

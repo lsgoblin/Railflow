@@ -10,7 +10,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 
-/** No production bean until both retention rights and the detail provider have been verified. */
+/** Web registration is independent of retention approval and provider availability. */
 public class Favorites {
     enum Availability { AVAILABLE, UNAVAILABLE, RETRY }
     record Verified(String cityId, Attraction place) {}
@@ -64,8 +64,13 @@ public class Favorites {
         this.verifier = verifier;
     }
 
+    private void requireActive() {
+        if (verifier == null) throw unavailable();
+    }
+
     @Transactional(readOnly = true)
     public Page list(long owner, String cityId, String cursor, int limit) {
+        requireActive();
         var position = cursors.decode(owner, cityId, cursor);
         var names = directory.get();
         var cities = mapper.counts(owner).stream()
@@ -86,10 +91,12 @@ public class Favorites {
     }
 
     Status status(long owner, List<String> ids) {
+        requireActive();
         return new Status(mapper.status(owner, ids));
     }
 
     Saved put(long owner, String id, String cityId) {
+        requireActive();
         Row row = mapper.find(owner, id);
         if (row == null) {
             if (!directory.get().containsKey(cityId)) throw invalid();
@@ -116,10 +123,12 @@ public class Favorites {
     }
 
     void delete(long owner, String id) {
+        requireActive();
         mapper.delete(owner, id);
     }
 
     Item detail(long owner, String id) {
+        requireActive();
         Row row = mapper.find(owner, id);
         if (row == null) throw missing();
         String name = directory.get().get(row.cityId());

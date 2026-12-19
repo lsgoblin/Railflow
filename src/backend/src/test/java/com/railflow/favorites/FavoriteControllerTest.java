@@ -3,12 +3,16 @@ package com.railflow.favorites;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.auth.SessionAccess;
 import com.railflow.common.GlobalExceptionHandler;
+import com.railflow.rail.CityCatalog;
+import com.railflow.rail.DatasetResolver;
+import javax.sql.DataSource;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import com.railflow.places.AmapPlaceSearch.Attraction;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpSession;
@@ -34,7 +38,7 @@ class FavoriteControllerTest {
     private final MockMvc mvc = mvc(service);
 
     static MockMvc mvc(Favorites service) {
-        return withController(new FavoriteController(Optional.ofNullable(service), new ObjectMapper()));
+        return withController(new FavoriteController(service, new ObjectMapper()));
     }
 
     private static MockMvc withController(FavoriteController controller) {
@@ -64,13 +68,20 @@ class FavoriteControllerTest {
     @Test
     void noProviderNeverClaimsSuccess() throws Exception {
         MockMvc disabled;
-        try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+        try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().setActiveProfiles("web");
             context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
+            context.registerBean(CityCatalog.class, () -> mock(CityCatalog.class));
+            context.registerBean(DatasetResolver.class, () -> mock(DatasetResolver.class));
+            context.registerBean(SqlSessionFactoryBean.class, () -> {
+                var factory = new SqlSessionFactoryBean();
+                factory.setDataSource(mock(DataSource.class));
+                return factory;
+            });
             context.scan("com.railflow.favorites");
             context.refresh();
-            assertTrue(context.getBeansOfType(Favorites.class).isEmpty());
-            assertTrue(context.getBeansOfType(FavoriteMapper.class).isEmpty());
+            assertEquals(1, context.getBeansOfType(Favorites.class).size());
+            assertEquals(1, context.getBeansOfType(FavoriteMapper.class).size());
             disabled = withController(context.getBean(FavoriteController.class));
         }
         for (var request : List.of(get(API), get(API + "/status").param("poiId", "A"),
@@ -79,6 +90,34 @@ class FavoriteControllerTest {
                     .andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(jsonPath("$.error.code").value("FAVORITES_UNAVAILABLE"));
         }
+    }
+
+    @Test
+    void nonWebProfileDoesNotRegisterFavorites() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().setActiveProfiles("schema");
+            context.scan("com.railflow.favorites");
+            context.refresh();
+            assertTrue(context.getBeansOfType(Favorites.class).isEmpty());
+            assertTrue(context.getBeansOfType(FavoriteMapper.class).isEmpty());
+            assertTrue(context.getBeansOfType(FavoriteController.class).isEmpty());
+        }
+    }
+
+    @Test
+    void registrationRequiresApprovalAndVerifierBeforeDataAccess() {
+        var config = new FavoriteConfiguration();
+        var provider = java.util.Optional.of(verifier);
+        var datasets = mock(DatasetResolver.class);
+        var cities = mock(CityCatalog.class);
+        for (var blocked : List.of(config.favorites(mapper, datasets, cities, provider, false),
+                config.favorites(mapper, datasets, cities, java.util.Optional.empty(), true))) {
+            assertThrows(Favorites.Failure.class, () -> blocked.status(1, List.of("Test-A")));
+        }
+        verifyNoInteractions(mapper, datasets, cities, verifier);
+        when(mapper.status(1, List.of("Test-A"))).thenReturn(List.of("Test-A"));
+        var enabled = config.favorites(mapper, datasets, cities, provider, true);
+        assertEquals(List.of("Test-A"), enabled.status(1, List.of("Test-A")).favoritePoiIds());
     }
 
     @Test

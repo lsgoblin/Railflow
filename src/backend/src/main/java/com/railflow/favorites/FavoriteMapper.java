@@ -4,10 +4,11 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-// Deliberately outside MapperScan. Only synthetic tests register this mapper.
+@Mapper
 public interface FavoriteMapper {
     record Row(String poiId, String cityId, LocalDateTime createdAt) {}
     record Count(String cityId, long count) {}
