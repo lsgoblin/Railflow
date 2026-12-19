@@ -1,17 +1,18 @@
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import config from "./config.js";
-import { createApi, errorText } from "./api.js?v=20261216-stay";
+import { createApi, errorText } from "./api.js?v=20261219-favorites";
 import { mountItineraries } from "./saved-itineraries.js";
 import { gcj02ToWgs84, initMapController } from "./map.js?v=20261216-stay";
-import { createAttractions } from "./attractions.js";
+import { createAttractions } from "./attractions.js?v=20261219-favorites";
+import { mountFavorites } from "./favorites.js?v=20261219-favorites";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
-import { mountAccount } from "./auth.js";
+import { mountAccount } from "./auth.js?v=20261219-favorites";
 import { renderRouteComparison } from "./route-comparison.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -109,6 +110,13 @@ let stationFocus;
 const stationIndex = new Map();
 const attractions = createAttractions({
   api, popup: $("#stay-preview"), redraw: renderMap,
+  favoriteButton: (item, cityId) => {
+    if (!cityId) {
+      const matches = [...cities.values()].filter(city => city.name.replace(/市$/, "") === item.city?.replace(/市$/, ""));
+      if (matches.length === 1) cityId = matches[0].cityId;
+    }
+    return favorites.favoriteButton(item, cityId);
+  },
   getRoute: () => ({ trip: visibleTrip, version: routeVersion, nodes, plan, entry: trips.get(visibleTrip) }),
   say: (text, extra) => addAiMessage("assistant", text, extra),
   busy: () => aiTurn?.state.status === "processing",
@@ -1863,7 +1871,53 @@ function discardAccountWorkspace() {
   recalculate();
 }
 
+function favoriteTargets(cityId) {
+  const visits = [];
+  for (const [number, entry] of trips) {
+    const route = number === visibleTrip ? visibleRoute() : entry.route;
+    if (!route || entry.stale || (route.plan && context && route.plan.datasetVersion !== context.dataset.version)) continue;
+    const name = entry.saved?.name || route.nodes.map(n => n.city.name).join(" → ");
+    route.nodes.forEach((node, index) => {
+      if (!index || node.city.cityId !== cityId) return;
+      const date = route.plan?.legs[index - 1]?.trains.at(-1)?.arrivalDateTime?.slice(0, 10);
+      visits.push({ number, entry, node, index, cityId, version: routeVersion, revision: entry.revision,
+        label: ["第 " + number + " 趟", name, "第 " + (index + 1) + " 站 " + node.city.name, date].filter(Boolean).join(" · ") });
+    });
+  }
+  return visits;
+}
+
+function addFavorite(visit, item) {
+  const { number, entry, node, cityId } = visit;
+  const current = favoriteTargets(cityId).some(v => v.entry === entry && v.number === number &&
+    v.node === node && v.index === visit.index && v.version === visit.version && v.revision === visit.revision);
+  if (!current || routePreview || aiTurn?.state.status === "processing") {
+    return "行程已变化或正在预览、处理，请返回当前路线后重新选择。";
+  }
+  if (number !== visibleTrip || number !== targetTrip) {
+    invalidateAi();
+    selectAiTarget(number);
+    selectVisibleTrip(number);
+    renderNodes();
+    renderRoute();
+    renderAiSummary();
+  }
+  if (!$("#saved-panel").hidden) $("#saved-back").click();
+  showTab("route");
+  return attractions.addToStay(node.id, item, cityId);
+}
+
+const favorites = mountFavorites({
+  api, entry: $("#my-favorites"),
+  login: () => accountUi.showLogin("请登录后使用景点收藏夹。"),
+  expired: () => accountUi.expireSession(),
+  targets: favoriteTargets, add: addFavorite,
+  preview: (item, cityId) => !!map && !routePreview && attractions.previewFavorite(item, cityId),
+  clearPreview: () => attractions.closeFavoritePreview(),
+});
+
 const accountUi = mountAccount({
+  onAccount: favorites.setAccount,
   api,
   entry: $("#account-entry"),
   hasChanges: () => persistenceState().dirty || aiLog.childElementCount > 0 || aiInput.value.length > 0
@@ -1872,6 +1926,8 @@ const accountUi = mountAccount({
   discardChanges: discardAccountWorkspace,
   identityChanging: () => invalidateAi(),
 });
+
+accountUi.ready.then(() => { $("#my-favorites").disabled = false; });
 
 function edited() {
   const trip = trips.get(visibleTrip);

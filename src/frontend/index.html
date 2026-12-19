@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
   <link rel="stylesheet" href="./atlas.css?v=20261216-calendar">
-  <link rel="stylesheet" href="./attractions.css">
+  <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
+  <link rel="stylesheet" href="./favorites.css?v=20261219-favorites">
 </head>
 <body>
   <svg class="map-color-definitions" width="0" height="0" aria-hidden="true" focusable="false">
@@ -49,9 +50,10 @@
         </div>
       </div>
       <button type="button" id="account-more" class="button button-secondary" aria-controls="account-actions" aria-expanded="false">更多</button>
-      <div id="account-actions">
+      <div id="account-actions" role="group" aria-label="个人中心">
         <button class="button button-primary" type="button" id="save-trip" disabled aria-describedby="save-status">保存行程</button>
         <button class="button button-secondary" type="button" id="my-trips">我的行程</button>
+        <button class="button button-secondary" type="button" id="my-favorites" disabled aria-haspopup="dialog">景点收藏夹</button>
         <button class="button button-secondary auth-entry" type="button" id="account-entry" disabled>检查登录…</button>
       </div>
     </header>
@@ -152,6 +154,6 @@
 
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=20261216-stay"></script>
+  <script type="module" src="./app.js?v=20261219-favorites"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@ import { el } from "./ui.js";
 import { errorText } from "./api.js";
 import { gcj02ToWgs84, wgs84ToGcj02 } from "./map.js?v=20261216-stay";
 
-const cityKey = name => name?.trim().replace(/市$/, "");
+const cityKey = name => typeof name === "string" ? name.trim().replace(/市$/, "") : null;
 const sameCity = (a, b) => cityKey(a) === cityKey(b);
 const coordinates = new WeakMap();
 function point(item) {
@@ -22,16 +22,23 @@ function stationCenter(station) {
     longitude: +longitude.toFixed(6), latitude: +latitude.toFixed(6), poiId: null };
 }
 
+function validPlace(item) {
+  return typeof item?.poiId === "string" && item.poiId.trim() && item.poiId.length <= 64 &&
+    typeof item.name === "string" && item.name.trim() &&
+    Number.isFinite(item.longitude) && Math.abs(item.longitude) <= 180 &&
+    Number.isFinite(item.latitude) && Math.abs(item.latitude) <= 90;
+}
+
 function validList(list, stay) {
   return list?.source === "AMAP" && list.coordinateSystem === "GCJ-02" &&
     sameCity(list.city, stay.city) && Array.isArray(list.items) &&
-    list.items.every(p => p?.poiId && p.name && (sameCity(p.city, stay.city) || sameCity(p.district, stay.city)) &&
-      Number.isFinite(p.longitude) && Number.isFinite(p.latitude));
+    list.items.every(p => validPlace(p) && (sameCity(p.city, stay.city) || sameCity(p.district, stay.city))) &&
+    new Set(list.items.map(p => p.poiId)).size === list.items.length;
 }
 
-export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, say, busy, run }) {
+export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, say, busy, run, favoriteButton }) {
   // Trip objects live only in the workspace. Saved snapshots never include these maps.
-  const selections = new WeakMap();
+  const stayStates = new WeakMap();
   let routeKey, owner, stays = [], active, preview, temporary = [];
   let generation = 0, nextQuery = 0, controller;
   const entries = () => [...stays, ...temporary];
@@ -59,29 +66,35 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
     temporary = [];
     popup.hidden = true;
     popup.replaceChildren();
-    const previous = selections.get(owner);
+    const previous = stayStates.get(owner);
     const retained = new Map();
     const origin = nodes[0];
     const hidden = previous?.get(origin?.id);
     if (hidden && hidden.cityId === origin.city.cityId) retained.set(origin.id, hidden);
     stays = visits.map(visit => {
       const old = previous?.get(visit.id);
-      const selected = old?.cityId === visit.cityId ? old.selected : new Map();
-      retained.set(visit.id, { cityId: visit.cityId, selected });
-      return { ...visit, selected };
+      const state = old?.cityId === visit.cityId ? old : {
+        cityId: visit.cityId, selected: new Map(), view: { expanded: false, scroll: 0 },
+      };
+      retained.set(visit.id, state);
+      return { ...visit, ...state };
     });
-    selections.set(owner, retained);
+    stayStates.set(owner, retained);
   }
 
   function expire(s) {
     if (s.chat) s.chat.replaceChildren(line("候选已更新，请查看最新结果。"));
-    s.chat = s.list = s.retry = s.feedback = s.tips = null;
+    s.chat = s.list = s.retry = s.feedback = s.tips = s.notice = null;
+    s.basic = false;
   }
   function choose(s) {
     if (s === active) return;
     interrupt();
-    for (const other of entries()) if (other !== s) expire(other);
-    if (s.id) temporary = [];
+    // Keep each stay's list for its own controls. A different stay cannot inherit its numbered references.
+    if (s.id) {
+      for (const other of temporary) expire(other);
+      temporary = [];
+    }
     active = s;
     preview = null;
   }
@@ -92,7 +105,7 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
   function locate(s, item) {
     if (!current(s, item)) return;
     choose(s);
-    generation++;
+    interrupt();
     if (s.list) s.list.focusId = item.poiId;
     preview = { s, item };
     refresh();
@@ -100,6 +113,9 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
   }
   function change(s, item, add) {
     if (!s.id || !current(s, item)) return "未能确认本次停留，请重新选择。";
+    return updateSelection(s, item, add);
+  }
+  function updateSelection(s, item, add) {
     const exists = s.selected.has(item.poiId);
     if (add && !exists) s.selected.set(item.poiId, item);
     if (!add) {
@@ -121,7 +137,7 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
     const group = s.id ? stays : temporary;
     return group.filter(other => sameCity(s.city, other.city)).length > 1 ? s.city + "（行程第 " + (s.index + 1) + " 站）" : s.city;
   }
-  function detail(s, item, mode, i) {
+  function detail(s, item, mode, i, route) {
     const selected = s.selected.has(item.poiId);
     const center = s.list?.center;
     const distance = center && Number.isFinite(item.distanceMeters) && s.list.items.includes(item)
@@ -131,38 +147,106 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
     const list = s.list;
     return el("div", { class: "stay-item", dataset: { poi: item.poiId, selected } },
       el("strong", { text: (mode === "candidate" ? (i + 1) + ". " : "") + item.name }),
-      line(address), distance && line(distance), item.category && line(item.category), tip && line(tip),
+      item.category && line(item.category), address && line(address), distance && line(distance),
+      tip && el("p", { class: "stay-reason", text: tip }),
       row(mode !== "map" && action("地图查看", () => locate(s, item)),
         s.id && (selected ? action("移除", () => edit(s, item, false))
           : action("加入" + s.city + "停留", () => edit(s, item, true))),
         selected && mode !== "saved" && action("查看路线", () => goRoute(s.id)),
-        mode === "candidate" && action("探索附近", () => list === s.list && follow(s, "NEARBY", i))));
+        mode === "candidate" && action("探索附近", () => list === s.list && follow(s, route, "NEARBY", i), s.loading),
+        favoriteButton?.(item, s.cityId)));
   }
-  function candidates(s) {
+  function candidates(s, route) {
     if (!s.list) return [];
-    const { center, items } = s.list;
-    return [line("高德地图 · " + (center ? center.name + "附近" : s.city + "全城")),
-      ...items.map((item, i) => detail(s, item, "candidate", i)),
-      action("换一批", () => follow(s, "NEXT"))];
+    const list = s.list;
+    const { center, items, preferences: prefs, hasMore } = list;
+    const tags = [...(prefs?.interests ?? []), ...(prefs?.exclude ?? list.exclude ?? []).map(term => "排除 " + term)];
+    if (prefs?.timeLimitMinutes) tags.push("限时 " + prefs.timeLimitMinutes + " 分钟");
+    if (prefs?.returnStation) tags.push("返回 " + prefs.returnStation);
+    const mode = s.basic ? "普通搜索" : center ? "附近推荐" :
+      list.mode === "PERSONALIZED" ? "个性化推荐" : "热门推荐";
+    return [
+      row(el("strong", { text: title(s) + " · " + mode }),
+        hasMore !== false && action("换一批", () => list === s.list && follow(s, route, "NEXT"), s.loading)),
+      line("高德地图 · " + (center ? center.name + "附近 · 直线距离" : s.city + "全城")),
+      tags.length > 0 && el("div", { class: "stay-tags" }, tags.map(text => el("span", { text: s.basic ? "未应用：" + text : text }))),
+      s.notice && line(s.notice),
+      ...items.map((item, i) => detail(s, item, "candidate", i, route)),
+      hasMore === false && !s.notice?.includes("没有更多匹配") && line("没有更多匹配，请调整条件。"),
+      (center || !items.length) && action(center ? "查看全城" : "重新查找",
+        () => list === s.list && follow(s, route, "SEARCH"), s.loading),
+    ].filter(Boolean);
   }
   function feedback(s) {
     return el("div", { class: "stay-note", attrs: { role: "status" } },
       s.loading ? "正在查找景点…" : s.feedback, s.retry && action("重试", s.retry));
   }
+  function showBody(s, toggle, body) {
+    const { expanded, scroll } = s.view;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-label", (expanded ? "收起" : "展开") + title(s) + "找景点");
+    body.hidden = !expanded;
+    if (expanded) body.scrollTop = scroll;
+  }
+  function paintSlot(slot, s) {
+    const view = s.view;
+    let toggle = slot.querySelector(".stay-toggle");
+    let body = slot.querySelector(".stay-body");
+    if (!toggle || slot.stay !== s) {
+      slot.stay = s;
+      const id = "stay-" + crypto.randomUUID();
+      body = el("div", { class: "stay-body", attrs: { id } });
+      body.addEventListener("scroll", () => {
+        if (!body.hidden && body.isConnected) view.scroll = body.scrollTop;
+      });
+      toggle = action("找景点", () => {
+        if (!entries().includes(s)) return;
+        if (view.expanded) {
+          view.scroll = body.scrollTop;
+          toggle.focus({ preventScroll: true });
+        }
+        view.expanded = !view.expanded;
+        const firstOpen = view.expanded && !view.opened;
+        if (view.expanded) view.opened = true;
+        if (firstOpen && !s.list && !s.loading && !s.retry) search(s);
+        else showBody(s, toggle, body);
+      });
+      toggle.className = "stay-toggle";
+      toggle.setAttribute("aria-controls", id);
+      slot.replaceChildren(row(el("strong"), toggle), body);
+    }
+    slot.querySelector("strong").textContent = title(s) + " · 已选 " + s.selected.size;
+    const focused = body.contains(document.activeElement) ? document.activeElement : null;
+    const card = focused?.closest(".stay-item");
+    const index = card ? [...card.querySelectorAll("button")].indexOf(focused) : -1;
+    body.replaceChildren(feedback(s),
+      ...(!s.loading && !s.list && !s.retry ? [action("重新查找", () => search(s))] : []),
+      ...[...s.selected.values()].filter(item => !s.list?.items.some(p => p.poiId === item.poiId))
+        .map(item => detail(s, item, "saved")),
+      ...candidates(s, true));
+    showBody(s, toggle, body);
+    if (focused && !body.hidden) {
+      const target = card
+        ? [...body.querySelectorAll(".stay-item")].find(item => item.dataset.poi === card.dataset.poi)
+            ?.querySelectorAll("button")[index]
+        : [...body.querySelectorAll("button")].find(button => button.textContent === focused.textContent);
+      (target && !target.disabled ? target : toggle).focus({ preventScroll: true });
+    }
+  }
   function paint() {
     for (const s of entries()) {
       for (const slot of document.querySelectorAll('[data-stay="' + s.id + '"]')) {
-        slot.replaceChildren(row(el("strong", { text: title(s) + " · 已选 " + s.selected.size }),
-          action("找景点", () => search(s), s.loading)), feedback(s),
-          ...[...s.selected.values()].filter(item => !s.list?.items.some(p => p.poiId === item.poiId))
-            .map(item => detail(s, item, "saved")),
-          ...candidates(s));
+        paintSlot(slot, s);
       }
-      if (s.chat) s.chat.replaceChildren(feedback(s), ...candidates(s));
+      if (s.chat) s.chat.replaceChildren(feedback(s), ...candidates(s, false));
     }
     popup.hidden = !preview;
     popup.replaceChildren();
-    if (preview) {
+    if (preview?.favorite) {
+      const { item, cityId } = preview;
+      popup.append(row(el("strong", { text: item.name }), action("关闭", closeFavoritePreview)),
+        line([item.city, item.district, item.address].filter(Boolean).join(" ")), favoriteButton?.(item, cityId) ?? "");
+    } else if (preview) {
       const { s, item } = preview;
       popup.append(row(el("strong", { text: title(s) }), action("关闭", () => { preview = null; refresh(); })),
         detail(s, item, "map", s.list?.items.indexOf(item)), feedback(s));
@@ -187,51 +271,124 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
           open: () => locate(s, item) });
       }
     }
+    if (preview?.favorite) {
+      const { item } = preview;
+      result.push({ coord: point(item), label: "收藏预览 " + item.name, selected: false, preview: true,
+        number: "☆", open: () => fit([point(item)]) });
+    }
     return result.sort((a, b) => Number(a.preview) - Number(b.preview));
+  }
+  function closeFavoritePreview() {
+    if (!preview?.favorite) return;
+    preview = null;
+    refresh();
+  }
+  function previewFavorite(item, cityId) {
+    if (!validPlace(item)) return false;
+    sync();
+    preview = { favorite: true, item, cityId };
+    refresh();
+    fit([point(item)]);
+    return true;
+  }
+  function addToStay(nodeId, item, cityId) {
+    sync();
+    const s = stays.find(stay => stay.id === nodeId && stay.cityId === cityId);
+    if (!s || !cityId || !validPlace(item) || !(sameCity(s.city, item.city) || sameCity(s.city, item.district))) {
+      return "未能确认本次停留，请重新选择。";
+    }
+    choose(s);
+    interrupt();
+    s.retry = null;
+    s.feedback = updateSelection(s, item, true);
+    refresh();
+    return s.feedback;
   }
   async function waitSlot(signal) {
     const delay = nextQuery - performance.now();
     if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
     if (!signal.aborted) nextQuery = performance.now() + 1000;
   }
-  async function search(s) {
+  function requestBody(s, command, message) {
+    return { ...identity(s), requestId: crypto.randomUUID(), message, city: s.city, attraction: command,
+      station: s.station ?? null, current: s.list ?? null, selected: [...s.selected.values()] };
+  }
+
+  // Only the route UI can fall back when the AI endpoint is restricted to localhost.
+  async function basicSearch(s, body, signal) {
+    const { current, attraction } = body;
+    const next = attraction.action === "NEXT";
+    const focus = current?.items[attraction.indices[0] - 1];
+    const center = next ? current.center : focus && {
+      kind: "POI", name: focus.name, poiId: focus.poiId, longitude: focus.longitude, latitude: focus.latitude,
+    };
+    const prefs = current?.preferences;
+    if (prefs?.exclude?.length || current?.exclude?.length) {
+      return { ok: false, error: { message: "普通搜索无法保证排除条件，已保留原列表。" } };
+    }
+    const page = next && s.basic ? current.page + 1 : 1;
+    const params = { city: s.city, page };
+    if (center) {
+      Object.assign(params, { centerKind: center.kind, centerName: center.name,
+        longitude: center.longitude, latitude: center.latitude });
+      if (center.poiId) params.poiId = center.poiId;
+    }
+    const response = await api.attractions(params, signal);
+    if (!response.ok) return response;
+    const data = response.data;
+    if (!validList(data, s) || (data.center?.poiId ?? null) !== (center?.poiId ?? null) ||
+        Boolean(data.center) !== Boolean(center)) return { ok: false, error: { message: "无法确认普通搜索结果。" } };
+    const seen = new Set(next ? [...(current.seen ?? []), ...current.items.map(p => p.poiId)] : []);
+    const items = data.items.filter(item => !seen.has(item.poiId));
+    items.forEach(item => seen.add(item.poiId));
+    const list = { ...data, ...identity(s), city: s.city, items, page, seen: [...seen], keyword: null, exclude: [],
+      preferences: prefs, mode: center ? "NEARBY" : "POPULAR", degraded: true, hasMore: data.items.length ? null : false };
+    return { ok: true, data: { ...identity(s), requestId: body.requestId, action: attraction.action, list,
+      tips: items.map(() => ""), reply: "AI 仅限本机，已使用高德普通搜索，未应用个性化偏好。" } };
+  }
+
+  async function search(s, command = "SEARCH", i) {
     sync();
-    if (!stays.includes(s)) return;
+    if (!stays.includes(s) || s.loading) return;
     choose(s);
     interrupt();
     const request = controller = new AbortController();
     s.loading = true;
-    s.retry = null;
+    s.retry = s.feedback = null;
+    const nearby = command === "NEARBY";
+    const message = nearby ? "探索" + s.list.items[i].name + "附近的景点" : command === "NEXT" ? "换一批" : "推荐" + s.city + "全城景点";
+    const body = requestBody(s, { action: command, city: s.city, all: false, keyword: null, exclude: [],
+      indices: nearby ? [i + 1] : [], names: [], station: false }, message);
     refresh();
-    const center = s.station;
-    const params = { city: s.city };
-    if (center) Object.assign(params, { centerKind: center.kind, centerName: center.name,
-      longitude: center.longitude, latitude: center.latitude });
+    const current = () => {
+      sync();
+      return !request.signal.aborted && controller === request;
+    };
     await waitSlot(request.signal);
-    if (request.signal.aborted) return;
-    const { ok, data, error } = await api.attractions(params, request.signal);
-    sync();
-    if (request.signal.aborted || controller !== request) return;
+    if (!current()) return;
+    let response = await api.attractionTurn(body, request.signal);
+    if (!current()) return;
+    const basic = !response.ok && response.httpStatus === 403 && response.error.code === "AI_LOCAL_ONLY";
+    if (basic) {
+      response = await basicSearch(s, body, request.signal);
+      if (!current()) return;
+    }
     controller = null;
     s.loading = false;
     generation++;
-    if (!ok || !validList(data, s) || !data.items.length) {
-      s.feedback = !ok ? errorText(error) : data?.items?.length ? "地点信息不完整。" : "没有匹配的景点，请调整条件。";
-      s.retry = () => search(s);
-    } else {
-      expire(s);
-      preview = null;
-      s.list = { ...data, ...identity(s), keyword: null, exclude: [], page: 1, seen: data.items.map(p => p.poiId) };
-      s.feedback = center ? "" : "尚无实际到达站，已按城市查找。";
+    if (!response.ok || !accept(s, body, response.data, true, basic)) {
+      s.feedback = response.ok ? "无法确认这次景点结果。" : errorText(response.error);
+      s.retry = () => search(s, command, i);
     }
     refresh();
-    if (s.list) fit(s.list.items.map(point));
+    if (response.data?.list === s.list && s.list?.items.length && s.view.expanded) fit(s.list.items.map(point));
   }
 
-  function follow(s, command, i) {
-    if (!entries().includes(s) || !s.list) return;
+  function follow(s, route, command, i) {
+    if (!entries().includes(s) || !s.list || s.loading) return;
+    if (route) return search(s, command, i);
     const nearby = command === "NEARBY";
-    const message = nearby ? "探索" + s.list.items[i].name + "附近的景点" : "换一批";
+    const message = nearby ? "探索" + s.list.items[i].name + "附近的景点" : command === "NEXT" ? "换一批" : "查看全城";
     direct(s, { action: command, city: s.city, all: false, keyword: null, exclude: [],
       indices: nearby ? [i + 1] : [], names: [], station: false }, message);
   }
@@ -256,11 +413,12 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
         if (points.length) fit(points);
       }));
   }
-  function accept(s, body, result) {
+  function accept(s, body, result, route = false, basic = false) {
     const matches = value => value && Object.entries(identity(s)).every(([k, v]) => value[k] === v);
     const { action: kind, list, poiIds = [], tips, reply } = result ?? {};
     const requested = body.attraction.action;
     if (!matches(result) || result.requestId !== body.requestId ||
+      (!list && ["SEARCH", "NEARBY", "NEXT"].includes(kind)) ||
       !Array.isArray(poiIds) || (kind !== requested && kind !== "ASK") ||
       (list && (!matches(list) || !validList(list, s)))) return false;
     if (kind === "ADD" || kind === "REMOVE") {
@@ -272,23 +430,29 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
       s.feedback = items.map(item => change(s, item, add)).join("，");
       if (add && items.length === 1) s.list.focusId = items[0].poiId;
       say(title(s) + " · " + s.feedback + (reply ? "。" + reply : ""));
-    } else if (list?.items.length) {
-      expire(s);
+    } else if (list) {
+      if (!["SEARCH", "NEARBY", "NEXT", "DETAIL"].includes(kind) ||
+          (list.mode && !["POPULAR", "PERSONALIZED", "NEARBY"].includes(list.mode)) ||
+          (list.preferences && ![list.preferences.interests ?? [], list.preferences.exclude ?? []]
+            .every(values => Array.isArray(values) && values.every(value => typeof value === "string"))) ||
+          (list.exclude != null && !Array.isArray(list.exclude)) ||
+          !Array.isArray(tips) || tips.length !== list.items.length || tips.some(t => typeof t !== "string") ||
+          (list.mode && (list.mode === "NEARBY") !== Boolean(list.center))) return false;
+      if (!route) expire(s);
+      s.retry = s.feedback = null;
       preview = null;
+      if (s.view) s.view.scroll = 0;
       s.list = list;
       s.tips = tips;
-      s.chat = el("div", { class: "stay-chat" });
-      say(title(s) + " · " + (reply || "推荐景点") + (s.id ? "" : "（暂时仅可浏览）"), s.chat);
-    } else {
-      if (list && kind !== "NEXT") {
-        expire(s);
-        preview = null;
+      s.basic = basic;
+      s.notice = reply || (list.degraded ? "部分结果未能核验。" : !list.items.length ? "本批暂无匹配，请调整条件。" : "");
+      if (!route) {
+        s.chat = el("div", { class: "stay-chat" });
+        say(title(s) + " · " + (s.id ? "推荐景点" : "推荐景点（暂时仅可浏览）"), s.chat);
       }
-      const stamp = generation;
-      say(reply || "没有找到匹配的景点，请调整条件。", list && action("重试", () => {
-        if (stamp === generation) direct(s, { ...body.attraction, all: false }, body.message);
-        else say("停留或候选已变化，请重新查询。");
-      }));
+    } else {
+      if (route) s.feedback = reply || "请确认查询条件。";
+      else say(reply || "没有找到匹配的景点，请调整条件。");
       if (kind === "DETAIL" && poiIds.length === 1) {
         const item = s.list?.items.find(p => p.poiId === poiIds[0]);
         if (item) locate(s, item);
@@ -330,6 +494,11 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
         else say("停留已变化，请重新选择。");
       }))));
     }
+    const relative = command.indices?.length || command.action === "NEXT" ||
+      (command.action === "NEARBY" || command.action === "DETAIL") && !command.station && !command.names?.length;
+    if (!forced && relative && targets[0] !== active) {
+      return say("请先在目标停留查看当前景点，再按名称或序号选择。");
+    }
     interrupt();
     if (command.all) {
       for (const s of entries()) expire(s);
@@ -347,9 +516,21 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
       turn.assertActive();
       sync();
       if (stamp !== generation) break;
-      const body = { ...identity(s), requestId: crypto.randomUUID(), message, city: s.city, attraction: command,
-        station: s.station ?? null, current: s.list ?? null, selected: [...s.selected.values()] };
-      const response = await turn.call("attraction", signal => api.attractionTurn(body, signal));
+      const body = requestBody(s, command, message);
+      let response;
+      if (query) {
+        s.loading = true;
+        s.retry = null;
+        paint();
+      }
+      try {
+        response = await turn.call("attraction", signal => api.attractionTurn(body, signal));
+      } finally {
+        if (query && stamp === generation) {
+          s.loading = false;
+          paint();
+        }
+      }
       sync();
       if (stamp !== generation) {
         say("停留或候选已变化，请重新选择。");
@@ -360,7 +541,8 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
           if (stamp === generation) direct(s, { ...command, all: false }, message);
           else say("停留或候选已变化，请重新查询。");
         });
-        say(title(s) + " · " + (response.ok ? "无法确认这次景点结果。" : errorText(response.error)), retry);
+        s.feedback = response.ok ? "无法确认这次景点结果。" : errorText(response.error);
+        say(title(s) + " · " + s.feedback, retry);
       }
       refresh();
     }
@@ -368,7 +550,7 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
     if (stamp === generation && points.length && ["SEARCH", "NEARBY", "NEXT"].includes(command.action)) fit(points);
   }
   return {
-    pins, handle,
+    pins, handle, addToStay, previewFavorite, closeFavoritePreview,
     render() { sync(); paint(); },
     slot: id => el("div", { class: "stay-slot", dataset: { stay: id } }),
     get generation() { sync(); return generation; },

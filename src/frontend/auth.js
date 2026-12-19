@@ -2,7 +2,7 @@ import { errorText } from "./api.js";
 import { createAccountRecovery } from "./account-recovery.js";
 import { el } from "./ui.js";
 
-export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging, beforeLogout }) {
+export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging, beforeLogout, onAccount }) {
   let identity;
   let expired = false;
   let submitting = false;
@@ -35,6 +35,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
   function renderEntry() {
     entry.textContent = expired ? "重新登录" : identity?.account ?? "登录";
     entry.disabled = false;
+    onAccount?.(expired ? undefined : identity?.id);
   }
 
   function confirmDiscard() {
@@ -156,5 +157,11 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
     if (identity && !submitting && !dialog.open) void refresh();
   });
 
-  return { ready: refresh(), refresh, protectedAction: recovery.run };
+  function expireSession() {
+    expired = Boolean(identity);
+    recovery.expire();
+    renderEntry();
+  }
+
+  return { ready: refresh(), refresh, protectedAction: recovery.run, showLogin, expireSession };
 }

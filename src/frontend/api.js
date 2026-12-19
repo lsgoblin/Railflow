@@ -464,7 +464,7 @@ export function createApi({ live = false } = {}) {
     replayLocations: (datasetVersion, q, offset, signal) => request(`/api/replay/locations?${new URLSearchParams({ datasetVersion, q, offset, limit: 10 })}`, { signal }),
     searchAmapPlaces: (q, signal) => request(`/api/places?${new URLSearchParams({ q })}`, { signal }),
     attractions: (params, signal) => request(`/api/places/attractions?${new URLSearchParams(params)}`, { signal }),
-    attractionTurn: (body, signal) => request("/api/ai/attraction-turn", { method: "POST", body, signal }),
+    attractionTurn: (body, signal) => request("/api/ai/attraction-turn", { method: "POST", body, signal, timeoutMs: 18000 }),
     replayPlan: (body, signal) => request("/api/replay/plans", { method: "POST", body, signal }),
     replayCandidates: (body, signal) => request("/api/replay/plans?candidates=true", { method: "POST", body, signal, timeoutMs: 30000 }),
     aiIntent: (body, signal) => request("/api/ai/intent", { method: "POST", body, signal, timeoutMs: 24000 }),
@@ -477,9 +477,30 @@ export function createApi({ live = false } = {}) {
     searchPlaces,
     queryPlans,
     sendAiMessage,
+    favorites: (owner) => favoriteRequests(request, owner),
   };
 }
 
 export function errorText(error) {
   return error?.message ?? ERROR_MESSAGES.UNKNOWN_ERROR;
+}
+
+// Session determines ownership. The header guards against a different account in another tab.
+function favoriteRequests(request, owner) {
+  const send = (suffix, signal, method = "GET", body) =>
+    request("/api/me/attraction-favorites" + suffix, {
+      sameOrigin: true, headers: { "X-RailFlow-Account": String(owner) }, signal, method, body,
+    });
+  return {
+    status: (ids, signal) => send("/status?" + new URLSearchParams(ids.map(id => ["poiId", id])), signal),
+    list: (cityId, cursor, signal) => {
+      const query = new URLSearchParams({ limit: 10 });
+      if (cityId) query.set("cityId", cityId);
+      if (cursor) query.set("cursor", cursor);
+      return send("?" + query, signal);
+    },
+    detail: (poiId, signal) => send("/" + encodeURIComponent(poiId) + "/detail", signal),
+    set: (poiId, cityId, add, signal) => send("/" + encodeURIComponent(poiId), signal,
+      add ? "PUT" : "DELETE", add ? { cityId } : undefined),
+  };
 }

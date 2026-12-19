@@ -275,7 +275,9 @@ try {
   }
 
   const html = await (await fetch(new URL("index.html", base))).text();
-  frame.srcdoc = html.replace("<head>", `<head><base href="${base}"><script>
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}">
+    <script type="importmap">{"imports":{"./config.js":"data:text/javascript,export%20default%20%7B%7D"}}<\/script>
+    <script>
     fetch = parent.fixtureFetch;
     const nativeSetTimeout = setTimeout.bind(window);
     setTimeout = (callback, ms, ...args) => nativeSetTimeout(callback, parent.fixtureTimeout(ms), ...args);
@@ -575,6 +577,12 @@ try {
   await waitFor(() => state() === "completed" && lastText().includes("测试景点"), "仅重试景点");
   check(previousCalls === railCalls && route().includes("G100") && ui("[data-stay]").textContent.includes("测试景点"),
     "重试不派发铁路，候选同步");
+  const stay = ui("[data-stay]");
+  const beforeOpen = attractionBody;
+  check(stay.querySelector(".stay-body").hidden, "对话结果不强制展开路线卡片");
+  stay.querySelector(".stay-toggle").click();
+  check(!stay.querySelector(".stay-body").hidden && stay.querySelector("[data-poi]") &&
+    !stay.textContent.includes("正在查找") && attractionBody === beforeOpen, "打开既有对话结果不重新查询");
   send("去南京，推荐景点", "mixed-missing");
   await waitFor(() => state() === "needs_input" && lastText().includes("测试景点"), "缺条件先按城市浏览");
   check(attractionBody.nodeId === null && !attractionBody.station && !lastText().includes("加入南京停留") &&

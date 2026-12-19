@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>个人景点收藏夹 · 合成数据自测</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../favorites.css">
+<style>body { padding: 16px; overflow: auto; } output { white-space: pre-line; }</style>
+<output role="status">正在运行…</output>
+<button id="entry">景点收藏夹</button>
+<div id="cards"></div>
+<script type="module">
+import { createApi } from "../api.js?v=20261219-favorites";
+import { mountFavorites } from "../favorites.js?v=20261219-favorites";
+
+const $ = selector => document.querySelector(selector);
+const all = selector => [...document.querySelectorAll(selector)];
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+async function until(test, message) {
+  for (let i = 0; i < 150; i++) {
+    if (test()) return;
+    await tick();
+  }
+  throw Error(message);
+}
+function click(label, root = $(".favorites-dialog")) {
+  const button = [...root.querySelectorAll("button")].find(b => b.textContent === label && !b.disabled);
+  check(button, "缺少操作 " + label);
+  button.click();
+}
+
+const poi = { poiId: "TEST-A", name: "南京样例馆", city: "南京市", category: "博物馆",
+  address: "示例路", longitude: 118.8, latitude: 32.1, distanceMeters: null };
+const item = (id, cityId = "320100") => ({ poiId: id, cityId, city: cityId === "320100" ? "南京市" : "上海市",
+  availability: id === "INVALID" ? "UNAVAILABLE" : "RETRY", place: null });
+const accounts = { A: new Map(), B: new Map() };
+const batches = [], queries = [];
+let mode, writes = 0, details = 0, release, requestError;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+// Run the actual page with a local catalog, no external map configuration or network API.
+async function integratedPage() {
+  const base = new URL("../", location.href);
+  const html = await (await original(new URL("index.html", base))).text();
+  const frame = document.createElement("iframe");
+  frame.title = "收藏联调";
+  frame.width = "100%";
+  frame.height = "700";
+  document.body.append(frame);
+  const cities = ["上海", "南京", "苏州"].map((name, i) => ({
+    name, cityId: ["310000", "320100", "320500"][i], stationCount: 1, longitude: 118 + i, latitude: 32,
+  }));
+  const dataset = { version: "favorites-test", coverageStart: "2026-11-01", coverageEnd: "2026-11-30" };
+  let rail = 0, saves = 0, owner = "A";
+  let savedTrip = { id: "synthetic-trip", name: "南京之旅", route: "上海 → 南京 → 苏州 → 南京",
+    version: 1, departureDate: "2026-11-16", updatedAt: "2026-12-18T00:00:00Z" };
+  accounts.A.clear();
+  const stations = cities.map(({ cityId, name, longitude, latitude }, i) => ({
+    cityId, station: { stopId: "STOP-" + i, stopName: name + "站", longitude, latitude },
+  }));
+  function secondTrip({ requestId, itineraryVersion, operation, boundary, targetTrip, primary: request }) {
+    const { datasetVersion, departureDate, referenceDate } = request;
+    const [fromStation, toStation] = [stations[0].station, stations[2].station];
+    const leg = { index: 0, fromCityId: cities[0].cityId, toCityId: cities[2].cityId, connections: [] };
+    const trip = { tripId: "T1", trainName: "T1", from: fromStation, to: toStation, boardSequence: 1, alightSequence: 2 };
+    const train = { fromCityId: leg.fromCityId, toCityId: leg.toCityId, trip, fromStation, toStation,
+      referenceServiceDate: referenceDate, departureDateTime: departureDate + "T08:00:00", arrivalDateTime: departureDate + "T10:00:00" };
+    const segment = { legIndex: 0, tripId: trip.tripId, referenceServiceDate: referenceDate,
+      fromStopId: trip.from.stopId, toStopId: trip.to.stopId, boardSequence: 1, alightSequence: 2 };
+    const geometry = { ...segment, datasetVersion, coordinateSystem: "WGS84", status: "READY", points: [[118, 32], [120, 32]] };
+    const calls = [{ tool: "RAIL_PLAN", outcome: "COMPLETE", planRequest: request }, { tool: "RAIL_GEOMETRY" }];
+    const plan = { datasetVersion, departureDate, referenceDate, nodes: request.nodes.map(n => ({ ...n, stayDays: 0 })),
+      legs: [{ ...leg, trains: [train] }] };
+    const receipt = { requestId, itineraryVersion, operation, boundary, datasetVersion, departureDate, referenceDate,
+      planVersion: "second-trip", outcome: "COMPLETE", plan, geometries: [{ segment, geometry, outcome: "COMPLETE" }], calls };
+    return { requestId, targetTrip, request, receipt, calls, dispatchedCalls: calls.length, action: "APPLY", reason: "goal_reached" };
+  }
+  const favoritesFetch = window.fetch;
+  window.pageFetch = async (path, options) => {
+    const { pathname, searchParams } = new URL(path, base);
+    if (pathname.startsWith("/api/me/")) {
+      const response = await favoritesFetch(path, options);
+      return response.status === 204 ? new frame.contentWindow.Response(null, { status: 204 }) : response;
+    }
+    if (pathname === "/api/auth/session") return owner ? json({ id: owner, account: owner }) : json({}, 401);
+    if (pathname === "/api/auth/login") {
+      owner = JSON.parse(options.body).account;
+      return json({ id: owner, account: owner });
+    }
+    if (pathname === "/api/auth/logout") {
+      owner = null;
+      return new frame.contentWindow.Response(null, { status: 204 });
+    }
+    if (pathname === "/api/rail/context") return json({ dataset, defaultReferenceServiceDate: "2026-11-16",
+      defaultMinimumTransferMinutes: 30 });
+    if (pathname === "/api/replay/cities") return json({ items: cities });
+    if (pathname === "/api/replay/stations") return json({ items: stations });
+    if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations: [] } });
+    if (pathname === "/api/replay/locations") {
+      return json({ items: [{ type: "CITY", city: cities.find(c => c.name === searchParams.get("q")) }] });
+    }
+    if (pathname === "/api/ai/intent") return json({
+      operation: "CREATE", boundary: "ITINERARY_CHANGE", origin: "STOP-0", destination: "STOP-2",
+      departureDate: "2026-11-16", referenceDate: "2026-11-16", minimumTransferMinutes: 30,
+      stops: [], railPreferences: { targetTrip: 2 },
+    });
+    if (pathname === "/api/ai/rail-turn") {
+      rail++;
+      return json(secondTrip(JSON.parse(options.body)));
+    }
+    if (pathname === "/api/ai/attraction-turn") {
+      const { requestId, targetTrip, nodeId, itineraryVersion } = JSON.parse(options.body);
+      const identity = { targetTrip, nodeId, itineraryVersion };
+      return json({ ...identity, requestId, action: "SEARCH", tips: ["合成推荐"], list: {
+        ...identity, source: "AMAP", coordinateSystem: "GCJ-02", city: "南京", items: [poi], seen: [],
+      } });
+    }
+    if (pathname === "/api/replay/plans") rail++;
+    if (pathname === "/api/itineraries") {
+      if (options.method === "GET") return json({ items: savedTrip ? [savedTrip] : [], hasMore: false });
+      const command = JSON.parse(options.body);
+      if (command.operation === "DELETE" && savedTrip && command.id === savedTrip.id && command.baseVersion === savedTrip.version) {
+        savedTrip = null;
+        return json({ id: command.id, version: 2, deleted: true, updatedAt: "2026-12-19T00:00:00Z" });
+      }
+      saves++;
+    }
+    return json({}, 503);
+  };
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: 'unsafe-inline'; connect-src 'none'">
+    <script type="importmap">{"imports":{"./config.js":"data:text/javascript,export%20default%20%7B%7D"}}<\/script>
+    <script>window.fetch = parent.pageFetch;<\/script>`);
+  const ui = selector => frame.contentDocument.querySelector(selector);
+  const slots = () => [...frame.contentDocument.querySelectorAll("#itinerary .stay-slot")];
+  await until(() => ui("#account-entry")?.textContent === "A" && ui("#map-canvas.offline"), "账号与离线地图");
+  const open = async () => {
+    ui("#my-favorites").click();
+    await until(() => ui(".favorite-list li"), "真实页面收藏列表");
+    click("查看详情", ui(".favorite-list"));
+    await until(() => ui(".favorite-list").textContent.includes(poi.name), "读取列表详情");
+    const text = ui(".favorite-list li").textContent;
+    check([poi.name, poi.city, poi.category, poi.address].every(value => text.includes(value)), "名称、城市、类别、地址");
+  };
+  for (const name of ["上海", "南京", "苏州", "南京"]) {
+    const search = ui("#location-search");
+    search.value = name;
+    search.dispatchEvent(new Event("input"));
+    await until(() => ui("#location-city-matches button"), "搜索" + name);
+    ui("#location-city-matches button").click();
+  }
+  await until(() => slots().length === 3, "两次南京停留");
+  let before = rail;
+  mode = "unavailable";
+  slots()[0].querySelector(".stay-toggle").click();
+  const card = () => slots()[0].querySelector(".favorite-toggle");
+  await until(() => card()?.textContent.includes("重试"), "503 保留推荐");
+  check(slots()[0].textContent.includes(poi.name) && !accounts.A.size, "推荐与收藏独立");
+  mode = null;
+  card().click();
+  await until(() => card().textContent === "收藏", "恢复服务");
+  card().click();
+  await until(() => card().textContent === "已收藏", "推荐卡收藏");
+  await open();
+  click("地图查看", ui(".favorite-list"));
+  check(ui("#stay-preview").textContent.includes(poi.name) && ui(".stay-pin[data-preview=true]"), "收藏专属图钉");
+  check(!ui(".stay-pin[data-selected=true]"), "预览不加入");
+  check(rail === before && !saves, "预览不重算");
+  ui("#ai-tab").click();
+  ui("#ai-input").value = "另规划一趟上海去苏州的行程";
+  ui("#ai-input").dispatchEvent(new Event("input"));
+  ui("#ai-send").click();
+  await until(() => ui("#replay-results").dataset.planVersion === "second-trip", "打开第二趟行程");
+  before = rail;
+  await open();
+  const choose = () => {
+    click("加入行程", ui(".favorite-list"));
+    const select = ui(".favorite-list select");
+    check(select.options.length === 3 && select.options[2].text.includes("第 4 站"), "真实站序");
+    select.value = "1";
+    select.dispatchEvent(new Event("change"));
+    click("确认加入", ui(".favorite-list"));
+  };
+  choose();
+  await until(() => slots()[2]?.querySelector("strong").textContent.includes("已选 1"), "从第二趟加入第一趟第二次南京");
+  choose();
+  await until(() => ui(".favorite-list").textContent.includes("已在清单中"), "真实停留去重");
+  click("取消收藏", ui(".favorite-list"));
+  await until(() => ui(".favorites-dialog").textContent.includes("还没有收藏"), "取消后刷新");
+  click("关闭", ui(".favorites-dialog"));
+  if (!card()) {
+    const toggle = slots()[0].querySelector(".stay-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    click("重新查找", slots()[0]);
+    await until(() => card(), "切回后重新查询第一站");
+  }
+  check(slots()[0].querySelector("strong").textContent.includes("已选 0") &&
+    slots()[2].querySelector("strong").textContent.includes("已选 1") &&
+    ui(".stay-pin[data-selected=true]") && card().textContent === "收藏", "取消不影响已选和图钉");
+  check(rail === before && saves === 0, "不重算、不保存");
+  card().click();
+  await until(() => card().textContent === "已收藏", "再次收藏");
+  ui("#transfer-minutes").value = "45";
+  ui("#transfer-minutes").dispatchEvent(new Event("input"));
+  ui("#transfer-minutes").dispatchEvent(new Event("change"));
+  await until(() => rail > before, "修改行程后重新计算");
+  check(accounts.A.has(poi.poiId), "修改后保留账号收藏");
+  await open();
+  click("地图查看", ui(".favorite-list"));
+  owner = "B";
+  frame.contentWindow.dispatchEvent(new Event("focus"));
+  await until(() => ui("#account-entry").textContent === "重新登录", "跨标签账号切换");
+  check(ui("#stay-preview").hidden && !ui(".stay-pin[data-preview=true]") &&
+    !ui(".favorite-list li") && ui(".stay-pin[data-selected=true]"), "只清理个人预览");
+  ui("#my-favorites").click();
+  const form = ui(".auth-dialog form");
+  check(form.parentNode.open && !ui(".favorites-dialog").open, "过期后提示登录");
+  form.querySelector("[name=account]").value = "A";
+  form.querySelector("[name=password]").value = "synthetic";
+  form.requestSubmit();
+  await until(() => ui("#account-entry").textContent === "A", "同一账号重新登录");
+  await open();
+  click("关闭", ui(".favorites-dialog"));
+  const firstDocument = frame.contentDocument;
+  frame.srcdoc = frame.srcdoc;
+  await until(() => frame.contentDocument !== firstDocument && ui("#account-entry")?.textContent === "A", "重载页面");
+  await open();
+  check(slots().length === 0 && ui(".favorite-list").textContent.includes(poi.name), "刷新后无行程恢复");
+  click("关闭", ui(".favorites-dialog"));
+  const previousWrites = writes;
+  ui("#my-trips").click();
+  await until(() => ui(".saved-row"), "读取模拟行程");
+  click("更多", ui(".saved-row"));
+  click("删除", ui(".saved-row"));
+  click("确认删除", ui(".saved-dialog"));
+  await until(() => !savedTrip && ui("#list-status").textContent === "暂无行程", "删除模拟行程");
+  ui("#saved-back").click();
+  await open();
+  check(accounts.A.has(poi.poiId) && writes === previousWrites && !saves, "删除行程不影响收藏");
+  click("关闭", ui(".favorites-dialog"));
+  ui("#account-entry").click();
+  await until(() => ui(".auth-dialog").open, "退出对话框");
+  const logout = ui(".auth-dialog form");
+  const confirm = logout.querySelector("input[type=checkbox]");
+  if (confirm.required) confirm.checked = true;
+  check(logout.checkValidity(), "退出表单有效");
+  let failure;
+  frame.contentWindow.addEventListener("unhandledrejection", event => { failure = event.reason; });
+  logout.requestSubmit();
+  await until(() => {
+    if (failure) throw failure;
+    return ui("#account-entry").textContent === "登录";
+  }, "主动退出");
+  check(!ui(".favorite-list li") && accounts.A.has(poi.poiId), "退出只清页面");
+  frame.remove();
+  delete window.pageFetch;
+}
+
+const original = window.fetch;
+window.fetch = async (path, options) => {
+  try {
+    const url = new URL(path, location.href);
+    const root = "/api/me/attraction-favorites";
+    check(url.origin === location.origin && url.pathname.startsWith(root), "只允许同源收藏接口");
+    const data = accounts[options.headers["X-RailFlow-Account"]];
+    check(data && options.credentials === "same-origin", "请求账号和凭据");
+    const suffix = url.pathname.slice(root.length);
+    const params = url.searchParams;
+    if (mode === "unknown" && (options.method === "DELETE" || suffix === "/status")) return json({}, 500);
+    if (mode === "expired") return json({}, 401);
+    if (mode === "unavailable") return json({}, 503);
+    if (suffix === "/status") {
+      const ids = params.getAll("poiId");
+      batches.push(ids);
+      if (mode === "late") await new Promise(resolve => { release = resolve; });
+      return json({ favoritePoiIds: ids.filter(id => data.has(id)) });
+    }
+    if (!suffix) {
+      const city = params.get("cityId"), cursor = params.get("cursor");
+      queries.push([city, cursor]);
+      const entries = [...data.values()];
+      const filtered = entries.filter(row => !city || row.cityId === city);
+      const cities = [...new Set(entries.map(row => row.cityId))].map(cityId => ({
+        cityId, city: item("", cityId).city, count: entries.filter(row => row.cityId === cityId).length,
+      }));
+      if (cursor && mode === "late-page") await new Promise(resolve => { release = resolve; });
+      const start = cursor ? 2 : 0;
+      return json({ total: entries.length, filteredTotal: filtered.length, cities,
+        items: filtered.slice(start, start + 2), nextCursor: filtered.length > start + 2 ? "next_".repeat(11) : null });
+    }
+    const id = decodeURIComponent(suffix.split("/")[1]);
+    if (suffix.endsWith("/detail")) {
+      details++;
+      if (mode === "detail") return json({}, 503);
+      if (mode === "slow-detail") await new Promise(resolve => { release = resolve; });
+      return json({ ...data.get(id), availability: "AVAILABLE", place: { ...poi, poiId: id } });
+    }
+    writes++;
+    if (mode === "denied") return json({}, 409);
+    if (options.method === "DELETE") {
+      data.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    check(options.method === "PUT" && options.body === '{"cityId":"320100"}', "PUT 只传城市");
+    data.set(id, item(id));
+    if (mode === "lost") throw Error("模拟丢失响应");
+    return json({ poiId: id, favorited: true, createdAt: "2026-12-18T00:00:00Z" });
+  } catch (error) {
+    if (mode !== "lost") requestError = error;
+    throw error;
+  }
+};
+
+try {
+  const entry = $("#entry"), cards = $("#cards");
+  let login = 0, expiry = 0, preview, version = 1, matched = false;
+  const selected = new Set();
+  const favorites = mountFavorites({
+    api: createApi({ live: true }), entry, login: () => login++, expired: () => expiry++,
+    clearPreview: () => { preview = null; }, preview: p => { preview = p; return true; },
+    targets: city => matched && city === "320100" ? [2, 4].map(id => ({ id, version, label: "第 " + id + " 站" })) : [],
+    add: (visit, p) => {
+      if (visit.version !== version) return "行程已变化";
+      selected.add(visit.id + p.poiId);
+      return "已加入";
+    },
+  });
+  const mount = () => favorites.favoriteButton(poi, "320100");
+  cards.append(mount(), mount());
+  const button = () => $("#cards button");
+  const pressed = () => button().getAttribute("aria-pressed");
+  button().click();
+  entry.click();
+  check(login === 2 && !writes && pressed() === null, "匿名登录提示");
+  favorites.setAccount("A");
+  await until(() => pressed() === "false", "读取卡片状态");
+  check(batches.length === 1 && batches[0].length === 1, "批查去重");
+  entry.click();
+  await until(() => $(".favorites-dialog").textContent.includes("还没有收藏景点"), "无行程空态");
+  click("关闭");
+  mode = "denied";
+  button().click();
+  await until(() => !button().disabled, "写失败恢复");
+  check(pressed() === "false" && cards.textContent.includes("重试"), "失败不假成功");
+  mode = "lost";
+  button().click();
+  check(all("#cards button").every(b => b.disabled), "同键锁定");
+  all("#cards button")[1].click();
+  await until(() => pressed() === "true", "丢失响应重读");
+  check(writes === 2 && batches.length === 2, "同键只写一次");
+  mode = null;
+  accounts.A.set("INVALID", item("INVALID", "310000"));
+  accounts.A.set("THIRD", item("THIRD", "310000"));
+  const rows = () => all(".favorite-list li");
+  const open = async () => { entry.click(); await until(() => rows().length, "打开列表"); };
+  await open();
+  check(!rows()[0].querySelector(".favorite-toggle").hasAttribute("aria-pressed"), "列表取消为动作按钮");
+  check(!details && rows()[1].textContent.includes("不可用"), "不自动加载详情");
+  check([...rows()[1].querySelectorAll("button")].filter(b => b.disabled).length === 2, "失效禁用");
+  mode = "slow-detail";
+  click("查看详情", rows()[0]);
+  await until(() => release, "详情核验开始");
+  click("加载更多");
+  await until(() => rows().length === 3, "分页");
+  check(queries.at(-1)[1] === "next_".repeat(11), "游标编码");
+  release();
+  release = mode = null;
+  await until(() => rows()[0].textContent.includes(poi.address), "分页保留首行在途核验");
+  const filter = $(".favorites-dialog select");
+  filter.value = "320100";
+  filter.dispatchEvent(new Event("change"));
+  await until(() => rows().length === 1, "城市筛选");
+  check(!queries.at(-1)[1] && $(".favorite-count").textContent === "全部 3 处 · 当前城市 1 处", "计数和重置游标");
+  mode = "detail";
+  click("查看详情");
+  await until(() => rows()[0].textContent.includes("重试核验"), "详情失败可重试");
+  mode = null;
+  click("重试核验");
+  await until(() => rows()[0].textContent.includes(poi.address), "核验地址");
+  click("地图查看");
+  check(preview?.poiId === poi.poiId && !selected.size, "地图不加入");
+  await open();
+  click("加载更多");
+  await until(() => rows().length === 3, "加载其他收藏");
+  click("取消收藏", rows()[2]);
+  await until(() => !accounts.A.has("THIRD") && rows().length === 2, "取消另一地点");
+  check(preview?.poiId === poi.poiId, "预览 A 时取消 B 保留 A");
+  accounts.A.set("THIRD", item("THIRD", "310000"));
+  click("查看详情");
+  await until(() => rows()[0].textContent.includes(poi.name), "核验名称");
+  click("加入行程");
+  check(rows()[0].textContent.includes("请先安排"), "无匹配");
+  matched = true;
+  const choose = () => {
+    click("加入行程");
+    const select = rows()[0].querySelector("select");
+    check(!select.value && select.options.length === 3, "同城明确选择");
+    select.value = "1";
+    select.dispatchEvent(new Event("change"));
+  };
+  for (const leave of ["切换筛选", "关闭弹窗", "切换账号", "关系未知"]) {
+    choose();
+    mode = "slow-detail";
+    click("确认加入");
+    await until(() => release, "挂起确认加入的详情核验");
+    if (leave === "关系未知") {
+      mode = "unknown";
+      click("取消收藏", rows()[0]);
+      await until(() => rows()[0]?.textContent.includes("重试核对收藏"), "写入和状态复核均失败");
+    } else if (leave === "切换账号") {
+      favorites.setAccount("B");
+      favorites.setAccount("A");
+    } else if (leave === "切换筛选") {
+      filter.value = "310000";
+      filter.dispatchEvent(new Event("change"));
+      await until(() => rows().length && !rows()[0].textContent.includes(poi.city), "切换上海");
+    } else {
+      click("关闭");
+    }
+    const reads = queries.length;
+    release();
+    release = mode = null;
+    if (leave === "关系未知") await until(() => queries.length > reads, "迟到详情在关系未知时刷新列表");
+    await tick();
+    check(!selected.size, leave + "后迟到详情不可加入");
+    if ($(".favorites-dialog").open) click("关闭");
+    await open();
+    click("查看详情", rows()[0]);
+    await until(() => rows()[0].textContent.includes(poi.name), "重新核验后仍可操作");
+  }
+  choose();
+  version++;
+  click("确认加入");
+  await until(() => rows()[0].textContent.includes("已变化"), "确认前改线");
+  check(!selected.size, "拒绝旧版本");
+  for (let i = 0; i < 2; i++) {
+    choose();
+    click("确认加入");
+    await until(() => rows()[0].textContent.includes("已加入"), "加入指定节点");
+  }
+  check(selected.size === 1 && selected.has("4TEST-A"), "第二次停留去重");
+  filter.value = "320100";
+  filter.dispatchEvent(new Event("change"));
+  await until(() => rows().length === 1, "重新筛选");
+  click("取消收藏");
+  await until(() => $(".favorites-dialog").textContent.includes("该城市暂无收藏"), "删除末项");
+  check(selected.size === 1 && pressed() === "false" && document.activeElement === filter, "取消同步与焦点");
+  click("返回全部");
+  await until(() => rows().length === 2, "返回全部");
+  click("取消收藏", rows()[0]);
+  await until(() => !accounts.A.has("INVALID") && rows().length === 1, "失效地点仍可取消");
+  accounts.A.set("INVALID", item("INVALID", "310000"));
+  favorites.setAccount(undefined);
+  check(!rows().length && !$(".favorites-dialog").open && !preview, "清理个人信息");
+  accounts.A.set(poi.poiId, item(poi.poiId));
+  favorites.setAccount("A");
+  await open();
+  mode = "late-page";
+  click("加载更多");
+  await until(() => release, "延迟翻页");
+  favorites.setAccount("B");
+  entry.click();
+  release();
+  release = mode = null;
+  await until(() => $(".favorites-dialog").textContent.includes("还没有收藏景点"), "切账号丢弃迟到翻页");
+  await tick();
+  check(!rows().length && $(".favorite-count").textContent === "全部 0 处", "旧账号分页不可写回");
+  mode = "late";
+  favorites.setAccount("A");
+  await until(() => release, "旧账号慢请求");
+  mode = null;
+  favorites.setAccount("B");
+  release();
+  await until(() => pressed() === "false", "旧响应隔离");
+  await tick();
+  check(pressed() === "false", "账号切换后未污染");
+  favorites.setAccount("A");
+  await until(() => pressed() === "true", "重登恢复");
+  button().click();
+  await until(() => pressed() === "false", "卡片取消");
+  mode = "unavailable";
+  favorites.setAccount("B");
+  await until(() => button().textContent.includes("重试"), "服务不可用");
+  check(pressed() === null, "不可用不显示假状态");
+  const previousLogins = login;
+  mode = "expired";
+  button().click();
+  await until(() => expiry === 1, "401 清除");
+  check(login === previousLogins + 1, "401 自动提示登录");
+  for (let i = 0; i < 23; i++) cards.append(favorites.favoriteButton({ poiId: "bulk-" + i }, "320100"));
+  mode = null;
+  favorites.setAccount("B");
+  await until(() => all("#cards button").every(b => !b.disabled), "批查完成");
+  check(batches.slice(-2).map(ids => ids.length).join() === "20,4", "批查上限");
+  favorites.setAccount(undefined);
+  entry.disabled = true;
+  cards.replaceChildren();
+  await integratedPage();
+  if (requestError) throw requestError;
+  $("output").textContent = "PASS · 预览互不干扰、迟到详情隔离、收藏、慢翻页隔离、四项详情、改线、删除和跨行程复用、离线图钉、刷新、重登与退出";
+} catch (error) {
+  $("output").textContent = "FAIL · " + error.stack;
+} finally {
+  $("#entry").disabled = true;
+  $("#cards").replaceChildren();
+  window.fetch = original;
+}
+</script>
+</html>

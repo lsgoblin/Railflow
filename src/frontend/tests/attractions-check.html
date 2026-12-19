@@ -40,18 +40,42 @@ try {
   const poi = { name: "公园", city: "南宁市", address: "东路", poiId: "a", longitude: 108.3, latitude: 22.8, distanceMeters: 120 };
   const data = { source: "AMAP", coordinateSystem: "GCJ-02", city: "南宁",
     items: [poi, { ...poi, poiId: "b", longitude: 108.4, address: "西路" }] };
-  let fail, late, release, request, invalid;
+  let fail, late, release, request, invalid, calls = 0, fallback, gets = 0, scenario;
   const api = {
     async attractions(params) {
-      request = params;
-      if (late) await new Promise(resolve => { release = resolve; });
-      if (fail) return { ok: false, error: { message: "查询超时" } };
-      return { ok: true, data: { ...data, center: params.centerName ? { name: params.centerName } : null } };
+      gets++;
+      fallback = params;
+      return { ok: true, data: { ...data, center: params.centerName ? {
+        kind: params.centerKind, name: params.centerName, poiId: params.poiId,
+        longitude: params.longitude, latitude: params.latitude,
+      } : null } };
     },
     async attractionTurn(body) {
-      const { requestId, nodeId, targetTrip, itineraryVersion, attraction } = body;
-      return { ok: true, data: { requestId, nodeId: invalid ? 99 : nodeId, targetTrip, itineraryVersion,
-        poiIds: ["b"], action: attraction.action, dispatchedCalls: 0 } };
+      const { requestId, nodeId, targetTrip, itineraryVersion, attraction, current, station } = body;
+      const ref = { nodeId: invalid ? 99 : nodeId, targetTrip, itineraryVersion };
+      const result = { ...ref, requestId, action: attraction.action, dispatchedCalls: 0, poiIds: ["b"] };
+      if (["ADD", "REMOVE"].includes(attraction.action)) return { ok: true, data: result };
+      calls++;
+      request = body;
+      if (late) await new Promise(resolve => { release = resolve; });
+      if (fail) return { ok: false, httpStatus: 503, error: { message: "查询超时" } };
+      if (scenario === "local" || scenario === "denied") {
+        return { ok: false, httpStatus: 403, error: { code: scenario === "local" ? "AI_LOCAL_ONLY" : "FORBIDDEN", message: "无权限" } };
+      }
+      if (scenario === "ask") return { ok: true, data: { ...result, action: "ASK", reply: "请确认地点" } };
+      const next = attraction.action === "NEXT";
+      const preferences = scenario === "interest" ? { interests: ["历史文化"], exclude: [], timeLimitMinutes: 180 }
+        : scenario === "filtered"
+        ? { interests: ["历史文化"], exclude: ["商业街"], timeLimitMinutes: 180, returnStation: "南宁东" }
+        : { interests: [], exclude: [], timeLimitMinutes: null, returnStation: null };
+      const center = next ? current.center : attraction.station ? station : null;
+      const items = scenario === "empty" ? [] : data.items;
+      const list = { ...data, ...ref, items, center, page: next ? current.page + 1 : 1,
+        seen: items.map(p => p.poiId), mode: center ? "NEARBY" : scenario === "filtered" ? "PERSONALIZED" : "POPULAR",
+        degraded: scenario === "partial", hasMore: scenario !== "empty",
+        preferences };
+      return { ok: true, data: { ...result, list, tips: items.map(item => "位于" + item.address),
+        reply: scenario === "empty" ? "没有更多匹配，请调整条件。" : scenario === "partial" ? "部分地点未能核验" : "" } };
     },
   };
   const panel = $("#cards");
@@ -64,17 +88,25 @@ try {
     panel.replaceChildren(...trip.nodes.slice(1).map(n => stays.slot(n.id)));
     stays.render();
   };
-  async function send(action, city) {
+  async function send(action, city, fields = {}) {
     const turn = createAiTurn({ id: crypto.randomUUID(), routeVersion: trip.version });
-    await stays.handle(turn, { action, city }, "检查", { trip: 1, before: stays.generation });
+    await stays.handle(turn, { action, city, ...fields }, "检查", { trip: 1, before: stays.generation });
     turn.complete();
   }
   const slot = id => $('[data-stay="' + id + '"]');
   const count = id => slot(id).querySelector("strong").textContent;
   render();
-  click(slot(2), "找景点");
+  const toggle = slot(2).querySelector(".stay-toggle");
+  const body = document.getElementById(toggle.getAttribute("aria-controls"));
+  check(toggle instanceof HTMLButtonElement && toggle.getAttribute("aria-expanded") === "false" && body.hidden, "初始折叠");
+  toggle.focus();
+  toggle.click();
+  check(toggle.getAttribute("aria-expanded") === "true" && !body.hidden, "展开");
   await until(() => slot(2).querySelector("[data-poi]"), "加载");
-  check(request.centerKind === "STATION" && request.longitude !== 108.2 && slot(2).textContent.includes("直线 120 米"), "到站转坐标及距离");
+  check(request.station.kind === "STATION" && request.station.longitude !== 108.2 &&
+    !request.attraction.station && slot(2).textContent.includes("热门推荐") && !slot(2).textContent.includes("直线"), "到站转坐标，默认全城");
+  await send("NEARBY", null, { station: true });
+  check(slot(2).textContent.includes("南宁东附近") && slot(2).textContent.includes("直线 120 米"), "明确到站周边及距离");
   check(document.querySelectorAll(".stay-pin").length === 2, "候选图钉");
   $(".stay-pin").dispatchEvent(new MouseEvent("click"));
   check(!popup.hidden && count(2).endsWith("已选 0"), "预览不加入");
@@ -87,16 +119,32 @@ try {
   await send("ADD");
   await send("ADD");
   check(count(2).endsWith("已选 2") && log.textContent.includes("已在清单中"), "去重");
+  body.style.maxHeight = "80px";
+  body.scrollTop = 40;
+  const before = calls;
+  body.querySelector("button").focus({ preventScroll: true });
+  toggle.click();
+  check(body.hidden && !body.offsetHeight && document.activeElement === toggle && count(2).endsWith("已选 2"), "折叠与焦点");
+  check(stays.pins().filter(p => p.selected).length === 2, "折叠保留图钉");
+  toggle.click();
+  check(body.scrollTop === 40 && body.querySelectorAll("[data-poi]").length === 2 && calls === before, "恢复位置且不重复查询");
   await send("REMOVE");
   check(count(2).endsWith("已选 1"), "移除");
   fail = true;
   click(slot(4), "找景点");
   await until(() => slot(4).textContent.includes("重试"), "超时");
-  check(!request.centerKind && count(2).endsWith("已选 1"), "缺站与失败保留");
+  check(!request.station && !gets && count(2).endsWith("已选 1"), "缺站与失败保留");
   fail = false;
   click(slot(4), "重试");
+  click(slot(4), "找景点");
+  await until(() => stays.pins().some(p => p.label.includes("第 4 站") && !p.selected), "折叠期间收到结果");
+  check(slot(4).querySelector(".stay-body").hidden, "回包不展开");
+  click(slot(4), "找景点");
   await until(() => slot(4).querySelector("[data-poi]"), "恢复");
-  click(slot(4), "加入南宁停留");
+  const addButton = [...slot(4).querySelectorAll("button")].find(b => b.textContent === "加入南宁停留");
+  addButton.focus();
+  addButton.click();
+  check(document.activeElement.textContent === "移除", "加入后保留同一地点的操作焦点");
   await send("SUMMARY");
   check(log.textContent.includes("共选 2 处景点"), "同城多停留");
   const original = trip.entry;
@@ -114,8 +162,9 @@ try {
   trip.version++;
   render();
   check(count(2).endsWith("已选 1") && count(4).endsWith("已选 1"), "重排");
+  check(slot(4).querySelector(".stay-toggle").getAttribute("aria-expanded") === "true", "重排保留展开状态");
   late = true;
-  click(slot(4), "找景点");
+  click(slot(4), "重新查找");
   await until(() => release, "挂起");
   trip.nodes.splice(1, 1);
   trip.version++;
@@ -126,7 +175,60 @@ try {
   trip.nodes[1] = visit(2, "柳州");
   trip.version++;
   render();
-  check(stays.pins().length === 0, "改城解绑");
+  check(stays.pins().length === 0 && slot(2).querySelector(".stay-body").hidden, "改城解绑");
+  late = false;
+  trip.nodes[1] = first;
+  trip.version++;
+  render();
+  scenario = "denied";
+  click(slot(2), "找景点");
+  await until(() => slot(2).textContent.includes("无权限"), "其他权限错误");
+  check(!gets, "非本机限制不得降级");
+  scenario = "local";
+  click(slot(2), "重试");
+  await until(() => slot(2).textContent.includes("普通搜索"), "本机限制降级");
+  check(gets === 1 && !fallback.centerKind && fallback.page === 1 && fallback.city === "南宁", "普通全城 GET");
+  click(slot(2), "探索附近");
+  await until(() => gets === 2 && slot(2).textContent.includes("直线 120 米"), "明确附近降级");
+  check(fallback.poiId === "a" && fallback.centerKind === "POI", "回退中心");
+  scenario = "partial";
+  click(slot(2), "查看全城");
+  await until(() => slot(2).textContent.includes("部分地点未能核验"), "部分成功");
+  check(gets === 2 && slot(2).textContent.includes("位于东路"), "服务端降级不重复 GET");
+  scenario = "empty";
+  click(slot(2), "换一批");
+  await until(() => slot(2).textContent.includes("没有更多匹配"), "候选耗尽");
+  check(slot(2).textContent.split("没有更多匹配").length === 2, "耗尽提示不重复");
+  check(!slot(2).textContent.includes("换一批"), "耗尽关闭入口");
+  scenario = "filtered";
+  click(slot(2), "重新查找");
+  await until(() => slot(2).textContent.includes("个性化推荐"), "空结果重新查询");
+  check(["历史文化", "排除 商业街", "限时 180 分钟", "返回 南宁东"].every(t => slot(2).textContent.includes(t)), "显示完整偏好");
+  scenario = "local";
+  click(slot(2), "换一批");
+  await until(() => slot(2).textContent.includes("无法保证排除条件"), "排除项不得放宽");
+  check(gets === 2 && slot(2).textContent.includes("位于东路"), "原有条件和候选保留");
+  scenario = "ask";
+  click(slot(2), "重试");
+  await until(() => slot(2).textContent.includes("请确认地点"), "ASK 先问不改候选");
+  check(slot(2).textContent.includes("位于东路"), "补问保留候选");
+  scenario = "interest";
+  await send("SEARCH", "桂林");
+  check(request.nodeId === 3, "先切换到另一停留");
+  check(stays.previewFavorite(poi, "南宁") && stays.pins().some(pin => pin.preview && !pin.selected), "收藏只预览");
+  stays.closeFavoritePreview();
+  check(!stays.pins().some(pin => pin.preview) && stays.addToStay(2, poi, "柳州").includes("未能确认"), "收藏校验城市身份");
+  check(stays.addToStay(2, poi, "南宁").includes("已加入") &&
+    stays.addToStay(2, poi, "南宁").includes("已在清单中") && count(2).endsWith("已选 1"), "收藏加入及去重");
+  await send("NEXT");
+  check(request.nodeId === 2 && request.attraction.action === "NEXT", "收藏加入后相对指令作用于目标停留");
+  scenario = "local";
+  click(slot(2), "换一批");
+  await until(() => slot(2).textContent.includes("普通搜索"), "有偏好时回退");
+  check(slot(2).textContent.includes("未应用：历史文化") && slot(2).textContent.includes("未应用：限时 180 分钟"), "回退偏好明确未应用");
+  click(slot(2), "地图查看");
+  stays.closeFavoritePreview();
+  check(!popup.hidden && stays.pins().filter(pin => pin.selected).length === 1, "关闭收藏预览不影响停留预览");
   $("output").textContent = "PASS";
 } catch (error) {
   $("output").textContent = "FAIL " + error.stack;

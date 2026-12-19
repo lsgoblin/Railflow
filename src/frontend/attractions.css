@@ -22,6 +22,27 @@
 .stay-slot > .stay-actions > button, .stay-actions button:hover, .stay-chat button:hover {
   background: var(--color-primary-soft);
 }
+.stay-toggle::after { content: "▸"; margin-left: 6px; }
+.stay-toggle[aria-expanded=true]::after { content: "▾"; }
+.stay-toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.stay-body[hidden] { display: none; }
+.stay-body {
+  max-height: min(42vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+}
+.stay-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 6px; }
+.stay-tags span {
+  padding: 1px 7px;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.stay-reason { margin: 4px 0; font-size: 13px; }
+.stay-actions button:disabled { opacity: .55; cursor: default; }
 .stay-item { padding: 8px 0; border-top: 1px solid var(--color-border); }
 .stay-item[data-selected=true] strong::before { content: "✓ "; color: var(--color-success); }
 .stay-note { font-size: 13px; color: var(--color-text-muted); }

@@ -5,7 +5,7 @@
 <button id="live" disabled>验证待补日期时的连续追问（调用模型和高德）</button>
 <button id="transfer" disabled>验证昆明南换乘不计入停留</button>
 <output>正在加载…</output>
-<iframe title="景点联调" src="../?map=offline" style="width:100%;height:90vh;border:0"></iframe>
+<iframe title="景点联调" style="width:100%;height:90vh;border:0"></iframe>
 <script type="module">
 const frame = document.querySelector("iframe");
 const output = document.querySelector("output");
@@ -71,7 +71,140 @@ async function checkDraft() {
   check(!ui("#ai-summary").hidden && ui("#ai-summary").textContent.includes("桂林"), "保留铁路草稿");
   output.textContent = "通过 · 模型解析混合意图、高德城市探索、待补日期时序号追问与草稿保留";
 }
+async function checkOffline() {
+  const base = new URL("../", location.href);
+  const { receipt } = await (await fetch("./ai-plan-http-receipt.json")).json();
+  const { plan } = receipt;
+  const train = plan.legs[0].trains[0];
+  // Reuse the synthetic railway receipt, with a Nanjing destination for the recommendation sequence.
+  Object.assign(train.toStation, { stopName: "南京站", stopId: "NJ", longitude: 118.8, latitude: 32.09 });
+  Object.assign(train.trip.to, train.toStation);
+  receipt.geometries[0].geometry.points[1] = [118.8, 32.09];
+  const cities = [train.fromStation, train.toStation].map((station, i) => ({
+    ...station, name: station.stopName.slice(0, -1), cityId: plan.nodes[i].cityId, stationCount: 1,
+  }));
+  const stations = cities.map(city => ({ cityId: city.cityId, station: city }));
+  const calls = [];
+  const unexpected = [];
+  window.stayFetch = async (url, init) => {
+    const { pathname, searchParams } = new URL(url, base);
+    const json = data => Response.json(data);
+    if (pathname === "/api/auth/session") return Response.json({ error: { code: "AUTH_REQUIRED" } }, { status: 401 });
+    if (pathname === "/api/rail/context") return json({
+      dataset: { version: "fixture", coverageStart: "2026-11-01", coverageEnd: "2026-11-30" },
+      defaultReferenceServiceDate: plan.referenceDate, defaultMinimumTransferMinutes: 30,
+    });
+    if (pathname === "/api/replay/cities") return json({ items: cities });
+    if (pathname === "/api/replay/stations") return json({ items: stations });
+    if (pathname.startsWith("/api/replay/cities/")) return json({ item: { stations } });
+    if (pathname === "/api/replay/locations") {
+      return json({ items: cities.filter(c => c.name === searchParams.get("q")).map(city => ({ type: "CITY", city })) });
+    }
+    if (pathname === "/api/replay/plans" || pathname.endsWith("/geometry")) {
+      railCalls++;
+      return json(pathname.endsWith("/geometry") ? receipt.geometries[0].geometry : plan);
+    }
+    if (pathname === "/api/ai/intent" && intent) {
+      const attraction = intent;
+      intent = null;
+      return json({ operation: "ATTRACTIONS", attraction });
+    }
+    if (pathname === "/api/ai/attraction-turn") {
+      const body = JSON.parse(init.body);
+      calls.push(body);
+      const { requestId, targetTrip, itineraryVersion, nodeId, city, attraction, current } = body;
+      const id = { targetTrip, itineraryVersion, nodeId };
+      const page = attraction.action === "NEXT" ? current.page + 1 : 1;
+      const focus = current?.items[0];
+      const center = attraction.action === "NEARBY" ? { kind: "POI", name: focus.name, poiId: focus.poiId,
+        longitude: focus.longitude, latitude: focus.latitude } : page > 1 ? current.center : null;
+      const previous = current?.preferences;
+      const preferences = {
+        interests: attraction.interests ?? previous?.interests ?? [],
+        exclude: attraction.exclude?.length ? attraction.exclude : previous?.exclude ?? [],
+        timeLimitMinutes: attraction.timeLimitMinutes ?? previous?.timeLimitMinutes ?? null,
+        returnStation: attraction.returnStation ?? previous?.returnStation ?? null,
+      };
+      const poiId = "offline-" + calls.length;
+      const items = [{ city, name: "南京样例馆" + calls.length, category: "历史博物馆", address: "样例路 8 号",
+        poiId, longitude: 118.91 + calls.length * 0.009, latitude: 32.01, distanceMeters: center ? 900 : null }];
+      turn = { ...id, requestId, action: attraction.action, tips: ["类别为历史博物馆，可了解城市历史。"],
+        reply: "营业时间、交通和游览耗时未知。无法保证游完或按时返站。", poiIds: [], dispatchedCalls: 1, modelCalls: 0,
+        list: { ...id, city, source: "AMAP", coordinateSystem: "GCJ-02", items, page, center, exclude: preferences.exclude,
+          mode: center ? "NEARBY" : preferences.interests.length ? "PERSONALIZED" : "POPULAR", preferences,
+          seen: [...(page > 1 ? current.seen : []), poiId], hasMore: page < 3 } };
+      return json(turn);
+    }
+    unexpected.push(pathname);
+    throw Error(pathname);
+  };
+  const html = await (await fetch(new URL("index.html", base))).text();
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}">
+    <script type="importmap">{"imports":{"./config.js":"data:text/javascript,export%20default%20%7B%7D"}}<\/script>
+    <script>window.fetch = parent.stayFetch;<\/script>`);
+  await until(() => ui("#location-search")?.disabled === false, "离线初始化");
+  await addCity("北京");
+  await addCity("南京");
+  await until(() => stay("南京") && railCalls === 2, "离线铁路方案");
+  const baseline = railCalls;
+  const card = () => stay("南京");
+  const text = () => card().textContent;
+  click(card(), "找景点");
+  await until(() => card().querySelector("[data-poi]"), "热门");
+  check(calls[0].station.name === "南京站" && !calls[0].attraction.station && calls[0].current === null &&
+    text().includes("南京 · 热门推荐") && text().includes("南京全城") && !text().includes("直线"), "有到站仍按全城");
+  click(card(), "加入南京停留");
+  await send("喜欢历史文化，不要商业街", "SEARCH", "南京", [], { interests: ["历史文化"], exclude: ["商业街"] });
+  check(text().includes("南京 · 个性化推荐") && text().includes("排除 商业街") &&
+    ui("#ai-log").textContent.includes("南京样例馆2"), "对话与路线同步");
+  await send("只有三小时，要回南京站", "SEARCH", "南京", [], { timeLimitMinutes: 180, returnStation: "南京站" });
+  check(calls[2].current.preferences.interests[0] === "历史文化" && calls[2].current.exclude[0] === "商业街" &&
+    !calls[2].attraction.station && !turn.list.center, "增量保留兴趣和排除，返站不触发附近");
+  ui("#route-tab").click();
+  const labels = ["历史文化", "排除 商业街", "限时 180 分钟", "返回 南京站"];
+  const tags = () => [...card().querySelectorAll(".stay-tags span")].map(tag => tag.textContent);
+  const candidate = card().querySelector('[data-poi="offline-3"]');
+  check(labels.every(label => tags().includes(label)) && candidate.textContent.includes("样例路 8 号") &&
+    candidate.textContent.includes("历史博物馆") && candidate.querySelector(".stay-reason").textContent.includes("可了解城市历史"),
+    "完整条件、类别、地址及核实理由");
+  check(text().includes("营业时间、交通和游览耗时未知") && text().includes("无法保证游完或按时返站"), "未知信息不承诺");
+  const body = card().querySelector(".stay-body");
+  body.style.maxHeight = "100px";
+  body.scrollTop = 48;
+  const pins = () => all(".stay-pin").map(pin => pin.getAttribute("aria-label")).join("/");
+  const before = { calls: calls.length, pins: pins(), content: body.textContent };
+  click(card(), "找景点");
+  check(body.hidden && count("南京", 1) && pins() === before.pins, "折叠已选与图钉");
+  click(card(), "找景点");
+  check(body.scrollTop === 48 && body.textContent === before.content && labels.every(label => tags().includes(label)) &&
+    count("南京", 1) && pins() === before.pins && calls.length === before.calls, "折叠恢复条件、位置和结果且不重查");
+  click(card(), "探索附近");
+  await until(() => text().includes("直线 900 米"), "附近");
+  check(text().includes("南京样例馆3附近") && text().includes("附近推荐") && body.scrollTop === 0, "附近中心与滚动复位");
+  click(card(), "换一批");
+  await until(() => text().includes("南京样例馆5"), "换批");
+  check(calls[4].current.center.poiId === "offline-3" && calls[4].current.seen.includes("offline-4"), "换批中心与历史");
+  click(card(), "换一批");
+  await until(() => text().includes("南京样例馆6"), "连续换批");
+  check(calls[5].current.page === 2 && calls[5].current.seen.includes("offline-5") &&
+    !text().includes("换一批"), "分页耗尽");
+  check(count("南京", 1) && labels.every(label => tags().includes(label)), "偏好和选择保留");
+  click(card(), "移除");
+  check(count("南京", 0) && railCalls === baseline && trains() === "G2", "纯景点操作不重算");
+  check(!unexpected.length, "意外接口 " + unexpected.join(","));
+  output.textContent = "PASS · 南京全城、历史文化排除商业街、三小时返站、折叠恢复、附近连续换批，新增铁路请求 0";
+}
+
 try {
+  if (new URLSearchParams(location.search).has("offline")) {
+    await checkOffline();
+  } else await runLive();
+} catch (error) {
+  output.textContent = "失败 " + error.message;
+}
+
+async function runLive() {
+  frame.src = "../?map=offline";
   await until(() => ui("#location-search")?.disabled === false, "行程初始化");
   const win = frame.contentWindow;
   const request = win.fetch.bind(win);
@@ -83,19 +216,21 @@ try {
       intent = null;
       return Response.json({ operation: "ATTRACTIONS", attraction });
     }
+    if (path === "/api/ai/attraction-turn" && fault) {
+      const mode = fault;
+      fault = null;
+      if (mode === "timeout") return Response.json({ error: { code: "PLACE_SEARCH_TIMEOUT" } }, { status: 504 });
+      const { requestId, targetTrip, itineraryVersion, nodeId, city, attraction } = JSON.parse(init.body);
+      const ref = { targetTrip, itineraryVersion, nodeId };
+      await new Promise(resolve => { release = resolve; });
+      return Response.json({ ...ref, requestId, action: attraction.action, tips: [], reply: "没有匹配",
+        list: { ...ref, source: "AMAP", coordinateSystem: "GCJ-02", city, items: [], hasMore: false } });
+    }
     if (path === "/api/ai/attraction-turn" || path === "/api/ai/intent") {
       const response = await request(url, init);
       if (path === "/api/ai/intent") model = await response.clone().json();
       else turn = await response.clone().json();
       return response;
-    }
-    if (path === "/api/places/attractions" && fault) {
-      const mode = fault;
-      fault = null;
-      if (mode === "timeout") return Response.json({ error: { code: "PLACE_SEARCH_TIMEOUT" } }, { status: 504 });
-      // Simulate an obsolete empty page arriving despite cancellation.
-      await new Promise(resolve => { release = resolve; });
-      return Response.json({ source: "AMAP", coordinateSystem: "GCJ-02", city: "桂林市", items: [] });
     }
     return request(url, init);
   };
@@ -110,8 +245,6 @@ try {
   });
   for (const [button] of cases) button.disabled = true;
   await run();
-} catch (error) {
-  output.textContent = "失败 " + error.message;
 }
 async function checkTransfer() {
   output.textContent = "正在查询广州至丽江的换乘方案…";
@@ -139,7 +272,7 @@ async function checkRoute() {
   check(all(slots).length === 2, "仅明确停留与终点");
   click(stay("南宁"), "找景点");
   await until(() => stay("南宁").querySelectorAll("[data-poi]").length >= 2, "南宁至少两个真实候选");
-  check(stay("南宁").textContent.includes("南宁东附近"), "应以到达站南宁东为中心");
+  check(!turn.list.center && turn.list.mode === "POPULAR" && stay("南宁").textContent.includes("全城"), "到站不限制全城");
   const second = stay("南宁").querySelectorAll("[data-poi]")[1];
   click(second, "地图查看");
   check(count("南宁", 0) && ui("#stay-preview [data-poi]")?.dataset.poi === second.dataset.poi, "仅预览第二项");
@@ -166,7 +299,7 @@ async function checkRoute() {
   check(ui("#ai-log").textContent.includes("共选 3 处景点"), "全程三处");
   ui("#route-tab").click();
   fault = "late";
-  click(stay("桂林"), "找景点");
+  click(stay("桂林"), "探索附近");
   await until(() => release, "拦截迟到响应");
   click(stay("南宁").querySelector("[data-poi]"), "移除");
   release();
@@ -179,11 +312,14 @@ async function checkRoute() {
   check(count("南宁", 0) && count("桂林", 1), "对话按名称移除");
   await send("在南宁找公园，排除商业街", "SEARCH", "南宁", [], { keyword: "公园", exclude: ["商业街"] });
   const previous = turn?.list;
-  check(previous?.items.length > 0 && previous.center?.name === "南宁东", "兴趣筛选及实际到达站");
+  check(previous?.items.length > 0 && !previous.center && previous.mode === "PERSONALIZED", "全城兴趣筛选");
+  await send("南宁东站附近呢", "NEARBY", "南宁", [], { station: true });
+  const stationList = turn?.list;
+  check(stationList?.center?.name === "南宁东", "明确到站附近");
   await send("换一批", "NEXT", "南宁");
-  check(turn?.list?.keyword === "公园" && turn.list.exclude.includes("商业街") &&
-    turn.list.center?.name === previous.center.name && turn.list.page === 2 &&
-    turn.list.items.every(p => !previous.seen.includes(p.poiId)), "换批保留兴趣、排除条件与中心，排除已看项");
+  check(turn?.list?.preferences.interests.includes("公园") && turn.list.preferences.exclude.includes("商业街") &&
+    turn.list.center?.name === stationList.center.name && turn.list.page === 2 &&
+    turn.list.items.every(p => !stationList.seen.includes(p.poiId)), "换批保留兴趣、排除条件与中心，排除已看项");
   check(railCalls === baseline && trains() === "D3638/D3904", "景点操作触发铁路变更");
   output.textContent = "通过 · 真实高德与景点回合，意图夹具 · 南宁东、预览、序号、玩法、去重、跨城、重试、汇总、换批，新增铁路请求 0";
 }
