@@ -11,7 +11,7 @@
 <div id="cards"></div>
 <script type="module">
 import { createApi } from "../api.js?v=20261219-favorites";
-import { mountFavorites } from "../favorites.js?v=20261219-favorites";
+import { mountFavorites } from "../favorites.js?v=20261220-details";
 
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -33,7 +33,7 @@ function click(label, root = $(".favorites-dialog")) {
 const poi = { poiId: "TEST-A", name: "南京样例馆", city: "南京市", category: "博物馆",
   address: "示例路", longitude: 118.8, latitude: 32.1, distanceMeters: null };
 const item = (id, cityId = "320100") => ({ poiId: id, cityId, city: cityId === "320100" ? "南京市" : "上海市",
-  availability: id === "INVALID" ? "UNAVAILABLE" : "RETRY", place: null });
+  createdAt: "2026-12-18T00:00:00Z", availability: id === "INVALID" ? "UNAVAILABLE" : "RETRY", place: null });
 const accounts = { A: new Map(), B: new Map() };
 const batches = [], queries = [];
 let mode, writes = 0, details = 0, release, requestError;
@@ -137,7 +137,6 @@ async function integratedPage() {
   const open = async () => {
     ui("#my-favorites").click();
     await until(() => ui(".favorite-list li"), "真实页面收藏列表");
-    click("查看详情", ui(".favorite-list"));
     await until(() => ui(".favorite-list").textContent.includes(poi.name), "读取列表详情");
     const text = ui(".favorite-list li").textContent;
     check([poi.name, poi.city, poi.category, poi.address].every(value => text.includes(value)), "名称、城市、类别、地址");
@@ -161,7 +160,9 @@ async function integratedPage() {
   await until(() => card().textContent === "收藏", "恢复服务");
   card().click();
   await until(() => card().textContent === "已收藏", "推荐卡收藏");
+  const afterSave = details;
   await open();
+  check(details === afterSave, "新收藏复用推荐卡，不再查询展示详情");
   click("地图查看", ui(".favorite-list"));
   check(ui("#stay-preview").textContent.includes(poi.name) && ui(".stay-pin[data-preview=true]"), "收藏专属图钉");
   check(!ui(".stay-pin[data-selected=true]"), "预览不加入");
@@ -219,13 +220,16 @@ async function integratedPage() {
   form.querySelector("[name=password]").value = "synthetic";
   form.requestSubmit();
   await until(() => ui("#account-entry").textContent === "A", "同一账号重新登录");
+  const beforeLoginOpen = details;
   await open();
+  check(details === beforeLoginOpen + 1, "账号过期后不复用旧详情");
   click("关闭", ui(".favorites-dialog"));
   const firstDocument = frame.contentDocument;
   frame.srcdoc = frame.srcdoc;
   await until(() => frame.contentDocument !== firstDocument && ui("#account-entry")?.textContent === "A", "重载页面");
   await open();
   check(slots().length === 0 && ui(".favorite-list").textContent.includes(poi.name), "刷新后无行程恢复");
+  check(details === beforeLoginOpen + 2, "刷新页面后重新加载详情");
   click("关闭", ui(".favorites-dialog"));
   const previousWrites = writes;
   ui("#my-trips").click();
@@ -353,27 +357,35 @@ try {
   accounts.A.set("THIRD", item("THIRD", "310000"));
   const rows = () => all(".favorite-list li");
   const open = async () => { entry.click(); await until(() => rows().length, "打开列表"); };
+  mode = "slow-detail";
   await open();
   check(!rows()[0].querySelector(".favorite-toggle").hasAttribute("aria-pressed"), "列表取消为动作按钮");
-  check(!details && rows()[1].textContent.includes("不可用"), "不自动加载详情");
+  check(details === 1 && rows()[0].textContent.includes("正在加载景点") && rows()[1].textContent.includes("不可用"), "仅自动加载有效地点");
   check([...rows()[1].querySelectorAll("button")].filter(b => b.disabled).length === 2, "失效禁用");
-  mode = "slow-detail";
-  click("查看详情", rows()[0]);
   await until(() => release, "详情核验开始");
   click("加载更多");
   await until(() => rows().length === 3, "分页");
   check(queries.at(-1)[1] === "next_".repeat(11), "游标编码");
+  check(details === 1, "翻页不并发请求");
   release();
   release = mode = null;
   await until(() => rows()[0].textContent.includes(poi.address), "分页保留首行在途核验");
+  await until(() => rows()[2].textContent.includes(poi.address), "新页自动补充详情");
+  check(details === 2, "每个有效地点一次");
   const filter = $(".favorites-dialog select");
   filter.value = "320100";
   filter.dispatchEvent(new Event("change"));
   await until(() => rows().length === 1, "城市筛选");
   check(!queries.at(-1)[1] && $(".favorite-count").textContent === "全部 3 处 · 当前城市 1 处", "计数和重置游标");
+  check(details === 2 && rows()[0].textContent.includes(poi.name), "筛选复用详情");
+  click("关闭");
+  await open();
+  check(details === 2 && rows()[0].textContent.includes(poi.address), "重新打开不再请求详情");
+  click("关闭");
+  accounts.A.get(poi.poiId).createdAt = "2026-12-19T00:00:00Z";
   mode = "detail";
-  click("查看详情");
-  await until(() => rows()[0].textContent.includes("重试核验"), "详情失败可重试");
+  await open();
+  await until(() => rows()[0].textContent.includes("重试核验"), "重新收藏不能使用原记录缓存，失败可重试");
   mode = null;
   click("重试核验");
   await until(() => rows()[0].textContent.includes(poi.address), "核验地址");
@@ -386,7 +398,6 @@ try {
   await until(() => !accounts.A.has("THIRD") && rows().length === 2, "取消另一地点");
   check(preview?.poiId === poi.poiId, "预览 A 时取消 B 保留 A");
   accounts.A.set("THIRD", item("THIRD", "310000"));
-  click("查看详情");
   await until(() => rows()[0].textContent.includes(poi.name), "核验名称");
   click("加入行程");
   check(rows()[0].textContent.includes("请先安排"), "无匹配");
@@ -425,7 +436,6 @@ try {
     check(!selected.size, leave + "后迟到详情不可加入");
     if ($(".favorites-dialog").open) click("关闭");
     await open();
-    click("查看详情", rows()[0]);
     await until(() => rows()[0].textContent.includes(poi.name), "重新核验后仍可操作");
   }
   choose();
@@ -497,7 +507,7 @@ try {
   cards.replaceChildren();
   await integratedPage();
   if (requestError) throw requestError;
-  $("output").textContent = "PASS · 预览互不干扰、迟到详情隔离、收藏、慢翻页隔离、四项详情、改线、删除和跨行程复用、离线图钉、刷新、重登与退出";
+  $("output").textContent = "PASS · 自动串行加载、会话复用、预览互不干扰、迟到详情隔离、收藏、慢翻页隔离、四项详情、改线、删除和跨行程复用、离线图钉、刷新、重登与退出";
 } catch (error) {
   $("output").textContent = "FAIL · " + error.stack;
 } finally {

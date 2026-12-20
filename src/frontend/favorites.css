@@ -31,6 +31,15 @@
   padding-block: var(--space-3);
 }
 
+.favorite-list li[aria-busy="true"] > strong {
+  display: inline-block;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--color-primary-soft);
+  color: var(--color-text-muted);
+  font-weight: normal;
+}
+
 .favorite-list { margin-top: var(--space-3); }
 .favorite-actions, .favorite-control, .favorite-list [role="status"]:not(:empty) {
   display: flex;

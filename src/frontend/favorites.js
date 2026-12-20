@@ -7,6 +7,9 @@ const action = (text, click, attrs = {}) => el("button", {
 export function mountFavorites({ api, entry, login, expired, preview, clearPreview, targets, add }) {
   const states = new Map();
   const cards = new WeakMap();
+  // Only successful display details survive closing the dialog, never an account change.
+  const details = new Map();
+  let pendingDetails = Promise.resolve();
   let session, previewId, scheduled = false;
 
   function closePreview(id) {
@@ -20,6 +23,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     session?.controller.abort();
     session = owner == null ? null : { owner, controller: new AbortController(), requests: api.favorites(owner) };
     states.clear();
+    details.clear();
     resetList();
     closePreview();
     updateButtons();
@@ -86,6 +90,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     const saved = result.ok && result.data?.favoritePoiIds;
     for (const id of ids) {
       if (states.get(id) !== pending) continue;
+      if (!Array.isArray(saved) || !saved.includes(id)) details.delete(id);
       states.set(id, Array.isArray(saved) ? { saved: saved.includes(id) }
         : { message: "暂时无法核对收藏，请重试。" });
     }
@@ -101,7 +106,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
   async function toggle(button) {
     if (!button.isConnected) return;
     if (!session) return login();
-    const { id, cityId, cancel } = cards.get(button);
+    const { id, cityId, cancel, item } = cards.get(button);
     const state = states.get(id);
     if (state?.busy) return;
     if (state?.saved == null) return readStatus([id], true);
@@ -117,7 +122,14 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     if (!result) return;
     if (result.ok && (add ? result.data?.poiId === id && result.data.favorited === true : result.data === null)) {
       states.set(id, { saved: add });
-      if (!add) closePreview(id);
+      if (add) {
+        const entry = { poiId: id, cityId, city: item.city, createdAt: result.data.createdAt,
+          availability: "AVAILABLE", place: { ...item, distanceMeters: null } };
+        if (usable(entry)) details.set(id, entry);
+      } else {
+        details.delete(id);
+        closePreview(id);
+      }
       refreshList();
     } else if (result.ok || !result.httpStatus || result.httpStatus === 500) {
       return readStatus([id], true);
@@ -130,7 +142,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
   function favoriteButton(item, cityId, cancel = false) {
     const button = action("收藏", () => toggle(button));
     button.classList.add("favorite-toggle");
-    cards.set(button, { id: item.poiId, cityId, cancel });
+    cards.set(button, { id: item.poiId, cityId, cancel, item });
     const group = el("span", { class: "favorite-control" }, button, el("small", { attrs: { role: "status" } }));
     paint(button);
     scheduleStatus();
@@ -184,6 +196,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     if (!after) {
       page?.abort();
       page = new AbortController();
+      pendingDetails = Promise.resolve();
     }
     const signal = page.signal;
     const cityId = filter.value;
@@ -220,7 +233,15 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
       const row = el("li");
       rows.add(item.poiId);
       list.append(row);
-      renderRow(row, item);
+      const cached = details.get(item.poiId);
+      if (cached && item.availability !== "UNAVAILABLE" && cached.cityId === item.cityId &&
+          cached.createdAt === item.createdAt && item.city) {
+        renderRow(row, { ...item, availability: "AVAILABLE", place: cached.place });
+      } else {
+        details.delete(item.poiId);
+        renderRow(row, item);
+        if (!usable(item) && item.availability === "RETRY") queueDetail(row, item);
+      }
     }
     cursor = data.nextCursor;
     more.hidden = !cursor;
@@ -234,6 +255,14 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
       Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90;
   }
 
+  function queueDetail(row, item) {
+    const signal = page.signal;
+    pendingDetails = pendingDetails.then(() => {
+      if (signal.aborted || !row.isConnected || !dialog.open) return;
+      return verify(row, item, fresh => renderRow(row, fresh));
+    });
+  }
+
   async function verify(row, item, done) {
     const signal = page.signal;
     const result = await send(session, client => client.detail(item.poiId, signal));
@@ -241,8 +270,10 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     if (!states.get(item.poiId)?.saved) return refreshList();
     const fresh = result.data;
     if (result.ok && fresh?.poiId === item.poiId && fresh.cityId === item.cityId && usable(fresh)) {
+      details.set(item.poiId, fresh);
       done(fresh);
     } else {
+      details.delete(item.poiId);
       renderRow(row, { ...item, place: null, availability:
         result.httpStatus === 404 || fresh?.availability === "UNAVAILABLE" ? "UNAVAILABLE" : "RETRY" }, true);
     }
@@ -254,11 +285,13 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     const p = valid ? item.place : null;
     const note = el("p", { attrs: { role: "status" } });
     const tools = el("div", { class: "favorite-actions" });
-    if (!valid && !unavailable) {
-      const check = action(failed ? "重试核验" : "查看详情", () => {
+    const loading = !valid && !unavailable && !failed;
+    row.setAttribute("aria-busy", String(loading));
+    if (failed && !unavailable) {
+      const check = action("重试核验", () => {
         check.disabled = true;
         note.textContent = "正在核验地点…";
-        verify(row, item, fresh => renderRow(row, fresh));
+        queueDetail(row, item);
       });
       tools.append(check);
     }
@@ -291,7 +324,7 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
     }, { disabled: !valid });
     tools.append(locate, choose, favoriteButton(item, item.cityId, true));
     row.replaceChildren(
-      el("strong", { text: p?.name || (unavailable ? "地点不可用" : failed ? "暂时无法核验" : "地点待核验") }),
+      el("strong", { text: p?.name || (unavailable ? "地点不可用" : failed ? "暂时无法核验" : "正在加载景点…") }),
       el("p", { text: [item.city || "城市不可用", p?.category, p?.district, p?.address].filter(Boolean).join(" · ") }),
       tools, note);
   }

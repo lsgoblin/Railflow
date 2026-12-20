@@ -5,7 +5,7 @@ import { createApi, errorText } from "./api.js?v=20261219-favorites";
 import { mountItineraries } from "./saved-itineraries.js";
 import { gcj02ToWgs84, initMapController } from "./map.js?v=20261216-stay";
 import { createAttractions } from "./attractions.js?v=20261219-favorites";
-import { mountFavorites } from "./favorites.js?v=20261219-favorites";
+import { mountFavorites } from "./favorites.js?v=20261220-details";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
