@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>全国近景分块、边界和回退</title>
+<output>运行中</output>
+<script type="module">
+import { terrainSource, worldX, worldY, east, south, mesh } from "../terrain-data.js?v=height5";
+import config from "../config.js";
+const report = document.querySelector("output");
+const original = window.fetch;
+let drop = false, reads = 0;
+window.fetch = (url, options) => {
+  if (String(url).includes("/fine-")) {
+    reads++;
+    if (drop) return Promise.resolve(new Response("", {status:503}));
+  }
+  return original(url, options);
+};
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const signal = new AbortController().signal;
+const origin = { x:worldX(110)-20, y:worldY(19)-20, width:40, height:40 };
+try {
+  const source = terrainSource(config.terrainSample);
+  const full = await source(origin, signal);
+  check(full.density === 900 && reads === 4, "四块交界");
+  const left = await source({ ...origin, width:20 }, signal);
+  const right = await source({ ...origin, x:origin.x+20, width:20 }, signal);
+  check(reads === 4, "近景缓存");
+  for (let y = 0; y < mesh; y++) {
+    const high = left.heights[y*mesh + mesh-1], low = right.heights[y*mesh];
+    check(Math.abs(high-low) < .0001, "分块接缝 " + y);
+  }
+  const retry = terrainSource(config.terrainSample);
+  drop = true;
+  const fallback = await retry(origin, signal);
+  check(fallback.fallback && fallback.density === 450, "未回退到基础层");
+  drop = false;
+  const restored = await retry(origin, signal);
+  check(!restored.fallback && restored.density === 900, "近景恢复");
+  const changes = restored.heights.filter((h,i) => Math.abs(h-fallback.heights[i]) > .005);
+  check(changes.length > 1000, "高程没有显著变化");
+  const cancel = new AbortController();
+  cancel.abort();
+  try {
+    await source(origin, cancel.signal);
+    throw Error("取消后仍返回");
+  } catch (e) { check(e.name === "AbortError", "取消信号"); }
+  if (!location.search.includes("south")) {
+    for (const x of [0,east-40]) for (const y of [0,south-40]) {
+      const edge = await source({...origin,x,y}, signal);
+      check(edge.density === 900 && edge.heights.every(Number.isFinite), "全国边界");
+    }
+  }
+  report.textContent = "通过 交界、缓存、回退、恢复、取消，高程差异大于 1 米的顶点 " + changes.length;
+} catch (e) {
+  report.textContent = "失败 " + e.message + " " + e.stack;
+} finally {
+  window.fetch = original;
+}
+</script>

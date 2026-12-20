@@ -1,0 +1,279 @@
+// 本地经纬度等距圆柱展示坐标（km），标准纬线约 40°。原始铁路点不做高德偏移。
+export const east = 66 * 85;
+export const south = 51 * 111.2;
+export const worldX = lng => (lng - 72) * 85;
+export const worldY = lat => (54 - lat) * 111.2;
+export const mesh = 450;
+const pixels = 1024;
+const colors = new Map([
+  [10, 0x68977a], [20, 0x93b38b], [30, 0xb4cb98], [40, 0xe5ddae],
+  [50, 0xd7d6cd], [60, 0xcabea6], [70, 0xf4f8f6], [80, 0x53aec2],
+  [90, 0x86b9a7], [95, 0x5c9274], [100, 0xbab49d],
+]);
+
+async function read(base, file, signal) {
+  const url = new URL(file, new URL(base, document.baseURI));
+  const response = await fetch(url, { signal, mode: "same-origin" });
+  if (!response.ok) throw Error(file);
+  return response;
+}
+
+async function guanting(base, signal) {
+  const [bytes, image, roads] = await Promise.all([
+    read(base, "height.bin", signal).then(r => r.arrayBuffer()),
+    read(base, "land.jpg", signal).then(r => r.blob()),
+    read(base, "roads.json", signal).then(r => r.json()),
+  ]);
+  if (bytes.byteLength !== 405000 || !Array.isArray(roads)) throw Error("样区格式错误");
+  const bitmap = await createImageBitmap(image);
+  const texture = document.createElement("canvas");
+  texture.width = texture.height = 2000;
+  const ctx = texture.getContext("2d");
+  try {
+    signal.throwIfAborted();
+    ctx.drawImage(bitmap, 0, 0, 2000, 2000);
+  } finally {
+    bitmap.close();
+  }
+  ctx.beginPath();
+  for (const path of roads) {
+    path.forEach(([lng, lat], i) => {
+      const x = (lng - 115.5) * 4000, y = (40.6 - lat) * 4000;
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+  }
+  ctx.strokeStyle = "#87796088";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = "#fffbed";
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  return { heights: new DataView(bytes), texture };
+}
+
+async function unpack(base, name, count, signal) {
+  const file = await read(base, "national/" + name + ".bin", signal);
+  const stream = file.body.pipeThrough(new DecompressionStream("gzip"));
+  const data = new Uint8Array(await new Response(stream).arrayBuffer());
+  if (data.length !== count) throw Error(name);
+  return data;
+}
+
+// The DEM and cover planes have different resolutions. Interpolate elevation
+// across tile edges, keeping discrete land-cover classes at their native scale.
+function nearElevations(bounds, tiles, elevations) {
+  function meters(x, y) {
+    const data = tiles.get(Math.floor(y / 900) * 66 + Math.floor(x / 900));
+    const i = (y % 900) * 900 + x % 900;
+    return (data[i] | data[i + 810000] << 8) << 16 >> 16;
+  }
+  const cols = new Float64Array(pixels);
+  for (let i = 0; i < pixels; i++) {
+    cols[i] = (bounds.x + i * bounds.width / (pixels-1)) / 85;
+  }
+  for (let j = 0; j < pixels; j++) {
+    const y = (bounds.y + j * bounds.height / (pixels-1)) / 111.2;
+    const v = Math.max(0, Math.min(51*900-1, y*900-.5));
+    const y0 = Math.floor(v), y1 = Math.min(51*900-1, y0+1), fy = v-y0;
+
+    for (let i = 0; i < pixels; i++) {
+      const x = cols[i];
+      const u = Math.max(0, Math.min(66*900-1, x*900-.5));
+      const x0 = Math.floor(u), x1 = Math.min(66*900-1, x0+1), fx = u-x0;
+      const north = meters(x0, y0)*(1-fx) + meters(x1, y0)*fx;
+      const south = meters(x0, y1)*(1-fx) + meters(x1, y1)*fx;
+      const k = j*pixels+i;
+      elevations[k] = north*(1-fy) + south*fy;
+    }
+  }
+}
+
+// Land cover is categorical. Blend display colors only, never class numbers.
+function nearColors(bounds, tiles, elevations, rgba) {
+  function cover(x, y) {
+    const data = tiles.get(Math.floor(y / 1500) * 66 + Math.floor(x / 1500));
+    return data[1620000 + (y % 1500) * 1500 + x % 1500];
+  }
+  function axis(start, width, degrees, limit) {
+    return Array.from({length: pixels}, (_, i) => {
+      const p = (start + i * width / (pixels - 1)) / degrees * 1500 - .5;
+      const value = Math.min(limit * 1500 - 1, Math.max(0, p));
+      const lo = Math.floor(value);
+      const fraction = value - lo;
+      return { lo, hi: Math.min(limit * 1500 - 1, lo + 1), fraction };
+    });
+  }
+  const columns = axis(bounds.x, bounds.width, 85, 66);
+  const rows = axis(bounds.y, bounds.height, 111.2, 51);
+  for (let j = 0; j < pixels; j++) {
+    const { lo: top, hi: bottom, fraction: fy } = rows[j];
+    for (let i = 0; i < pixels; i++) {
+      const { lo: left, hi: right, fraction: fx } = columns[i];
+      const nw = cover(left, top), ne = cover(right, top);
+      const sw = cover(left, bottom), se = cover(right, bottom);
+      const a = colors.get(nw) ?? 0xece6d8, b = colors.get(ne) ?? 0xece6d8;
+      const c = colors.get(sw) ?? 0xece6d8, d = colors.get(se) ?? 0xece6d8;
+      const k = j * pixels + i;
+      const water = (nw === 80 && ne === 80 && sw === 80 && se === 80);
+      const light = water ? 1 : reliefLight(elevations, k, bounds.width, bounds.height);
+      for (let channel = 0; channel < 3; channel++) {
+        const shift = 16 - 8 * channel;
+        const north = (a >> shift & 255) * (1-fx) + (b >> shift & 255) * fx;
+        const south = (c >> shift & 255) * (1-fx) + (d >> shift & 255) * fx;
+        rgba[4*k+channel] = ((1-fy) * north + fy * south) * light;
+      }
+      rgba[4*k+3] = 255;
+    }
+  }
+}
+
+
+function reliefLight(z, k, width, height) {
+  const x = k % pixels, y = Math.floor(k / pixels);
+  const gradient = (r) => {
+    const left = Math.min(x, r), right = Math.min(pixels-1-x, r);
+    const up = Math.min(y, r), down = Math.min(pixels-1-y, r);
+    return (z[k+right] - z[k-left]) / ((left+right) * width)
+      + (z[k+down*pixels] - z[k-up*pixels]) / ((up+down) * height);
+  };
+  // Combine local facets with broader ridge shadows; no procedural height noise.
+  const slope = gradient(1) * .52 + gradient(4) * .31 + gradient(12) * .17;
+  return 1 + .52 * Math.tanh(slope * 3.2);
+}
+
+
+function baseRaster(bounds, density, tiles, local, elevations, rgba) {
+  const { x, y, width, height } = bounds;
+  const nx = density <= 50 ? 66 * density : 3 * density;
+  const count = density <= 50 ? nx * 51 * density : nx * nx;
+  const types = new Uint8Array(pixels * pixels);
+  const gx = worldX(115.5), gy = worldY(40.6);
+  for (let j = 0; j < pixels; j++) {
+    const py = y + j * height / (pixels - 1);
+    const row = Math.min(51 * density - 1, Math.round(py / 111.2 * density));
+    const ty = Math.floor(row / nx);
+    const v = Math.floor((py - gy) / 111.2 * 900);
+    for (let i = 0; i < pixels; i++) {
+      const px = x + i * width / (pixels - 1);
+      const col = Math.min(66 * density - 1, Math.round(px / 85 * density));
+      const data = tiles.get(ty * 22 + Math.floor(col / nx));
+      const index = row % nx * nx + col % nx;
+      const k = j * pixels + i;
+      elevations[k] = (data[index] | data[count + index] << 8) << 16 >> 16;
+      types[k] = data[2 * count + index];
+      if (local && v >= 0 && v < 450) {
+        const u = Math.floor((px - gx) / 85 * 900);
+        if (u >= 0 && u < 450) elevations[k] = local.heights.getInt16((v * 450 + u) * 2, true);
+      }
+    }
+  }
+  for (let k = 0; k < types.length; k++) {
+    const color = colors.get(types[k]) ?? 0xece6d8;
+    const slope = k >= pixels && k < types.length - pixels && k % pixels && k % pixels !== pixels - 1
+      ? (elevations[k + 1] - elevations[k - 1]) / width + (elevations[k + pixels] - elevations[k - pixels]) / height : 0;
+    const light = types[k] === 80 ? 1 : 1 + .46 * Math.tanh(slope * 1.45);
+    rgba[4*k] = (color >> 16) * light;
+    rgba[4*k+1] = (color >> 8 & 255) * light;
+    rgba[4*k+2] = (color & 255) * light;
+    rgba[4*k+3] = 255;
+  }
+}
+
+function raster(bounds, density, tiles, local) {
+  const { x, y, width, height } = bounds;
+  const elevations = new Float32Array(pixels * pixels);
+  const texture = document.createElement("canvas");
+  texture.width = texture.height = pixels;
+  const ctx = texture.getContext("2d");
+  const image = ctx.createImageData(pixels, pixels);
+  const rgba = image.data;
+  if (density === 900) {
+    nearElevations(bounds, tiles, elevations);
+    nearColors(bounds, tiles, elevations, rgba);
+  } else {
+    baseRaster(bounds, density, tiles, local, elevations, rgba);
+  }
+  const gx = worldX(115.5), gy = worldY(40.6);
+  ctx.putImageData(image, 0, 0);
+  if (local) ctx.drawImage(local.texture, (gx - x) * pixels / width, (gy - y) * pixels / height,
+    42.5 * pixels / width, 55.6 * pixels / height);
+  const heights = new Float32Array(mesh * mesh);
+  for (let j = 0; j < mesh; j++) {
+    for (let i = 0; i < mesh; i++) {
+      const row = Math.round(j * (pixels - 1) / (mesh - 1));
+      const col = Math.round(i * (pixels - 1) / (mesh - 1));
+      heights[j * mesh + i] = elevations[row * pixels + col] * .005;
+    }
+  }
+  return { bounds, heights, texture, density, detail: Boolean(local) };
+}
+
+export function terrainSource(base) {
+  const cache = new Map();
+  let detail, localUnavailable = false;
+  return async (bounds, signal) => {
+    const { x, y, width, height } = bounds;
+    const span = Math.max(width, height);
+    let density = span > 2300 ? 25 : span > 800 ? 50 : span > 265 ? 150 : span > 145 ? 450 : 900;
+    const tiles = new Map();
+    const jobs = [];
+    async function add(key, file, count) {
+      const data = cache.get(file) ?? await unpack(base, file, count, signal);
+      signal.throwIfAborted();
+      cache.delete(file);
+      cache.set(file, data);
+      let total = 0;
+      for (const item of cache.values()) total += item.byteLength;
+      while (total > 48 * 1024 * 1024) {
+        const oldest = cache.keys().next().value;
+        total -= cache.get(oldest).byteLength;
+        cache.delete(oldest);
+      }
+      tiles.set(key, data);
+    }
+    let fallback = false;
+    if (density === 900) {
+      const requests = [];
+      const pad = 1 / 900;
+      const north = Math.max(0, Math.floor(y / 111.2 - pad));
+      const west = Math.max(0, Math.floor(x / 85 - pad));
+      const south = Math.min(50, Math.floor((y + height) / 111.2 + pad));
+      const east = Math.min(65, Math.floor((x + width) / 85 + pad));
+      for (let j = north; j <= south; j++) {
+        for (let i = west; i <= east; i++) {
+          requests.push(add(j * 66 + i, ["fine", 72 + i, 53 - j].join("-"), 2 * 900 ** 2 + 1500 ** 2));
+        }
+      }
+      const results = await Promise.allSettled(requests);
+      signal.throwIfAborted();
+      if (results.some(result => result.status === "rejected")) {
+        density = 450;
+        fallback = true;
+        tiles.clear();
+      }
+    }
+    if (density <= 50) {
+      jobs.push(add(0, density === 25 ? "overview" : "regional", 3 * 66 * 51 * density * density));
+    } else if (density !== 900) {
+      const lastX = Math.min(21, Math.floor(((x + width) / 85 + .5 / density) / 3));
+      const lastY = Math.min(16, Math.floor(((y + height) / 111.2 + .5 / density) / 3));
+      for (let j = Math.floor(y / 111.2 / 3); j <= lastY; j++) {
+        for (let i = Math.floor(x / 85 / 3); i <= lastX; i++) {
+          jobs.push(add(j * 22 + i, [density, 72 + 3 * i, 51 - 3 * j].join("-"), 27 * density * density));
+        }
+      }
+    }
+    const near = width < 500 && height < 500 && x < worldX(116) && x + width > worldX(115.5)
+      && y < worldY(40.1) && y + height > worldY(40.6);
+    if (near && !detail && !localUnavailable) {
+      jobs.push(guanting(base, signal).then(data => { detail = data; }).catch(error => {
+        if (signal.aborted) throw error;
+        localUnavailable = true;
+      }));
+    }
+    await Promise.all(jobs);
+    signal.throwIfAborted();
+    return { ...raster(bounds, density, tiles, near && detail), fallback, localUnavailable: near && localUnavailable };
+  };
+}
