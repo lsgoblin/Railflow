@@ -1,6 +1,6 @@
 import { appendRoute } from "./map.js?v=terrain1";
-import { createRenderer, drape } from "./terrain-surface.js?v=near2";
-import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=height5";
+import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=pilot49";
+import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=pilot49";
 
 import { tourSegments } from "./terrain-tour.js";
 
@@ -52,7 +52,7 @@ function viewport(camera, stage, [c, s, ct]) {
   };
 }
 
-function mountCamera(dialog, gl, source, routes, signal, fail) {
+function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
   const stage = gl.canvas.parentNode;
   const status = dialog.querySelector('[role="status"]');
   const renderer = createRenderer(gl);
@@ -101,19 +101,20 @@ function mountCamera(dialog, gl, source, routes, signal, fail) {
     }
     const { lines, missing } = routes();
     try {
-      const surface = await source(bounds, controller.signal);
+      const surface = await source(bounds, controller.signal, pilot && tour && { x: camera.x, y: camera.y });
       if (controller.signal.aborted) return;
       // 高海拔近景围绕镜头中心的地面旋转，避免整个山体被抬出屏幕。
-      const { heights } = surface;
+      const { heights, bounds: loaded } = surface;
       const side = Math.sqrt(heights.length);
-      const col = Math.round((camera.x - bounds.x) / bounds.width * (side-1));
-      const row = Math.round((camera.y - bounds.y) / bounds.height * (side-1));
+      const col = Math.round((camera.x - loaded.x) / loaded.width * (side-1));
+      const row = Math.round((camera.y - loaded.y) / loaded.height * (side-1));
       const reference = heights[row*side + col] * clamp((camera.px - 2) / 12, 0, 1);
       if (reference) {
         for (let k = 0; k < heights.length; k++) heights[k] -= reference;
       }
+      if (surface.patch) alignPatch(surface, reference);
       renderer.update(surface);
-      current = { lines, missing };
+      current = { lines, missing, patch: !!surface.patch };
       if (tour) tour.loading = false;
       paths = drape(lines, surface).paths;
       svg.replaceChildren();
@@ -128,6 +129,8 @@ function mountCamera(dialog, gl, source, routes, signal, fail) {
       dialog.querySelector("#terrain-controls").hidden = false;
       const notes = ["全国地形"];
       if (surface.density === 900) notes.push("高清近景");
+      if (surface.patch) notes.push("京张近场");
+      if (surface.nativeUnavailable) notes.push("京张近场不可用，已回退");
       if (surface.fallback) notes.push("高清数据暂不可用，已显示基础地形");
       const inGuanting = lines.some(line => line.points.some(([lng, lat]) =>
         lng >= 115.5 && lng < 116 && lat > 40.1 && lat <= 40.6));
@@ -143,6 +146,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail) {
       }
       status.textContent = notes.join(" · ");
       dialog.querySelector("#terrain-resolution").textContent =
+        surface.patch ? "京张近场 10 km，原始高程每度 3600 行，地表分类每度 12000 点。网格 450 × 450，纹理 1024 × 1024。" :
         surface.density === 900
           ? "近景高程每度 900 行，北纬 50° 起每度 600 列。地表分类每度 1,500 点。按当前视野绘制 450 × 450 地形网格。"
           : "当前分区每度 " + surface.density + " 个采样点，按视野重采样至 450 × 450 网格。";
@@ -195,7 +199,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail) {
     const diagonal = tilt => Math.hypot(w, h / Math.cos(radians(tilt)));
     const px = Math.min(w, h) / 32 * diagonal(tourTilt) / diagonal(54);
     Object.assign(camera, pose, { tilt: tourTilt, px });
-    if (cut || (!tour.loading && Math.hypot(camera.x - tour.x, camera.y - tour.y) > 10)) {
+    if (cut || (!tour.loading && Math.hypot(camera.x - tour.x, camera.y - tour.y) > (current?.patch ? 2.5 : 10))) {
       pending?.abort();
       clearTimeout(timer);
       Object.assign(tour, { x: camera.x, y: camera.y, loading: true });
@@ -320,7 +324,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail) {
   };
 }
 
-export function mountTerrain(routes, base) {
+export function mountTerrain(routes, base, pilot = false) {
   const dialog = document.querySelector("#terrain");
   const open = document.querySelector("#terrain-open");
   const stage = dialog.querySelector(".terrain-stage");
@@ -365,7 +369,7 @@ export function mountTerrain(routes, base) {
       signal.addEventListener("abort", () => gl.getExtension("WEBGL_lose_context")?.loseContext());
       canvas.addEventListener("webglcontextlost", () => fail("地形渲染中断"), { signal });
       stage.append(canvas);
-      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail);
+      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, pilot);
     } catch {
       fail("当前设备无法绘制地形");
     }

@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>D1127 昌平至下花园北 · 推算未核实，仅供视觉验证</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../atlas.css">
+<link rel="stylesheet" href="../terrain.css">
+<div class="map-tools"></div><div id="panel-head"></div>
+<output>加载中</output>
+<script type="module">
+import { mountTerrain } from "../terrain.js";
+const q = new URLSearchParams(location.search);
+const report = document.querySelector("output");
+try {
+  const doc = new DOMParser().parseFromString(await (await fetch("../index.html")).text(), "text/html");
+  document.body.append(doc.querySelector("#terrain-open"), doc.querySelector("#terrain"));
+  const trip = await (await fetch("/api/rail/trips/24000D112706/geometry?datasetVersion=gtfs-20261116-085531&referenceServiceDate=2026-11-16&fromStopId=CPP&toStopId=OKP&boardSequence=2&alightSequence=3")).json();
+  if (trip.points.length !== 226) throw Error("轨迹变更");
+  if (q.has("missing")) {
+    const original = window.fetch;
+    window.fetch = (url, options) => String(url).includes("native-")
+      ? Promise.resolve(new Response("", {status:503})) : original(url, options);
+  }
+  const points = trip.points.slice(Number(q.get("start")));
+  mountTerrain(() => ({lines:[{points, role:"current"}], missing:0}), "/terrain-data/", !q.has("base"));
+  const play = document.querySelector("#terrain-play");
+  const status = document.querySelector("#terrain [role=status]");
+  document.querySelector("#terrain-open").click();
+  const frames = [];
+  let last;
+  function measure(now) {
+    if (last) frames.push(now-last);
+    last = now;
+    if (play.textContent === "暂停") requestAnimationFrame(measure);
+    else {
+      frames.sort((a,b)=>a-b);
+      report.textContent = "PASS " + [frames.length,frames[Math.floor(frames.length/2)],frames[Math.floor(frames.length*.95)],frames.at(-1)];
+    }
+  }
+  let loaded = false;
+  new MutationObserver(() => {
+    if (!document.querySelector("#terrain-retry").hidden) report.textContent = "FAIL " + status.textContent;
+    if (document.querySelector("#terrain-controls").hidden) return;
+    if (!loaded) {
+      loaded = true;
+      play.click();
+      if (q.has("still")) play.click();
+      else requestAnimationFrame(measure);
+    } else if (q.has("still")) report.textContent = "PASS " + status.textContent;
+  }).observe(status, {childList:true});
+} catch(e) { report.textContent = "FAIL " + e; }
+</script>

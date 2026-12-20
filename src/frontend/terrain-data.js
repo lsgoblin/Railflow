@@ -62,11 +62,13 @@ async function unpack(base, name, count, signal) {
 
 // The DEM and cover planes have different resolutions. Interpolate elevation
 // across tile edges, keeping discrete land-cover classes at their native scale.
-function nearElevations(bounds, tiles, elevations) {
+function nearElevations(bounds, tiles, elevations, native = false) {
+  const side = native ? 720 : 900, stride = native ? 330 : 66;
+  const rate = native ? 3600 : 900;
   function meters(x, y) {
-    const data = tiles.get(Math.floor(y / 900) * 66 + Math.floor(x / 900));
-    const i = (y % 900) * 900 + x % 900;
-    return (data[i] | data[i + 810000] << 8) << 16 >> 16;
+    const data = tiles.get(Math.floor(y / side) * stride + Math.floor(x / side));
+    const i = (y % side) * side + x % side;
+    return (data[i] | data[i + side*side] << 8) << 16 >> 16;
   }
   const cols = new Float64Array(pixels);
   for (let i = 0; i < pixels; i++) {
@@ -74,13 +76,13 @@ function nearElevations(bounds, tiles, elevations) {
   }
   for (let j = 0; j < pixels; j++) {
     const y = (bounds.y + j * bounds.height / (pixels-1)) / 111.2;
-    const v = Math.max(0, Math.min(51*900-1, y*900-.5));
-    const y0 = Math.floor(v), y1 = Math.min(51*900-1, y0+1), fy = v-y0;
+    const v = Math.max(0, Math.min(51*rate-1, y*rate-.5));
+    const y0 = Math.floor(v), y1 = Math.min(51*rate-1, y0+1), fy = v-y0;
 
     for (let i = 0; i < pixels; i++) {
       const x = cols[i];
-      const u = Math.max(0, Math.min(66*900-1, x*900-.5));
-      const x0 = Math.floor(u), x1 = Math.min(66*900-1, x0+1), fx = u-x0;
+      const u = Math.max(0, Math.min(66*rate-1, x*rate-.5));
+      const x0 = Math.floor(u), x1 = Math.min(66*rate-1, x0+1), fx = u-x0;
       const north = meters(x0, y0)*(1-fx) + meters(x1, y0)*fx;
       const south = meters(x0, y1)*(1-fx) + meters(x1, y1)*fx;
       const k = j*pixels+i;
@@ -90,18 +92,20 @@ function nearElevations(bounds, tiles, elevations) {
 }
 
 // Land cover is categorical. Blend display colors only, never class numbers.
-function nearColors(bounds, tiles, elevations, rgba) {
+function nearColors(bounds, tiles, elevations, rgba, native = false) {
+  const side = native ? 2400 : 1500, stride = native ? 330 : 66;
+  const rate = native ? 12000 : 1500, offset = native ? 1036800 : 1620000;
   function cover(x, y) {
-    const data = tiles.get(Math.floor(y / 1500) * 66 + Math.floor(x / 1500));
-    return data[1620000 + (y % 1500) * 1500 + x % 1500];
+    const data = tiles.get(Math.floor(y / side) * stride + Math.floor(x / side));
+    return data[offset + (y % side) * side + x % side];
   }
   function axis(start, width, degrees, limit) {
     return Array.from({length: pixels}, (_, i) => {
-      const p = (start + i * width / (pixels - 1)) / degrees * 1500 - .5;
-      const value = Math.min(limit * 1500 - 1, Math.max(0, p));
+      const p = (start + i * width / (pixels - 1)) / degrees * rate - .5;
+      const value = Math.min(limit * rate - 1, Math.max(0, p));
       const lo = Math.floor(value);
       const fraction = value - lo;
-      return { lo, hi: Math.min(limit * 1500 - 1, lo + 1), fraction };
+      return { lo, hi: Math.min(limit * rate - 1, lo + 1), fraction };
     });
   }
   const columns = axis(bounds.x, bounds.width, 85, 66);
@@ -116,7 +120,8 @@ function nearColors(bounds, tiles, elevations, rgba) {
       const c = colors.get(sw) ?? 0xece6d8, d = colors.get(se) ?? 0xece6d8;
       const k = j * pixels + i;
       const water = (nw === 80 && ne === 80 && sw === 80 && se === 80);
-      const light = water ? 1 : reliefLight(elevations, k, bounds.width, bounds.height);
+      const shade = water ? 1 : reliefLight(elevations, k, bounds.width, bounds.height);
+      const light = native ? 1 + (shade-1)*.55 : shade;
       for (let channel = 0; channel < 3; channel++) {
         const shift = 16 - 8 * channel;
         const north = (a >> shift & 255) * (1-fx) + (b >> shift & 255) * fx;
@@ -188,9 +193,9 @@ function raster(bounds, density, tiles, local) {
   const ctx = texture.getContext("2d");
   const image = ctx.createImageData(pixels, pixels);
   const rgba = image.data;
-  if (density === 900) {
-    nearElevations(bounds, tiles, elevations);
-    nearColors(bounds, tiles, elevations, rgba);
+  if (density === 900 || density === 3600) {
+    nearElevations(bounds, tiles, elevations, density === 3600);
+    nearColors(bounds, tiles, elevations, rgba, density === 3600);
   } else {
     baseRaster(bounds, density, tiles, local, elevations, rgba);
   }
@@ -211,8 +216,8 @@ function raster(bounds, density, tiles, local) {
 
 export function terrainSource(base) {
   const cache = new Map();
-  let detail, localUnavailable = false;
-  return async (bounds, signal) => {
+  let wide, manifest, detail, localUnavailable = false;
+  return async (bounds, signal, focus) => {
     const { x, y, width, height } = bounds;
     const span = Math.max(width, height);
     let density = span > 2300 ? 25 : span > 800 ? 50 : span > 265 ? 150 : span > 145 ? 450 : 900;
@@ -233,47 +238,90 @@ export function terrainSource(base) {
       tiles.set(key, data);
     }
     let fallback = false;
-    if (density === 900) {
-      const requests = [];
-      const pad = 1 / 900;
-      const north = Math.max(0, Math.floor(y / 111.2 - pad));
-      const west = Math.max(0, Math.floor(x / 85 - pad));
-      const south = Math.min(50, Math.floor((y + height) / 111.2 + pad));
-      const east = Math.min(65, Math.floor((x + width) / 85 + pad));
-      for (let j = north; j <= south; j++) {
-        for (let i = west; i <= east; i++) {
-          requests.push(add(j * 66 + i, ["fine", 72 + i, 53 - j].join("-"), 2 * 900 ** 2 + 1500 ** 2));
+    const reuse = focus && wide && wide.bounds.width === width && wide.bounds.height === height
+      && Math.hypot(x-wide.bounds.x, y-wide.bounds.y) < 10;
+    if (!reuse) {
+      if (density === 900) {
+        const requests = [];
+        const pad = 1 / 900;
+        const north = Math.max(0, Math.floor(y / 111.2 - pad));
+        const west = Math.max(0, Math.floor(x / 85 - pad));
+        const south = Math.min(50, Math.floor((y + height) / 111.2 + pad));
+        const east = Math.min(65, Math.floor((x + width) / 85 + pad));
+        for (let j = north; j <= south; j++) {
+          for (let i = west; i <= east; i++) {
+            requests.push(add(j * 66 + i, ["fine", 72 + i, 53 - j].join("-"), 2 * 900 ** 2 + 1500 ** 2));
+          }
+        }
+        const results = await Promise.allSettled(requests);
+        signal.throwIfAborted();
+        if (results.some(result => result.status === "rejected")) {
+          density = 450;
+          fallback = true;
+          tiles.clear();
         }
       }
-      const results = await Promise.allSettled(requests);
+      if (density <= 50) {
+        jobs.push(add(0, density === 25 ? "overview" : "regional", 3 * 66 * 51 * density * density));
+      } else if (density !== 900) {
+        const lastX = Math.min(21, Math.floor(((x + width) / 85 + .5 / density) / 3));
+        const lastY = Math.min(16, Math.floor(((y + height) / 111.2 + .5 / density) / 3));
+        for (let j = Math.floor(y / 111.2 / 3); j <= lastY; j++) {
+          for (let i = Math.floor(x / 85 / 3); i <= lastX; i++) {
+            jobs.push(add(j * 22 + i, [density, 72 + 3 * i, 51 - 3 * j].join("-"), 27 * density * density));
+          }
+        }
+      }
+      const near = width < 500 && height < 500 && x < worldX(116) && x + width > worldX(115.5)
+        && y < worldY(40.1) && y + height > worldY(40.6);
+      if (near && !detail && !localUnavailable) {
+        jobs.push(guanting(base, signal).then(data => { detail = data; }).catch(error => {
+          if (signal.aborted) throw error;
+          localUnavailable = true;
+        }));
+      }
+      await Promise.all(jobs);
       signal.throwIfAborted();
-      if (results.some(result => result.status === "rejected")) {
-        density = 450;
-        fallback = true;
-        tiles.clear();
-      }
+      wide = { ...raster(bounds, density, tiles, near && detail), fallback, localUnavailable: near && localUnavailable };
     }
-    if (density <= 50) {
-      jobs.push(add(0, density === 25 ? "overview" : "regional", 3 * 66 * 51 * density * density));
-    } else if (density !== 900) {
-      const lastX = Math.min(21, Math.floor(((x + width) / 85 + .5 / density) / 3));
-      const lastY = Math.min(16, Math.floor(((y + height) / 111.2 + .5 / density) / 3));
-      for (let j = Math.floor(y / 111.2 / 3); j <= lastY; j++) {
-        for (let i = Math.floor(x / 85 / 3); i <= lastX; i++) {
-          jobs.push(add(j * 22 + i, [density, 72 + 3 * i, 51 - 3 * j].join("-"), 27 * density * density));
+    const surface = { ...wide, heights: wide.heights.slice() };
+    if (!focus || focus.x < worldX(115) || focus.x > worldX(116.4)
+        || focus.y < worldY(40.8) || focus.y > worldY(39.8)) return surface;
+    // 10 km covers at most four 0.2° cells, including the interpolation halo.
+    const patch = { x: focus.x - 5, y: focus.y - 5, width: 10, height: 10 };
+    try {
+      manifest ??= new Set(await (await read(base, "national/native.json", signal)).json());
+      const requests = [];
+      for (let j = Math.floor((patch.y-.04)/22.24); j <= Math.floor((patch.y+10.04)/22.24); j++) {
+        for (let i = Math.floor((patch.x-.04)/17); i <= Math.floor((patch.x+10.04)/17); i++) {
+          const id = (360+i) + "-" + (269-j);
+          if (!manifest.has(id)) return surface;
+          requests.push([j*330+i, "native-"+id, 6796800]);
         }
       }
+      tiles.clear();
+      await Promise.all(requests.map(args => add(...args)));
+      surface.patch = raster(patch, 3600, tiles, null);
+      const ctx = surface.patch.texture.getContext("2d");
+      ctx.globalCompositeOperation = "destination-in";
+      for (const vertical of [true,false]) {
+        const fade = ctx.createLinearGradient(0,0,vertical ? 0 : pixels,vertical ? pixels : 0);
+        fade.addColorStop(0,"transparent");
+        fade.addColorStop(.08,"black");
+        fade.addColorStop(.92,"black");
+        fade.addColorStop(1,"transparent");
+        ctx.fillStyle = fade;
+        ctx.fillRect(0,0,pixels,pixels);
+      }
+      ctx.globalCompositeOperation = "destination-over";
+      const scale = pixels / wide.bounds.width;
+      ctx.drawImage(wide.texture, (patch.x-wide.bounds.x)*scale, (patch.y-wide.bounds.y)*scale,
+        patch.width*scale, patch.height*scale, 0,0,pixels,pixels);
+    } catch {
+      signal.throwIfAborted();
+      delete surface.patch;
+      surface.nativeUnavailable = true;
     }
-    const near = width < 500 && height < 500 && x < worldX(116) && x + width > worldX(115.5)
-      && y < worldY(40.1) && y + height > worldY(40.6);
-    if (near && !detail && !localUnavailable) {
-      jobs.push(guanting(base, signal).then(data => { detail = data; }).catch(error => {
-        if (signal.aborted) throw error;
-        localUnavailable = true;
-      }));
-    }
-    await Promise.all(jobs);
-    signal.throwIfAborted();
-    return { ...raster(bounds, density, tiles, near && detail), fallback, localUnavailable: near && localUnavailable };
+    return surface;
   };
 }

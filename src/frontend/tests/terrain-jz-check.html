@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>京张近场采样校验</title>
+<output>检测中</output>
+<script type="module">
+import { terrainSource, worldX, worldY } from "../terrain-data.js";
+import { drape, alignPatch } from "../terrain-surface.js";
+const output = document.querySelector("output");
+const source = terrainSource("/terrain-data/");
+const signal = new AbortController().signal;
+const results = [];
+try {
+  for (const [lng,lat] of [[116.1319658,40.2525762],[115.6293128,40.3547586],[115.6,40.4]]) {
+    const x = worldX(lng), y = worldY(lat);
+    const surface = await source({x:x-70,y:y-70,width:140,height:140},signal,{x,y});
+    const {patch} = surface;
+    if (patch?.density !== 3600) throw Error("近场缺失");
+    const fine = await source(patch.bounds,signal);
+    const changed = patch.heights.reduce((n,z,i)=>n+(Math.abs(z-fine.heights[i])>.005),0);
+    if (changed < 1000) throw Error("高程差异不足");
+    const data = patch.texture.getContext("2d").getImageData(100,100,824,824).data;
+    let water = 0, edges = 0, previous;
+    for (let i=0; i<data.length; i+=4) {
+      const blue = data[i+2] > data[i]+50 && data[i+2] > data[i+1];
+      if (blue) water++;
+      if (i%(824*4) && previous !== blue) edges++;
+      previous = blue;
+    }
+    if (lng === 115.6293128 && !edges) throw Error("未检测到水岸");
+    alignPatch(surface,0);
+    const lines = [{points:[[lng-.01,lat],[lng+.01,lat]]}];
+    const actual = drape(lines,surface).paths[0].points;
+    const expected = drape(lines,patch).paths[0].points;
+    if (actual.length !== expected.length || actual.some((p,i)=>Math.abs(p[2]-expected[i][2])>1e-5))
+      throw Error("贴地偏差");
+    results.push([lng,changed,water,edges,actual.length]);
+  }
+  output.textContent = "PASS " + JSON.stringify(results);
+} catch(e) { output.textContent = "FAIL " + e + JSON.stringify(results); }
+</script>

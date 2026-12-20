@@ -11,6 +11,21 @@ function sample({ heights, bounds }, u, v) {
   return [bounds.x + u * bounds.width / last, bounds.y + v * bounds.height / last, z];
 }
 
+// Fade the outer 500 m to the exact triangles used by the wide view.
+export function alignPatch(surface, reference) {
+  const { bounds: b, patch } = surface;
+  const p = patch.bounds;
+  for (let j = 0; j <= last; j++) for (let i = 0; i <= last; i++) {
+    const k = j * size + i;
+    const weight = Math.min(1, Math.min(i,j,last-i,last-j) / 23);
+    patch.heights[k] -= reference;
+    if (weight === 1) continue;
+    const u = ((p.x-b.x)*last + i*p.width)/b.width;
+    const v = ((p.y-b.y)*last + j*p.height)/b.height;
+    patch.heights[k] = patch.heights[k]*weight + sample(surface,u,v)[2]*(1-weight);
+  }
+}
+
 export function drape(lines, surface) {
   const { x, y, width, height } = surface.bounds;
   const paths = [];
@@ -35,7 +50,13 @@ export function drape(lines, surface) {
       }
       if (lo > 0 || hi < 1) outside = true;
       if (lo >= hi) { path = null; continue; }
-      const steps = Math.max(1, Math.ceil(Math.hypot(...delta) * (hi - lo) * 2));
+      const p = surface.patch?.bounds;
+      const near = p && [p.x,p.y].every((origin, axis) => {
+        const a = (axis ? y : x) + start[axis]*(axis ? height : width)/last;
+        const b = (axis ? y : x) + end[axis]*(axis ? height : width)/last;
+        return Math.max(a,b) >= origin && Math.min(a,b) <= origin + p.width;
+      });
+      const steps = Math.max(1, Math.ceil(Math.hypot(...delta) * (hi - lo) * 2 * (near ? width/p.width : 1)));
       const first = !path || lo > 0;
       if (first) {
         path = [];
@@ -44,7 +65,10 @@ export function drape(lines, surface) {
       for (let n = first ? 0 : 1; n <= steps; n++) {
         const t = lo + (hi - lo) * n / steps;
         const uv = start.map((x, axis) => Math.max(0, Math.min(last, x + delta[axis] * t)));
-        path.push(sample(surface, ...uv));
+        const point = sample(surface, ...uv);
+        const u = near && (point[0]-p.x)*last/p.width;
+        const v = near && (point[1]-p.y)*last/p.height;
+        path.push(near && u>=0 && v>=0 && u<=last && v<=last ? sample(surface.patch,u,v) : point);
       }
       if (hi < 1) path = null;
     }
@@ -81,9 +105,11 @@ export function createRenderer(gl) {
     precision highp float;
     uniform sampler2D land;
     uniform bool detailed;
+    uniform vec4 hole;
     in vec2 uv;
     out vec4 color;
     void main() {
+      if (all(greaterThan(uv,hole.xy)) && all(lessThan(uv,hole.zw))) discard;
       if (detailed) {
         color = texture(land, uv);
         return;
@@ -110,24 +136,47 @@ export function createRenderer(gl) {
     gl.bindBuffer(target, gl.createBuffer());
     gl.bufferData(target, data, gl.STATIC_DRAW);
   }
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   upload(gl.ELEMENT_ARRAY_BUFFER, indices);
-  gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
   gl.enableVertexAttribArray(0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  function layer() {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { texture, buffer: gl.createBuffer() };
+  }
+  const wide = layer();
+  let close, active;
   const uniform = name => gl.getUniformLocation(program, name);
   const center = uniform("center"), rotation = uniform("rotation"), scale = uniform("scale");
   const boundsLocation = uniform("bounds");
   const detailLocation = uniform("detailed");
-  function update({ heights, texture, bounds, density }) {
-    gl.uniform1i(detailLocation, density === 900 ? 1 : 0);
+  const hole = uniform("hole");
+  function update(surface) {
+    active = surface;
+    transfer(wide, surface);
+    if (surface.patch) transfer(close ??= layer(), surface.patch);
+  }
+  function transfer(target, { heights, texture }) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer);
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
     gl.bufferData(gl.ARRAY_BUFFER, heights, gl.DYNAMIC_DRAW);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, texture);
     gl.generateMipmap(gl.TEXTURE_2D);
-    gl.uniform4f(boundsLocation, bounds.x, bounds.y, bounds.width, bounds.height);
     if (gl.getError() !== gl.NO_ERROR) throw Error("地形上传失败");
+  }
+  function render(target, { bounds, density, patch }) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer);
+    gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
+    gl.uniform1i(detailLocation, density >= 900 ? 1 : 0);
+    const p = patch?.bounds;
+    if (p) {
+      const u = (p.x-bounds.x)/bounds.width, v = (p.y-bounds.y)/bounds.height;
+      gl.uniform4f(hole, u, v, u+p.width/bounds.width, v+p.height/bounds.height);
+    } else gl.uniform4f(hole,0,0,0,0);
+    gl.uniform4f(boundsLocation, bounds.x, bounds.y, bounds.width, bounds.height);
+    gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
   }
   function draw(camera, angles, sx, sy) {
     gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
@@ -135,7 +184,8 @@ export function createRenderer(gl) {
     gl.uniform2f(center, camera.x, camera.y);
     gl.uniform4fv(rotation, angles);
     gl.uniform2f(scale, sx, sy);
-    gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
+    render(wide, active);
+    if (active.patch) render(close, active.patch);
   }
   return { update, draw };
 }
