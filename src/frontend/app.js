@@ -1,6 +1,6 @@
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
-import { mountTerrain } from "./terrain.js?v=pilot49";
+import { mountTerrain } from "./terrain.js?v=free50";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=20261220-map";
 import { mountItineraries } from "./saved-itineraries.js";

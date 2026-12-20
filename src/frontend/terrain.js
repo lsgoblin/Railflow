@@ -92,16 +92,17 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
     const controller = new AbortController();
     pending = controller;
     const bounds = viewport(camera, stage, angles());
-    if (tour) {
+    const near = pilot && (tour || camera.px >= 10);
+    if (tour || near) {
       // 旋转时保持视口四角在同一块地形内，给下一次加载留出路程。
-      const size = Math.hypot(stage.clientWidth, stage.clientHeight / angles()[2]) / camera.px + 64;
+      const size = Math.hypot(stage.clientWidth, stage.clientHeight / angles()[2]) / camera.px + (tour ? 64 : 48);
       Object.assign(bounds, { width: size, height: size,
         x: clamp(camera.x - size / 2, 0, east - size),
         y: clamp(camera.y - size / 2, 0, south - size) });
     }
     const { lines, missing } = routes();
     try {
-      const surface = await source(bounds, controller.signal, pilot && tour && { x: camera.x, y: camera.y });
+      const surface = await source(bounds, controller.signal, near && { x: camera.x, y: camera.y });
       if (controller.signal.aborted) return;
       // 高海拔近景围绕镜头中心的地面旋转，避免整个山体被抬出屏幕。
       const { heights, bounds: loaded } = surface;
@@ -166,9 +167,16 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
   function reset() {
     stop();
     play.disabled = true;
-    const { lines } = routes();
+    const { lines, initialFocus } = routes();
     segments = tourSegments(lines);
     fit(camera, lines, stage);
+    if (!current && initialFocus) {
+      camera.x = worldX(initialFocus[0]);
+      camera.y = worldY(initialFocus[1]);
+      camera.yaw = 0;
+      camera.tilt = 48;
+      camera.px = 90;
+    }
     pending?.abort();
     clearTimeout(timer);
     schedule();
