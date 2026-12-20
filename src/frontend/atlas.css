@@ -10,7 +10,6 @@
   --color-surface-sunken: #f7f6f1;
   --color-border: #dfe5dd;
   --color-control-border: #b8c7bf;
-  --color-route-main: var(--color-primary);
   --color-route-start: var(--color-primary);
   --color-route-end: #bd563b;
   --color-focus-ring: var(--color-primary);

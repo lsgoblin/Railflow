@@ -20,6 +20,18 @@ const ROUTE_STYLE = {
   preview: { widths: [4.6, 2.7], colors: ROUTE_COLORS, dash: "10 8" },
 };
 
+export function appendRoute(group, groupFlow, path, role) {
+  const style = ROUTE_STYLE[role] ?? ROUTE_STYLE.current;
+  style.widths.forEach((width, index) => {
+    group.append(svgEl("path", {
+      ...path, stroke: style.colors[index], "stroke-width": width, "stroke-dasharray": style.dash,
+    }));
+  });
+  if (style.flowWidth) {
+    groupFlow.append(svgEl("path", { ...path, class: "map-route-flow", "stroke-width": style.flowWidth }));
+  }
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svgEl(tag, attrs = {}) {
@@ -218,7 +230,6 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
   for (const line of [...altLines, ...mainLines]) {
     const points = line.points.map(projected).filter(Boolean);
     if (points.length < 2) continue;
-    const style = ROUTE_STYLE[line.role] ?? ROUTE_STYLE.current;
     const group = line.role === "alt" ? groupAlt : groupMain;
     const path = {
       d: points.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(3)} ${y.toFixed(3)}`).join(" "),
@@ -227,14 +238,7 @@ function drawOverlay({ svg, view, project, width, height, callbacks, showDirecto
       "stroke-linejoin": "round",
       "stroke-linecap": "round",
     };
-    style.widths.forEach((width, index) => {
-      group.append(svgEl("path", {
-        ...path, stroke: style.colors[index], "stroke-width": width, "stroke-dasharray": style.dash,
-      }));
-    });
-    if (style.flowWidth) {
-      groupFlow.append(svgEl("path", { ...path, class: "map-route-flow", "stroke-width": style.flowWidth }));
-    }
+    appendRoute(group, groupFlow, path, line.role);
     const hit = svgEl("path", { ...path, class: "overlay-hit", stroke: "transparent", "stroke-width": 24 });
     hit.dataset.candidateId = line.candidateId;
     hit.dataset.legId = line.legId;
