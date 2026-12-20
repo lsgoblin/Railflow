@@ -2,7 +2,7 @@
 
 [功能范围](feature-list.md#212-城市停留与景点) · [界面](frontend-spec.md#83-停留景点) · [停留清单](stay-attractions.md#交互和状态)
 
-已确认目标为按个人账号独立管理景点。本轮范围限定为卡片收藏与取消（去重、失败恢复）、个人中心收藏夹（全部、城市筛选、数量统计）、地图定位与选择行程加入指定城市停留、账号持久化（跨登录保存、账号隔离、删除行程保留收藏）。交互与条件式存储方案已确认。项目留存授权、详情权限、展示条件及配额未核实前，只允许在隔离测试中使用合成数据。真实环境对通过身份、同源与参数检查的请求默认返回 503 FAVORITES_UNAVAILABLE，界面不得显示已保存。收藏表示以后想去，加入停留表示本次计划去。两种关系可同时存在。
+已确认目标为按个人账号独立管理景点。本轮范围限定为卡片收藏与取消（去重、失败恢复）、个人中心收藏夹（全部、城市筛选、数量统计）、地图定位与选择行程加入指定城市停留、账号持久化（跨登录保存、账号隔离、删除行程保留收藏）。交互与条件式存储方案已确认。部署方须确认项目具备 POI ID 留存与详情展示权限，核对配额后方可显式启用。未启用的环境对通过身份、同源与参数检查的请求返回 503 FAVORITES_UNAVAILABLE，界面不得显示已保存。收藏表示以后想去，加入停留表示本次计划去。两种关系可同时存在。
 
 ## 用户路径与状态
 
@@ -42,11 +42,13 @@ V5 创建 MySQL 空表 `attraction_favorite`，建表不代表允许写入真实
 | PUT /{poiId} | JSON 传 cityId，200 返回 poiId、favorited=true、createdAt | 已存在且城市一致时直接返回原记录。新增前核验 ID 与城市匹配，不能凭模型名称落库 |
 | DELETE /{poiId} | 204，无响应体 | 本人未收藏亦返回 204，地点失效时仍可取消 |
 
-列表项包含 poiId、cityId、city、createdAt、availability 和可空的 place。place 复用[共享地点字段](stay-attractions.md#地点身份与状态归属)。availability 为 AVAILABLE、UNAVAILABLE 或 RETRY。无法取详情时保留收藏记录和取消入口，提示暂时无法核验或地点不可用，禁用定位和加入。详情失败不能改变收藏总数。仅有 ID 时依靠按 ID 查询详情，禁止按相似名称替换原地点。目录变更导致无法匹配城市时仍可取消收藏，不能自动加入其他城市。列表默认 10 条、上限 20，省略空查询参数，cities 项为 cityId、city、count。状态查询至多 20 个 ID。createdAt 用 ISO 8601 UTC。列表不查详情，待核验为 RETRY，目录缺失为 UNAVAILABLE 且 city 为空。仅 AVAILABLE 返回有效 place，distanceMeters 为空，其余状态 place 为空。实际详情配额待核实。
+列表项包含 poiId、cityId、city、createdAt、availability 和可空的 place。place 复用[共享地点字段](stay-attractions.md#地点身份与状态归属)。availability 为 AVAILABLE、UNAVAILABLE 或 RETRY。无法取详情时保留收藏记录和取消入口，提示暂时无法核验或地点不可用，禁用定位和加入。详情失败不能改变收藏总数。仅有 ID 时依靠按 ID 查询详情，禁止按相似名称替换原地点。目录变更导致无法匹配城市时仍可取消收藏，不能自动加入其他城市。列表默认 10 条、上限 20，省略空查询参数，cities 项为 cityId、city、count。状态查询至多 20 个 ID。createdAt 用 ISO 8601 UTC。列表不查详情，待核验为 RETRY，目录缺失为 UNAVAILABLE 且 city 为空。仅 AVAILABLE 返回有效 place，distanceMeters 为空，其余状态 place 为空。详情请求与普通搜索共享服务端限速，实际额度以对应账号为准。
 
 统一错误体 `{"error":{"code":"…","message":"…"}}`。参数或游标错误 400，未登录或会话过期 401，新增时地点不存在 404，同源校验失败 403，城市冲突 409，核验服务不可用 503。错误不得泄露其他账号是否已收藏。写入失败后允许按同一目标状态重试。
 
 ## 启用约束
+
+高德 Web 服务通过 [ID 查询](https://lbs.amap.com/api/webservice/guide/api-advanced/search)按单个 POI ID 核验。仅接受唯一且 ID 大小写完全一致的结果，城市名仅允许省略末尾的“市”，必须唯一对应当前目录。明确零条结果视为地点不存在，返回错 ID、坐标异常、城市无法唯一解析、配额或网络异常均不写入，已有记录保留并允许重试。遵守[高德平台协议 §7.3](https://lbs.amap.com/pages/terms)及项目取得的授权范围。授权仅适用于对应部署环境，不随源码分发。
 
 Web 环境注册唯一的 Favorites 服务和 FavoriteMapper，控制器必须注入服务。注册不代表允许留存。默认不批准留存，缺少批准或精确 ID 核验器时，五个操作均在收藏数据访问前拒绝，已有登录、同源和参数校验顺序不变。城市名称从当前激活版本目录解析。非 Web 环境不注册收藏组件。
 

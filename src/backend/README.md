@@ -202,7 +202,7 @@ Invoke-RestMethod "$b/trips/240000G53106/geometry?datasetVersion=$v&referenceSer
 
 Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapper。Web 启动不会建表。schema profile 执行 V5 建立空的 attraction_favorite 表并核对账号外键、主键和分页索引，重复运行保留已有记录。服务读取激活数据集的城市目录。非 Web profile 不加载这组三个组件。
 
-真实启用前须完成[收藏设计的启用条件](../../docs/design/attraction-favorites.md#启用约束)、部署收藏表、接入按 ID 精确核验的 Favorites.Verifier。配置 railflow.favorites.retention-approved 默认 false，仅在项目已获授权后才可设为 true。仅修改配置不能替代核验器。未获批准或缺失核验器时，已登录合法请求返回 503 FAVORITES_UNAVAILABLE，不读写收藏表。
+先运行 schema 安装 V5。Web 服务从进程环境或工作目录中未纳入 Git 的 .env 读取 AMAP_WEB_SERVICE_KEY，有效配置将装配高德 ID 详情核验器。核对[授权与使用条件](../../docs/design/attraction-favorites.md#启用约束)后，在对应环境设置 railflow.favorites.retention-approved=true 并重启。默认值 false。缺少批准或 Key 时合法请求返回 503，不访问收藏表。启用后列表及状态只读本地数据，新增和按需详情调用 /v3/place/detail。上游失败不写入，保留已有收藏。
 
 ## 6. 坐标系与几何
 

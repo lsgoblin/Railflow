@@ -240,6 +240,44 @@ class AmapPlaceSearchTest {
         assertEquals(1, calls.get());
     }
 
+    @Test
+    void exactDetailUsesSingleEscapedIdAndNeverFallsBackToSearch() throws Exception {
+        var search = start(FIXTURE_KEY, 200, """
+                {"status":"1","count":"1","pois":[{"id":"A&B","name":"公园","type":"景点",
+                "cityname":"南京市","adname":"测试区","location":"118.5,32"}]}
+                """, Duration.ZERO, Duration.ZERO);
+        var result = search.detail("A&B");
+        assertEquals("/detail", path.get());
+        assertTrue(rawQuery.get().endsWith("&id=A%26B"));
+        assertEquals("南京市", result.city());
+        assertEquals("景点", result.category());
+        assertNull(result.distanceMeters());
+        assertThrows(ApiException.class, () -> search.detail("a&b"));
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void explicitEmptyDetailMeansMissing() throws Exception {
+        var search = start(FIXTURE_KEY, 200, """
+                {"status":"1","count":"0","pois":[]}
+                """, Duration.ZERO, Duration.ZERO);
+        assertNull(search.detail("A"));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "{\"status\":\"1\",\"pois\":[]}",
+        "{\"status\":\"1\",\"count\":false,\"pois\":[]}",
+        "{\"status\":\"1\",\"count\":0.5,\"pois\":[]}",
+        "{\"status\":\"0\",\"infocode\":\"10003\"}",
+        "{\"status\":\"1\",\"pois\":[{\"id\":\"A\",\"name\":\"x\",\"location\":\"1,2\"}]}",
+        "{\"status\":\"1\",\"pois\":[{\"id\":\"A\"},{\"id\":\"A\"}]}"
+    })
+    void invalidDetailIsRetryable(String body) throws Exception {
+        var search = start(FIXTURE_KEY, 200, body, Duration.ZERO, Duration.ZERO);
+        assertThrows(ApiException.class, () -> search.detail("A"));
+    }
+
     private AmapPlaceSearch start(String key, int status, String body, Duration bodyDelay, Duration interval) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {

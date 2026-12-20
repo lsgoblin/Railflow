@@ -58,6 +58,32 @@ public class AmapPlaceSearch {
         this.client = HttpClient.newBuilder().connectTimeout(timeout).build();
     }
 
+    public boolean configured() {
+        return !key.isEmpty();
+    }
+
+    /** Only an explicit empty result establishes that an ID is missing. */
+    public Attraction detail(String id) {
+        var root = request(endpoint.resolve("detail"), "id=" + encode(id), null,
+                Instant.now().plus(timeout), null);
+        var pois = root.get("pois");
+        var count = root.path("count");
+        if (pois.isEmpty() && (count.isTextual() || count.isIntegralNumber()) && "0".equals(count.asText())) {
+            return null;
+        }
+        if (pois.size() != 1 || !id.equals(pois.get(0).path("id").textValue())) {
+            throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+        }
+        var poi = pois.get(0);
+        var place = readPlace(poi);
+        if (place == null || place.city() == null || place.name().length() > 128
+                || place.name().chars().anyMatch(Character::isISOControl)) {
+            throw new ApiException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+        }
+        return new Attraction(id, place.name(), place.city(), place.district(), place.address(),
+                place.longitude(), place.latitude(), text(poi, "type"), null);
+    }
+
     public Results search(String query) {
         var results = new LinkedHashMap<String, Place>();
         JsonNode pois = request(endpoint, "keywords=" + encode(query), 1, null, null).get("pois");
@@ -146,12 +172,12 @@ public class AmapPlaceSearch {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private JsonNode request(URI target, String params, int page, Instant deadline, Runnable dispatched) {
+    private JsonNode request(URI target, String params, Integer page, Instant deadline, Runnable dispatched) {
         if (key.isEmpty()) {
             throw new ApiException(ErrorCode.PLACE_SEARCH_NOT_CONFIGURED);
         }
         URI uri = URI.create(target + "?key=" + encode(key) + "&" + params
-                + "&extensions=base&offset=" + RESULT_LIMIT + "&page=" + page);
+                + (page == null ? "" : "&extensions=base&offset=" + RESULT_LIMIT + "&page=" + page));
         HttpRequest request = HttpRequest.newBuilder(uri).header("Accept", "application/json").build();
         reserveRequest(deadline);
         Duration remaining = deadline == null ? timeout : Duration.between(Instant.now(), deadline);

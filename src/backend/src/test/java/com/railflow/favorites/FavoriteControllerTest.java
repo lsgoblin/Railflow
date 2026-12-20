@@ -8,6 +8,7 @@ import com.railflow.rail.DatasetResolver;
 import javax.sql.DataSource;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import com.railflow.places.AmapPlaceSearch;
 import com.railflow.places.AmapPlaceSearch.Attraction;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -71,6 +72,7 @@ class FavoriteControllerTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().setActiveProfiles("web");
             context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
+            context.registerBean(AmapPlaceSearch.class, () -> mock(AmapPlaceSearch.class));
             context.registerBean(CityCatalog.class, () -> mock(CityCatalog.class));
             context.registerBean(DatasetResolver.class, () -> mock(DatasetResolver.class));
             context.registerBean(SqlSessionFactoryBean.class, () -> {
@@ -118,6 +120,22 @@ class FavoriteControllerTest {
         when(mapper.status(1, List.of("Test-A"))).thenReturn(List.of("Test-A"));
         var enabled = config.favorites(mapper, datasets, cities, provider, true);
         assertEquals(List.of("Test-A"), enabled.status(1, List.of("Test-A")).favoritePoiIds());
+    }
+
+    @Test
+    void exactVerifierResolvesOnlyOneCatalogCityAndRejectsAmbiguity() throws Exception {
+        var places = mock(AmapPlaceSearch.class);
+        var city = new CityCatalog.CityDetail(
+                new CityCatalog.City("x", "测试城市", "", null, null, "", "", 0, 0), List.of());
+        var point = verified("Test-A", "x").place();
+        when(places.detail("Test-A")).thenReturn(point);
+        var exact = new AmapFavoriteVerifier(places, () -> Map.of("x", city));
+        assertEquals("x", exact.lookup("Test-A").cityId());
+        assertNull(exact.lookup("missing"));
+        for (var catalog : List.of(Map.<String, CityCatalog.CityDetail>of(), Map.of("x", city, "y", city))) {
+            var ambiguous = new AmapFavoriteVerifier(places, () -> catalog);
+            assertThrows(Favorites.VerificationUnavailable.class, () -> ambiguous.lookup("Test-A"));
+        }
     }
 
     @Test
