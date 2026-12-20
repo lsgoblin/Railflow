@@ -63,3 +63,31 @@
   #topbar .replay-search { min-width: 0; }
   #account-actions .button { padding-inline: var(--space-2); }
 }
+
+.place-inspector {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: min(292px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.place-inspector > button {
+  float: right;
+  margin: -8px -8px 0 6px;
+  width: 32px;
+  height: 32px;
+  font-size: 21px;
+  cursor: pointer;
+}
+.place-inspector strong { font-size: 16px; }
+.place-inspector p { margin: 6px 0; }
+.place-inspector .button { margin-top: 8px; }

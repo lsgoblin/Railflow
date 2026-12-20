@@ -1,18 +1,19 @@
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import config from "./config.js";
-import { createApi, errorText } from "./api.js?v=20261219-favorites";
+import { createApi, errorText } from "./api.js?v=20261220-map";
 import { mountItineraries } from "./saved-itineraries.js";
-import { gcj02ToWgs84, initMapController } from "./map.js?v=20261216-stay";
-import { createAttractions } from "./attractions.js?v=20261219-favorites";
-import { mountFavorites } from "./favorites.js?v=20261220-details";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=20261220-map";
+import { createAttractions } from "./attractions.js?v=20261220-map";
+import { createPlaceInspector } from "./place-inspector.js";
+import { mountFavorites } from "./favorites.js?v=20261220-map";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
-import { mountAccount } from "./auth.js?v=20261219-favorites";
+import { mountAccount } from "./auth.js?v=20261220-map";
 import { renderRouteComparison } from "./route-comparison.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1916,8 +1917,13 @@ const favorites = mountFavorites({
   clearPreview: () => attractions.closeFavoritePreview(),
 });
 
+const inspectPlace = createPlaceInspector({ api, favorites, cities });
+
 const accountUi = mountAccount({
-  onAccount: favorites.setAccount,
+  onAccount(owner) {
+    inspectPlace.reset();
+    favorites.setAccount(owner);
+  },
   api,
   entry: $("#account-entry"),
   hasChanges: () => persistenceState().dirty || aiLog.childElementCount > 0 || aiInput.value.length > 0
@@ -2069,6 +2075,7 @@ initMapController({
     },
     onStationClick: chooseMapStation,
     onHotspotClick: pickHotspot,
+    onInspect: inspectPlace,
     onTimelineClick: (key, stopId) => selectStation(key, stopId, false),
     onMarkerClick: focusNode,
     onLineClick: focusTrain,

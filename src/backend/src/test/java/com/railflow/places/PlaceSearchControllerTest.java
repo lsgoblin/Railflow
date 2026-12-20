@@ -17,6 +17,20 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class PlaceSearchControllerTest {
+    @Test
+    void anonymousDetailRequiresOneExactId() throws Exception {
+        String path = "/api/places/detail";
+        mvc.perform(get(path).param("poiId", "A", "B")).andExpect(status().isUnprocessableEntity());
+        mvc.perform(get(path).param("poiId", "A|B")).andExpect(status().isUnprocessableEntity());
+        verifyNoInteractions(search);
+        mvc.perform(get(path).param("poiId", "A")).andExpect(status().isNoContent());
+        when(search.detail("B")).thenReturn(new AmapPlaceSearch.Attraction("B", "民宿", "苏州市",
+                null, null, BigDecimal.ONE, BigDecimal.ONE, "住宿", null));
+        mvc.perform(get(path).param("poiId", "B")).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.poiId").value("B"));
+    }
+
 
     @Test
     void incompleteCenterNeverFallsBackToCity() throws Exception {

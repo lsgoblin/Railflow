@@ -22,6 +22,18 @@ public class PlaceSearchController {
         this.search = search;
     }
 
+    @GetMapping("/api/places/detail")
+    public ResponseEntity<AmapPlaceSearch.Attraction> detail(
+            @RequestParam org.springframework.util.MultiValueMap<String, String> params) {
+        var ids = params.get("poiId");
+        if (ids == null || ids.size() != 1 || !ids.get(0).matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "请确认地点标识");
+        }
+        var place = search.detail(ids.get(0));
+        return place == null ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+                : ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(place);
+    }
+
     @GetMapping("/api/places/attractions")
     public ResponseEntity<AmapPlaceSearch.Attractions> attractions(@RequestParam Map<String, String> params) {
         int page = Params.optionalInt(params.get("page"), "page", 1, 1, Integer.MAX_VALUE);

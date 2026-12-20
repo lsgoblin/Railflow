@@ -1,0 +1,85 @@
+<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../favorites.css">
+<div id="map" style="position:relative;width:700px;height:450px"></div>
+<button id="entry">收藏夹</button><output>运行中</output>
+<script type="module">
+import { createPlaceInspector } from "../place-inspector.js";
+import { initMapController } from "../map.js";
+import { mountFavorites } from "../favorites.js";
+import { createApi } from "../api.js";
+import config from "../config.js";
+const garden = location.search === "?garden";
+const live = garden || location.search === "?live";
+const status = document.querySelector("output");
+const cities = new Map([["320500", { cityId: "320500", name: "苏州" }]]);
+const pending = [];
+const saved = new Set();
+let writes = 0;
+const api = live ? createApi({ live: true }) : {
+  placeDetail: id => new Promise(resolve => pending.push(resolve)),
+  favorites: () => ({
+    status: async ids => ({ ok: true, data: { favoritePoiIds: ids.filter(id => saved.has(id)) } }),
+    set: async (poiId, city, add) => {
+      writes++;
+      if (add) saved.add(poiId); else saved.delete(poiId);
+      return { ok: true, data: add ? { poiId, favorited: true, createdAt: "now" } : null };
+    },
+  }),
+};
+const favorites = mountFavorites({ api, entry: document.querySelector("#entry"),
+  login: () => status.textContent = "登录", clearPreview() {}, targets: () => [] });
+const inspect = createPlaceInspector({ api, cities, favorites });
+const container = document.querySelector("#map");
+const hit = id => ({ id, name: "同名", x: innerWidth - 1, y: innerHeight - 1, lnglat: { distance: () => 1 } });
+const result = poiId => ({ ok: true, data: { poiId, name: "采摘园", city: "苏州市", address: poiId, longitude: 120, latitude: 31 } });
+const check = (ok, msg) => { if (!ok) throw Error(msg); };
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+try {
+  if (live) {
+    const options = { container, config, callbacks: { onInspect: inspect } };
+    (await initMapController(options)).destroy();
+    AMap.Map = class extends AMap.Map {
+      constructor(box, opts) { super(box, { ...opts, center: garden ? [120.4358, 31.3969] : [120.628, 31.313], zoom: garden ? 17 : 18 }); }
+    };
+    await initMapController(options);
+    status.textContent = "苏州实图 · 匿名右键";
+  } else {
+    const panel = document.querySelector(".place-inspector");
+    const button = () => panel.querySelector(".favorite-toggle");
+    const first = inspect(hit("A")), next = inspect(hit("B"));
+    pending[1](result("B")); await next;
+    pending[0](result("A")); await first;
+    check(panel.textContent.includes("B") && panel.getBoundingClientRect().right <= innerWidth, "切换或边缘");
+    button().click();
+    check(status.textContent === "登录", "匿名");
+    inspect.reset(); favorites.setAccount("one");
+    const other = favorites.favoriteButton(result("B").data, "320500");
+    document.body.append(other);
+    const again = inspect(hit("B"));
+    pending[2](result("B")); await again; await tick();
+    button().click(); button().click(); await tick();
+    check(writes === 1 && other.textContent.includes("已收藏"), "重复提交或状态不同步");
+    other.querySelector("button").click(); await tick();
+    check(writes === 2 && button().textContent === "收藏", "取消");
+    await inspect(hit("B"));
+    check(pending.length === 3, "复用");
+    const failed = inspect(hit("C")); pending[3]({ ok: false }); await failed;
+    panel.querySelector("div button").click();
+    pending[4](result("D")); await tick();
+    check(!button(), "ID 不符");
+    const late = inspect(hit("E")); inspect(null); pending[5](result("E")); await late;
+    check(panel.hidden, "关闭");
+    favorites.cachedPlace = id => ({ ...result(id).data, longitude: 100 });
+    await inspect({ ...hit("F"), lnglat: { distance: ([lng]) => lng === 120 ? 0 : 20000 } });
+    check(!button(), "坐标冲突");
+    panel.querySelector("div button").click();
+    pending[6](result("F")); await tick();
+    check(button(), "重新按 ID 核验");
+    inspect.reset(); favorites.setAccount("two");
+    check(!button() && !panel.textContent.includes("采摘园"), "账号清理");
+    status.textContent = "PASS";
+  }
+} catch (e) { status.textContent = "FAIL " + e.message; }
+</script>

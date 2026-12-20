@@ -329,5 +329,9 @@ export function mountFavorites({ api, entry, login, expired, preview, clearPrevi
       tools, note);
   }
 
-  return { favoriteButton, setAccount };
+  function cachedPlace(id) {
+    return details.get(id)?.place;
+  }
+
+  return { favoriteButton, setAccount, cachedPlace };
 }

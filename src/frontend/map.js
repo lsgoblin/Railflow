@@ -562,6 +562,28 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
   let pendingFit = null;
   let readyTimer = 0;
   let syncView = null;
+  const inspect = callbacks.onInspect;
+  let probe;
+  function inspectPoint(event) {
+    inspect(null);
+    if (event.button !== 2 || event.target.closest(".map-overlay, .amap-controls, .amap-marker, a, button")) return;
+    // AMap may omit hotspotover when moving directly between labels. Force a fresh
+    // hit test, accepting only synchronous results from this exact mouse event.
+    const move = x => new MouseEvent("mousemove", {
+      bubbles: true, clientX: x, clientY: event.clientY, view: window,
+    });
+    event.target.dispatchEvent(move(-500));
+    const sample = { event: move(event.clientX), hits: [] };
+    probe = sample;
+    try { event.target.dispatchEvent(sample.event); }
+    finally { probe = null; }
+    if (sample.hits.length !== 1) return;
+    const { id, name, lnglat } = sample.hits[0];
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || !name || !lnglat) return;
+    event.preventDefault();
+    inspect({ id, name, lnglat, x: event.clientX, y: event.clientY });
+  }
+
   const pendingHotspots = new Set();
 
   function cancelHotspots() {
@@ -644,8 +666,15 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
         resizeEnable: true,
         isHotspot: true,
       });
+      if (inspect) {
+        map.on("hotspotover", hit => {
+          if (probe && hit.originEvent === probe.event) probe.hits.push(hit);
+        });
+        container.addEventListener("contextmenu", inspectPoint, true);
+        for (const type of ["movestart", "zoomstart", "click"]) map.on(type, () => inspect(null));
+      }
       map.on("hotspotclick", ({ name, lnglat, originEvent }) => {
-        if (typeof name !== "string" || !lnglat || originEvent?.detail > 1) return;
+        if (originEvent?.button === 2 || typeof name !== "string" || !lnglat || originEvent?.detail > 1) return;
         // 高德先报告热点单击，再识别后续双击缩放。
         const timer = window.setTimeout(() => {
           pendingHotspots.delete(timer);
@@ -732,6 +761,8 @@ function createAmapAdapter({ container, config, callbacks, simulateFailure }) {
       redraw();
     },
     destroy() {
+      container.removeEventListener("contextmenu", inspectPoint, true);
+      inspect?.(null);
       cancelHotspots();
       window.clearTimeout(readyTimer);
       syncView = null;
