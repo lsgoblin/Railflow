@@ -1,0 +1,39 @@
+#terrain-open { font-weight: 750; color: var(--color-primary); }
+#terrain {
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  padding: 0; border: 0; margin: 0; overflow: hidden;
+  color: #163e35; background: #dce9e5;
+}
+.terrain-stage, .terrain-stage canvas, .terrain-stage svg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+}
+.terrain-stage { touch-action: none; cursor: grab; }
+.terrain-stage:active { cursor: grabbing; }
+.terrain-stage svg { pointer-events: none; }
+#terrain header, #terrain details {
+  position: absolute; margin: 0; padding: 6px; border: 0;
+  background: #fffffff2; border-radius: 14px; box-shadow: 0 3px 14px #163e351a;
+}
+#terrain header, #terrain-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  max-width: calc(100% - 24px); font-size: 14px;
+}
+#terrain header { top: 12px; left: 12px; padding-right: 14px; }
+#terrain-controls[hidden], #terrain button[hidden] { display: none; }
+#terrain button {
+  border: none; border-radius: 9px; min-width: 40px; min-height: 40px;
+  padding: 0 12px; color: inherit; background: #e6f1ec; cursor: pointer;
+}
+#terrain #terrain-close, #terrain button:hover { color: white; background: #175c4b; }
+#terrain-controls { max-width: 100%; gap: 5px; }
+#terrain select { font: inherit; color: inherit; border: 0; background: #e6f1ec; border-radius: 9px; height: 40px; }
+#terrain button:disabled { opacity: .55; cursor: default; }
+#terrain #terrain-play:enabled { color: white; background: #175c4b; }
+#terrain-progress { font-size: 12px; }
+#terrain details { left: 12px; bottom: 10px; max-width: min(460px, 94%); padding: 7px 10px; font-size: 12px; }
+#terrain summary { cursor: pointer; }
+#terrain details[open] { max-height: 55%; overflow: auto; }
+#terrain details p { margin: 8px 0; line-height: 1.5; }
+#terrain details a { color: inherit; }
+#terrain[data-route-motion="playing"] .map-route-flow { opacity: 1; animation-play-state: running; }
+#panel-head #terrain-open { background: #e5f0ea; width: 40px; height: 40px; border-radius: 10px; }

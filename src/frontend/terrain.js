@@ -1,0 +1,391 @@
+import { appendRoute } from "./map.js?v=terrain1";
+import { createRenderer, drape } from "./terrain-surface.js?v=near2";
+import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=height5";
+
+import { tourSegments } from "./terrain-tour.js";
+
+const maxTilt = 72;
+const tourTilt = 90 - 8;
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const radians = degrees => degrees * Math.PI / 180;
+
+function fit(camera, lines, stage) {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { points } of lines) {
+    for (const [lng, lat] of points) {
+      const x = worldX(lng), y = worldY(lat);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  const route = lines.length > 0;
+  if (!route) {
+    left = 0; right = east;
+    top = 0; bottom = south;
+  }
+  const sideways = route && (w < h) !== (right - left < bottom - top);
+  camera.yaw = sideways ? 90 : 0;
+  camera.tilt = route ? 53 : 56;
+  const spanX = sideways ? bottom - top : right - left;
+  const spanY = sideways ? right - left : bottom - top;
+  camera.x = clamp((left + right) / 2, 0, east);
+  camera.y = clamp((top + bottom) / 2, 0, south);
+  camera.px = Math.min(w * .84 / Math.max(30, spanX),
+    Math.max(80, h - 260) / (Math.max(30, spanY) * Math.cos(radians(camera.tilt)) + 20));
+}
+
+function viewport(camera, stage, [c, s, ct]) {
+  const w = stage.clientWidth / camera.px;
+  const h = stage.clientHeight / camera.px / ct;
+  // 为视野边缘留出平移和高山投影所需的余量。
+  const margin = clamp(Math.max(w, h) * .25, 12, 60);
+  const relief = 12 * Math.sqrt(1 - ct * ct) / ct;
+  const width = Math.min(east, (w * Math.abs(c) + h * Math.abs(s)) * 1.12 + margin + relief * Math.abs(s));
+  const height = Math.min(south, (w * Math.abs(s) + h * Math.abs(c)) * 1.12 + margin + relief * Math.abs(c));
+  return {
+    x: clamp(camera.x - width / 2, 0, east - width),
+    y: clamp(camera.y - height / 2, 0, south - height),
+    width, height,
+  };
+}
+
+function mountCamera(dialog, gl, source, routes, signal, fail) {
+  const stage = gl.canvas.parentNode;
+  const status = dialog.querySelector('[role="status"]');
+  const renderer = createRenderer(gl);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  stage.append(svg);
+  const camera = {};
+  let frame, timer, pending, current, paths = [];
+  function angles() {
+    const a = radians(camera.yaw), b = radians(camera.tilt);
+    return [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
+  }
+  function paint() {
+    frame = 0;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h || !current) return;
+    const ratio = Math.min(devicePixelRatio, 2);
+    if (gl.canvas.width !== Math.round(w * ratio)) gl.canvas.width = Math.round(w * ratio);
+    if (gl.canvas.height !== Math.round(h * ratio)) gl.canvas.height = Math.round(h * ratio);
+    const [c, s, ct, st] = angles();
+    const px = camera.px;
+    renderer.draw(camera, [c, s, ct, st], 2 * px / w, 2 * px / h);
+    for (const path of paths) {
+      const d = path.points.map(([x, y, z], i) => {
+        x -= camera.x;
+        y -= camera.y;
+        const u = w / 2 + px * (x * c + y * s);
+        const v = h / 2 + px * ((y * c - x * s) * ct - z * st);
+        return (i ? "L" : "M") + u.toFixed(2) + " " + v.toFixed(2);
+      }).join("");
+      for (const stroke of path.strokes) stroke.setAttribute("d", d);
+    }
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(paint);
+  }
+  async function load() {
+    const controller = new AbortController();
+    pending = controller;
+    const bounds = viewport(camera, stage, angles());
+    if (tour) {
+      // 旋转时保持视口四角在同一块地形内，给下一次加载留出路程。
+      const size = Math.hypot(stage.clientWidth, stage.clientHeight / angles()[2]) / camera.px + 64;
+      Object.assign(bounds, { width: size, height: size,
+        x: clamp(camera.x - size / 2, 0, east - size),
+        y: clamp(camera.y - size / 2, 0, south - size) });
+    }
+    const { lines, missing } = routes();
+    try {
+      const surface = await source(bounds, controller.signal);
+      if (controller.signal.aborted) return;
+      // 高海拔近景围绕镜头中心的地面旋转，避免整个山体被抬出屏幕。
+      const { heights } = surface;
+      const side = Math.sqrt(heights.length);
+      const col = Math.round((camera.x - bounds.x) / bounds.width * (side-1));
+      const row = Math.round((camera.y - bounds.y) / bounds.height * (side-1));
+      const reference = heights[row*side + col] * clamp((camera.px - 2) / 12, 0, 1);
+      if (reference) {
+        for (let k = 0; k < heights.length; k++) heights[k] -= reference;
+      }
+      renderer.update(surface);
+      current = { lines, missing };
+      if (tour) tour.loading = false;
+      paths = drape(lines, surface).paths;
+      svg.replaceChildren();
+      const flow = document.createElementNS(svg.namespaceURI, "g");
+      for (const path of paths) {
+        const group = document.createElementNS(svg.namespaceURI, "g");
+        svg.append(group);
+        appendRoute(group, flow, { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, path.role);
+        path.strokes = [...group.children, flow.lastElementChild];
+      }
+      svg.append(flow);
+      dialog.querySelector("#terrain-controls").hidden = false;
+      const notes = ["全国地形"];
+      if (surface.density === 900) notes.push("高清近景");
+      if (surface.fallback) notes.push("高清数据暂不可用，已显示基础地形");
+      const inGuanting = lines.some(line => line.points.some(([lng, lat]) =>
+        lng >= 115.5 && lng < 116 && lat > 40.1 && lat <= 40.6));
+      if (surface.detail && inGuanting) notes.push("含官厅精细区");
+      if (surface.localUnavailable && inGuanting) notes.push("官厅精细数据不可用，已显示全国分区");
+      if (!lines.length && !missing) notes.push("暂无方案");
+      if (missing) notes.push(missing + " 段暂无轨迹" + (lines.length ? "，浏览时跳过" : ""));
+      if (!tour) {
+        play.disabled = speed.disabled = !segments.length;
+      }
+      if (lines.some(line => line.points.some(([lng, lat]) => lng < 72 || lng > 138 || lat < 3 || lat > 54))) {
+        notes.push("部分线路超出覆盖范围");
+      }
+      status.textContent = notes.join(" · ");
+      dialog.querySelector("#terrain-resolution").textContent =
+        surface.density === 900
+          ? "近景高程每度 900 行，北纬 50° 起每度 600 列。地表分类每度 1,500 点。按当前视野绘制 450 × 450 地形网格。"
+          : "当前分区每度 " + surface.density + " 个采样点，按视野重采样至 450 × 450 网格。";
+      // 新地形与新轨迹同帧呈现，避免换块时出现空路径。
+      cancelAnimationFrame(frame);
+      paint();
+    } catch {
+      if (!controller.signal.aborted) fail("地形资源加载失败");
+    }
+  }
+  function move() {
+    pending?.abort();
+    clearTimeout(timer);
+    schedule();
+    timer = setTimeout(load, 160);
+  }
+  function reset() {
+    stop();
+    play.disabled = true;
+    const { lines } = routes();
+    segments = tourSegments(lines);
+    fit(camera, lines, stage);
+    pending?.abort();
+    clearTimeout(timer);
+    schedule();
+    load();
+  }
+  function zoom(factor) {
+    camera.px = clamp(camera.px * factor, .025, 96);
+    move();
+  }
+  const on = (el, name, fn) => el.addEventListener(name, fn, { signal });
+  on(dialog.querySelector("#terrain-reset"), "click", reset);
+  const play = dialog.querySelector("#terrain-play");
+  const speed = dialog.querySelector("#terrain-speed");
+  const end = dialog.querySelector("#terrain-stop");
+  const progress = dialog.querySelector("#terrain-progress");
+  let segments = [], tour, animation;
+  function stop(message = "") {
+    cancelAnimationFrame(animation);
+    tour = null;
+    play.textContent = "行程浏览";
+    end.hidden = true;
+    progress.textContent = message;
+  }
+  function follow(cut) {
+    const pose = segments[tour.index].pose(tour.distance);
+    const w = stage.clientWidth, h = stage.clientHeight;
+    // 压低镜头时维持原有的地面视野对角线，避免切换到更粗的地形层。
+    const diagonal = tilt => Math.hypot(w, h / Math.cos(radians(tilt)));
+    const px = Math.min(w, h) / 32 * diagonal(tourTilt) / diagonal(54);
+    Object.assign(camera, pose, { tilt: tourTilt, px });
+    if (cut || (!tour.loading && Math.hypot(camera.x - tour.x, camera.y - tour.y) > 10)) {
+      pending?.abort();
+      clearTimeout(timer);
+      Object.assign(tour, { x: camera.x, y: camera.y, loading: true });
+      if (cut) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        tour.last = null;
+        progress.textContent = "第 " + (tour.index + 1) + " / " + segments.length + " 段";
+      }
+      load();
+    }
+    if (!cut) schedule();
+  }
+  function tick(now) {
+    if (!tour || tour.paused) return;
+    if (tour.last !== null || !tour.loading) {
+      const dt = (now - (tour.last ?? now)) / 1000;
+      tour.last = now;
+      tour.distance += dt * 5 * Number(speed.value);
+      const length = segments[tour.index].length;
+      if (tour.distance >= length) {
+        tour.distance = length;
+        if (tour.index + 1 === segments.length) {
+          follow(false);
+          stop("浏览结束");
+          move();
+          return;
+        }
+        tour.index++;
+        tour.distance = 0;
+        follow(true);
+      } else follow(false);
+    }
+    animation = requestAnimationFrame(tick);
+  }
+  on(document, "visibilitychange", () => {
+    if (tour) tour.last = null;
+  });
+  on(play, "click", () => {
+    if (!tour) {
+      pointers.clear();
+      tour = { index: 0, distance: 0, paused: false };
+      end.hidden = false;
+      follow(true);
+    } else {
+      tour.paused = !tour.paused;
+      tour.last = null;
+      cancelAnimationFrame(animation);
+    }
+    play.textContent = tour.paused ? "继续" : "暂停";
+    if (!tour.paused) animation = requestAnimationFrame(tick);
+  });
+  on(end, "click", () => {
+    stop();
+    move();
+  });
+  on(dialog, "keydown", e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target === speed || play.closest("[hidden]")) return;
+    if (e.key.toLowerCase() === "r") return reset();
+    if (tour || !["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === "ArrowLeft") camera.yaw -= 5;
+    if (e.key === "ArrowRight") camera.yaw += 5;
+    if (e.key === "ArrowUp") camera.tilt = Math.max(0, camera.tilt - 4);
+    if (e.key === "ArrowDown") camera.tilt = Math.min(maxTilt, camera.tilt + 4);
+    move();
+  });
+  on(stage, "wheel", event => {
+    event.preventDefault();
+    if (!tour) zoom(Math.exp(-event.deltaY * .001));
+  });
+  const pointers = new Map();
+  on(stage, "pointerdown", e => {
+    if (tour || e.button !== 0 || pointers.size >= 2) return;
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, e);
+  });
+  on(stage, "lostpointercapture", e => pointers.delete(e.pointerId));
+  on(stage, "pointermove", e => {
+    const drag = pointers.get(e.pointerId);
+    if (!drag) return;
+    pointers.set(e.pointerId, e);
+    if (pointers.size === 2) {
+      const other = [...pointers.values()].find(p => p !== e);
+      const x = drag.clientX - other.clientX, y = drag.clientY - other.clientY;
+      const u = e.clientX - other.clientX, v = e.clientY - other.clientY;
+      camera.yaw -= (Math.atan2(v,u) - Math.atan2(y,x)) * 180 / Math.PI;
+      camera.tilt = clamp(camera.tilt + (v - y) * .15, 0, maxTilt);
+      zoom(Math.max(1, Math.hypot(u,v)) / Math.max(1, Math.hypot(x,y)));
+      return;
+    }
+    const [c, s, ct] = angles();
+    const u = (e.clientX - drag.clientX) / camera.px;
+    const v = (e.clientY - drag.clientY) / camera.px / ct;
+    camera.x = clamp(camera.x - u * c + v * s, 0, east);
+    camera.y = clamp(camera.y - u * s - v * c, 0, south);
+    move();
+  });
+  let width = stage.clientWidth, height = stage.clientHeight;
+  const observer = new ResizeObserver(() => {
+    if (width === stage.clientWidth && height === stage.clientHeight) return;
+    width = stage.clientWidth;
+    height = stage.clientHeight;
+    if (tour) follow(true);
+    else reset();
+  });
+  observer.observe(stage);
+  signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    pending?.abort();
+    cancelAnimationFrame(frame);
+    stop();
+    observer.disconnect();
+  });
+  reset();
+  return () => {
+    const { lines, missing } = routes();
+    if (current?.missing === missing && current.lines.length === lines.length &&
+        lines.every((line, i) => line.points === current.lines[i].points && line.role === current.lines[i].role)) return;
+    svg.replaceChildren();
+    reset();
+  };
+}
+
+export function mountTerrain(routes, base) {
+  const dialog = document.querySelector("#terrain");
+  const open = document.querySelector("#terrain-open");
+  const stage = dialog.querySelector(".terrain-stage");
+  const status = dialog.querySelector('[role="status"]');
+  const controls = dialog.querySelector("#terrain-controls");
+  const retry = dialog.querySelector("#terrain-retry");
+  const narrow = matchMedia("(max-width: 767px)");
+  function positionEntry() {
+    const host = narrow.matches ? "#panel-head" : ".map-tools";
+    document.querySelector(host).prepend(open);
+  }
+  narrow.addEventListener("change", positionEntry);
+  positionEntry();
+  let request, refresh;
+  function clear() {
+    refresh = null;
+    request?.abort();
+    request = null;
+    stage.replaceChildren();
+    controls.hidden = true;
+    retry.hidden = true;
+    dialog.querySelector("#terrain-resolution").textContent = "";
+  }
+  function fail(message) {
+    clear();
+    status.textContent = message;
+    retry.hidden = false;
+  }
+  function start() {
+    clear();
+    if (!base) {
+      status.textContent = "尚未配置地形覆盖数据";
+      return;
+    }
+    request = new AbortController();
+    const { signal } = request;
+    status.textContent = "正在加载全国地形…";
+    try {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl2", { antialias: true });
+      if (!gl) return fail("无法显示地形，请检查 WebGL 2 和硬件加速");
+      signal.addEventListener("abort", () => gl.getExtension("WEBGL_lose_context")?.loseContext());
+      canvas.addEventListener("webglcontextlost", () => fail("地形渲染中断"), { signal });
+      stage.append(canvas);
+      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail);
+    } catch {
+      fail("当前设备无法绘制地形");
+    }
+  }
+  function exit() {
+    clear();
+    dialog.querySelector("details").open = false;
+    dialog.close();
+    open.focus({ preventScroll: true });
+  }
+  open.addEventListener("click", () => {
+    if (dialog.open) return;
+    dialog.showModal();
+    start();
+  });
+  retry.addEventListener("click", start);
+  dialog.querySelector("#terrain-close").addEventListener("click", exit);
+  dialog.addEventListener("cancel", e => { e.preventDefault(); exit(); });
+  for (const type of ["click", "keydown", "pointermove", "pointerup"]) {
+    dialog.addEventListener(type, e => e.stopPropagation());
+  }
+  return () => refresh?.();
+}

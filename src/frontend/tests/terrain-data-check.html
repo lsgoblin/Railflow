@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>全国地形分区校验</title>
+<style>body { margin:0; } canvas { width: min(100vw, 720px); display: block; }</style>
+<output>运行中</output>
+<script type="module">
+import { terrainSource, worldX, worldY, east, south } from "../terrain-data.js?v=height5";
+import { drape } from "../terrain-surface.js?v=near2";
+import config from "../config.js";
+
+const output = document.querySelector("output");
+const request = new AbortController();
+const load = terrainSource(config.terrainSample);
+const areas = [
+  ["珠三角",113.5,23,220],
+  ["海南",109.8,19,240],
+  ["西藏",90,29,230],
+  ["新疆",87.6,43.8,200],
+  ["东北",122.4,52.6,195],
+  ["京津",116.8,39.5,400],
+  ["中部",110,31,1500],
+  ["长三角",120,31,400],
+  ["官厅",115.75,40.35,50],
+  ["南海",114.5,9.5,120],
+  ["五指山",109.65,18.85,55],
+  ["川东",106,30,56],
+  ["天山",86,43,68],
+  ["藏南",91,29,52],
+  ["大兴安岭",123,51,85],
+  ["全国",105,28.5,east],
+];
+const params = new URLSearchParams(location.search);
+const checks = params.has("area") ? areas.filter(([name]) => name === params.get("area")) : areas;
+try {
+  if (!checks.length) throw Error("未知区域");
+  const stats = [];
+  for (const [name, lng, lat, span] of checks) {
+    const bounds = name === "全国" ? { x:0, y:0, width:east, height:south } :
+      { x:worldX(lng) - span / 2, y:worldY(lat) - span / 2, width:span, height:span };
+    const surface = await load(bounds, request.signal);
+    if (span <= 145 && (surface.density !== 900 || surface.fallback)) throw Error(name + " 近景层缺失");
+    let low = Infinity, high = -Infinity;
+    for (const z of surface.heights) {
+      low = Math.min(low, z / .005);
+      high = Math.max(high, z / .005);
+    }
+    if (!(low >= -500 && high <= 9000) || (name !== "南海" && high - low < 50)) throw Error(name + " 高程异常");
+    if (name === "西藏" && high < 4500) throw Error("西藏高程过低");
+    if (name === "官厅" && !surface.detail) throw Error("官厅精细数据未接入");
+    const line = { points: [[lng-.1,lat],[lng+.1,lat]] };
+    const { paths, outside } = drape([line], surface);
+    if (outside || paths.length !== 1 || paths[0].points.some(p => !p.every(Number.isFinite))) throw Error(name + " 贴地失败");
+    stats.push(name + " " + Math.round(low) + "～" + Math.round(high) + "m");
+    output.textContent = stats.join(" / ");
+    if (name === "全国" || checks.length === 1) document.body.append(surface.texture);
+  }
+  output.textContent = "通过 " + stats.join(" / ");
+} catch (e) {
+  output.textContent = "失败 " + e.message + " " + e.stack;
+}
+</script>

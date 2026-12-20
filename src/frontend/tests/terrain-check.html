@@ -1,0 +1,279 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>全国地形 · 双模式联调</title>
+<style>body{margin:0}iframe{border:0;display:block}output{position:fixed;bottom:0;right:0;background:white;font:13px monospace}</style>
+<iframe src="../?map=offline" title="工作区"></iframe>
+<output>运行中</output>
+<script type="module">
+import { drape } from "../terrain-surface.js?v=near2";
+import { worldX, worldY } from "../terrain-data.js?v=near2";
+import { tourSegments } from "../terrain-tour.js";
+const frame = document.querySelector("iframe");
+const report = document.querySelector("output");
+const params = new URLSearchParams(location.search);
+frame.width = params.has("mobile") ? 390 : 1280;
+frame.height = params.has("mobile") ? 844 : 760;
+const ui = s => frame.contentDocument.querySelector(s);
+function check(ok, msg) { if (!ok) throw Error(msg); }
+async function wait(test, msg) {
+  report.textContent = "检测 " + msg;
+  for (let i = 0; i < 200; i++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw Error(msg);
+}
+async function city(name) {
+  const input = ui("#location-search");
+  input.focus();
+  input.value = name;
+  input.dispatchEvent(new Event("input"));
+  await wait(() => ui("#location-city-matches button")?.textContent.includes(name), name);
+  ui("#location-city-matches button").click();
+}
+async function run() {
+  const result = drape([{points:[[115.7,40.3],[116.2,40.3],[115.8,40.4]]}], {
+    heights: new Float32Array(450*450), bounds: { x: worldX(115.5), y: worldY(40.6), width: 42.5, height: 55.6 },
+  });
+  check(result.outside && result.paths.length === 2, "跨界断开");
+  await wait(() => ui("#location-search")?.disabled === false && ui("#terrain-open"), "初始化");
+  const win = frame.contentWindow;
+  const open = ui("#terrain-open"), close = ui("#terrain-close"), dialog = ui("#terrain");
+  const rect = open.getBoundingClientRect();
+  check(frame.contentDocument.elementFromPoint(rect.x+20,rect.y+20) === open, "入口被挡");
+  if (params.has("simulate")) {
+    frame.style.cssText = "width:100vw;height:100dvh";
+    document.title = "北京 → 张家口 · 8° 地形行程模拟";
+    const date = ui("#departure-date");
+    date.value = "2026-12-20";
+    date.dispatchEvent(new Event("change", { bubbles: true }));
+    await city("北京");
+    await city("张家口");
+    await wait(() => ui("#map-canvas .map-route-flow"), "京张轨迹");
+    open.click();
+    const play = ui("#terrain-play");
+    await wait(() => !ui("#terrain-controls").hidden && !play.disabled, "加载地形");
+    report.hidden = true;
+    play.click();
+    return;
+  }
+  const original = win.fetch.bind(win);
+  let writes = 0, fail = false, stall = false, calls = 0;
+  win.fetch = (url, opts) => {
+    if (String(url).includes("/api/")) {
+      calls++;
+      if (opts?.method && opts.method !== "GET") writes++;
+    }
+    if (String(url).endsWith("overview.bin")) {
+      if (stall) return new Promise((_, reject) => opts.signal.addEventListener("abort", () => reject(Error("取消"))));
+      if (fail) return Promise.resolve(new Response("", {status:503}));
+    }
+    return original(url, opts);
+  };
+  const monitored = win.fetch;
+  const message = () => ui("#terrain [role=status]").textContent;
+  const ready = () => wait(() => !ui("#terrain-controls").hidden || !ui("#terrain-retry").hidden, "加载");
+  stall = true;
+  open.click();
+  close.click();
+  stall = false;
+  fail = true;
+  open.click();
+  await ready();
+  check(message().includes("加载失败"), message());
+  fail = false;
+  ui("#terrain-retry").click();
+  await ready();
+  check(ui("#terrain-play").disabled && !ui("#terrain fieldset"), "空方案和底栏");
+  check(message().includes("暂无方案") && !ui("#terrain path"), message());
+  if (params.has("overview")) {
+    report.textContent = "通过 " + message();
+    return;
+  }
+  close.click();
+  const proto = win.HTMLCanvasElement.prototype;
+  const context = proto.getContext;
+  proto.getContext = function(type,...args) { return type === "webgl2" ? null : context.call(this,type,...args); };
+  open.click();
+  await ready();
+  check(message().includes("WebGL"), message());
+  close.click();
+  proto.getContext = context;
+  if (params.has("stay")) {
+    function change(input, value) {
+      input.value = value;
+      for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+    win.fetch = (url, options) => {
+      if (String(url).includes("/api/places/attractions")) return Promise.resolve(Response.json({
+        source: "AMAP", coordinateSystem: "GCJ-02", city: "南宁市",
+        items: [{ name: "测试公园", poiId: "park", city: "南宁市", longitude: 108.3, latitude: 22.8, address: "测试路" }]
+      }));
+      if (!params.has("multi") && String(url).includes("/geometry") && String(url).includes("fromStopId=NFZ")) {
+        return Promise.resolve(Response.json({status:"MISSING"}));
+      }
+      return monitored(url, options);
+    };
+    change(ui("#departure-date"), "2026-12-16");
+    if (params.has("multi")) {
+      for (const name of ["北京", "张家口", "大同"]) await city(name);
+      await wait(() => frame.contentDocument.querySelectorAll("#map-canvas .map-route-flow").length >= 2, "两段轨迹");
+      const saved = () => ui("#itinerary").textContent;
+      const snapshot = saved(), count = calls;
+      open.click();
+      await ready();
+      const raf = win.requestAnimationFrame;
+      let offset = 0;
+      win.requestAnimationFrame = cb => raf.call(win, t => cb(t + offset));
+      const old = ui("#terrain path");
+      ui("#terrain-play").click();
+      await wait(() => ui("#terrain path") !== old && ui("#terrain path")?.hasAttribute("d"), "第一段");
+      offset = 1000000;
+      await wait(() => ui("#terrain-progress").textContent.startsWith("第 2"), "换乘");
+      await wait(() => ui("#terrain path")?.hasAttribute("d"), "第二段绘制");
+      close.click();
+      check(saved() === snapshot && count === calls, "跨段行程变化");
+      report.textContent = "通过 跨段播放";
+      return;
+    }
+    for (const name of ["广州", "南宁", "桂林"]) await city(name);
+    await wait(() => ui("[data-control=arrivalStopId] option[value=NFZ]"), "南宁东站码");
+    change(ui("[data-control=arrivalStopId]"), "NFZ");
+    change(ui("[data-control=stay]"), "2");
+    await wait(() => ui(".replay-connection")?.textContent.includes("停留 2 天") &&
+      ui("#replay-results")?.textContent.includes("铁路轨迹缺失") && ui("#map-canvas .map-route-flow"), "两段轨迹与停留");
+    const buttons = () => [...frame.contentDocument.querySelectorAll("#replay-results [data-stay] button")];
+    buttons().find(b => b.textContent === "找景点").click();
+    await wait(() => buttons().some(b => b.textContent.startsWith("加入南宁")), "加入景点");
+    buttons().find(b => b.textContent.startsWith("加入南宁")).click();
+    const saved = () => [ui("#departure-date").value,ui("[data-control=arrivalStopId]").value,
+      ui("[data-control=stay]").value,ui("#itinerary").textContent,ui("#replay-results").textContent].join("|");
+    const snapshot = saved(), count = calls;
+    check(snapshot.includes("已选 1") && snapshot.includes("NFZ"), "指定站和景点");
+    open.click();
+    await ready();
+
+    check(message().includes("1 段暂无轨迹") && ui("#terrain path"), message());
+    ui("#terrain-play").click();
+    check(ui("#terrain-play").textContent === "暂停" && message().includes("跳过"), "缺段跳过");
+    close.click();
+    check(saved() === snapshot && count === calls, "复杂行程变化");
+    report.textContent = "通过 指定站、停留、景点与缺段";
+    return;
+  }
+  ui("#departure-date").value = "2026-12-20";
+  ui("#departure-date").dispatchEvent(new Event("change", { bubbles: true }));
+  await city(params.get("from") || "北京");
+  await city(params.get("to") || (params.has("outside") ? "天津" : "张家口"));
+  await wait(() => ui("#map-canvas .map-route-flow"), "普通地图轨迹");
+  ui("#map-canvas .overlay-hit").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await wait(() => ui("#map-canvas .map-route-flow")?.getAttribute("stroke-width") === "3.2", "选中区间");
+  if (!params.has("play") && ui("#route-motion").getAttribute("aria-pressed") === "true") ui("#route-motion").click();
+  const snapshot = () => [ui(".ticket").textContent, ui("#itinerary").textContent, ui("#map-canvas").dataset.planVersion,
+    ui("#map-canvas").dataset.candidateId, ui("#map-canvas .map-route-flow")?.getAttribute("stroke-width")].join("/");
+  const before = snapshot(), count = writes, network = calls;
+  open.click();
+  await ready();
+  const info = message();
+  check(ui("#terrain svg"), info);
+  ui("#location-search").focus();
+  check(dialog.contains(frame.contentDocument.activeElement), "焦点逸出");
+  check(!ui("#terrain .overlay-hit"), "可选轨迹");
+  check(info.includes("全国地形") && !info.includes("超出覆盖范围"), info);
+  if (params.has("outside")) check(!info.includes("官厅"), "样区外提示错误");
+  {
+    const path = ui("#terrain path");
+    check(path, info);
+    const flow = ui("#terrain .map-route-flow");
+    check(flow.getAttribute("stroke-width") === "3.2" && win.getComputedStyle(flow).animationPlayState === win.getComputedStyle(ui("#map-canvas .map-route-flow")).animationPlayState, "选段和暂停");
+    check(win.getComputedStyle(ui("#terrain g path:nth-child(2)")).stroke === "rgb(38, 207, 99)", "亮绿内芯 " + win.getComputedStyle(ui("#terrain g path:nth-child(2)")).stroke);
+    await wait(() => path.hasAttribute("d"), "线路绘制");
+    const d = path.getAttribute("d");
+    if (params.has("mobile")) {
+      const stage = ui(".terrain-stage");
+      stage.setPointerCapture = () => {};
+      const pointer = (type, id, x, y) => stage.dispatchEvent(new win.PointerEvent(type,
+        { pointerId: id, pointerType: "touch", clientX: x, clientY: y }));
+      pointer("pointerdown", 1, 100, 300);
+      pointer("pointerdown", 2, 200, 300);
+      pointer("pointermove", 2, 225, 330);
+      pointer("lostpointercapture", 1, 100, 300);
+      pointer("lostpointercapture", 2, 225, 330);
+      delete stage.setPointerCapture;
+      await wait(() => ui("#terrain path")?.getAttribute("d") !== d, "双指调整");
+      ui("#terrain-reset").click();
+      await wait(() => ui("#terrain path")?.getAttribute("d") === d, "顶部复位");
+    }
+    const key = key => close.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
+    key("ArrowRight");
+    await wait(() => ui("#terrain path")?.getAttribute("d") !== d, "键盘旋转");
+    const rotated = ui("#terrain path").getAttribute("d");
+    key("ArrowUp");
+    await wait(() => ui("#terrain path")?.getAttribute("d") && ui("#terrain path").getAttribute("d") !== rotated, "键盘俯仰");
+    ui(".terrain-stage").dispatchEvent(new win.WheelEvent("wheel", { deltaY: -120 }));
+    await wait(() => ui("#terrain path") !== path && ui("#terrain path")?.hasAttribute("d"), "视野更新后线路重投影");
+    key("r");
+    await wait(() => ui("#terrain path")?.getAttribute("d") === d, "复位");
+  }
+  if (params.has("tour")) {
+    const [a,b] = tourSegments([{points:[[116,40],[116,40],[117,40],[117,41]]},
+      {points:[[120,40],[119,40]]}]);
+    check(a.pose(0).yaw === 90 && a.pose(a.length).yaw === 0 &&
+      b.pose(0).yaw === -90 && b.pose(0).x === worldX(120), "转向、反向和换乘");
+    const play = ui("#terrain-play"), label = ui("#terrain-progress");
+    const raf = win.requestAnimationFrame;
+    let offset = 0;
+    win.requestAnimationFrame = cb => raf.call(win, t => cb(t + offset));
+    const old = ui("#terrain path");
+    play.click();
+    await wait(() => ui("#terrain path") !== old && ui("#terrain path")?.hasAttribute("d"), "起点");
+    const gl = ui("#terrain canvas").getContext("webgl2");
+    const program = gl.getParameter(gl.CURRENT_PROGRAM);
+    const rotation = gl.getUniform(program, gl.getUniformLocation(program, "rotation"));
+    check(Math.abs(rotation[2] - Math.sin(8 * Math.PI / 180)) < 1e-6 &&
+      rotation[3] > 0, "8° 行程视角");
+    if (!params.has("mobile")) check(message().includes("高清近景"), "行程近景档位");
+    const start = ui("#terrain path").getAttribute("d");
+    await wait(() => ui("#terrain path")?.getAttribute("d") !== start, "前进");
+    play.click();
+    check(play.textContent === "继续", "暂停");
+    ui("#terrain-speed").value = "2";
+    play.click();
+    await new Promise(resolve => raf.call(win,resolve));
+    offset = 1000000;
+    await wait(() => label.textContent === "浏览结束", "终点");
+    win.requestAnimationFrame = raf;
+    play.click();
+    ui("#terrain-stop").click();
+    check(!label.textContent && play.textContent === "行程浏览", "停止");
+    const previous = ui("#terrain path");
+    play.click();
+    if (params.has("view")) {
+      await wait(() => ui("#terrain path") !== previous && ui("#terrain path")?.hasAttribute("d"), "重播轨迹");
+      play.click();
+    }
+  }
+  check(network === calls && count === writes && before === snapshot(), "行程变化");
+  const summary = info + " API增量 " + (calls-network) + " 写入 " + (writes-count);
+  if (!params.has("view")) {
+    close.click();
+    check(frame.contentDocument.activeElement === open && !ui("#terrain canvas"), "退出回收");
+    check(before === snapshot(), "返回变化");
+    ui("#edit-mode").click();
+    check(!ui("#route-editor").hidden, "返回编辑");
+    ui("#edit-mode").click();
+    ui(".route-choices").open = true;
+    ui("button[data-comparison-focus^=use-]").click();
+    await wait(() => ui("[data-comparison-focus=adopt]") && !ui("[data-geometry]")?.textContent.includes("正在读取"), "预览");
+    ui("[data-comparison-focus=adopt]").click();
+    await wait(() => snapshot() !== before && !ui("[data-geometry]")?.textContent.includes("正在读取"), "采用方案");
+    open.click();
+    await ready();
+    if (ui("[data-geometry]").textContent.includes("缺失")) check(message().includes("暂无轨迹") && !ui("#terrain path"), "缺段留空");
+    check(ui("#terrain svg") && !ui("#terrain path[stroke-width=\"3.2\"]"), "旧选中段残留");
+    close.click();
+  }
+  report.textContent = "通过 " + summary;
+}
+try { await run(); } catch (e) { report.textContent = "失败 " + e.message + " " + e.stack; }
+</script>

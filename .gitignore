@@ -39,3 +39,6 @@ target/
 /data/**/*.pbf
 /data/**/*.geojson
 /data/**/*.sql
+
+# Local Guanting terrain sample (distribution pending)
+/src/frontend/terrain-data/

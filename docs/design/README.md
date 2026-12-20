@@ -2,6 +2,8 @@
 
 景点功能按[停留清单](stay-attractions.md)、[模块折叠与卡片](frontend-spec.md#83-停留景点)、[城市热门与个性化推荐](attraction-recommendation.md)和[个人景点收藏夹](attraction-favorites.md)查阅。功能编号与范围见[功能清单](feature-list.md#212-城市停留与景点)。
 
+[普通地图与 3D 地形](feature-list.md#terrain)提供行程规划和全国地形自由浏览与沉浸式行程浏览两种视图。参见[交互边界](design-spec.md#terrain)与[沙盘呈现](frontend-spec.md#terrain)。
+
 新建行程、按日开行与兼容范围，见[列车开行日历与自然日期规划](service-calendar.md)。
 
 本目录维护功能点、需求、设计规范、接口契约及验收标准。`docs/step/`、`tasks/`、`handoff/` 分别保留本机模块工程清单、每日状态及历史交接，并由 `.gitignore` 排除。
