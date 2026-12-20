@@ -20,4 +20,6 @@ export default {
   // dataMode: "live",
   // 同源部署留空；只有跨源部署才需要填写完整 origin。
   apiBase: "",
+  // 可选：按 README 生成全国地形后，在 config.local.js 指定同源目录。
+  // terrainSample: "./terrain-data/",
 };

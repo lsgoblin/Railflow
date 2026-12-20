@@ -6,6 +6,53 @@
 
 本地启动并激活固定数据后，访问 `/tests/saved-itineraries-check.html` 验证行程交互。该页面使用本机公开的铁路查询接口，账号与写入使用浏览器内的测试数据。`/tests/ai-turn-check.html` 另验 AI 只读候选与已应用方案的保存条件。
 
+## 3D 地形
+
+本地历史铁路接口和地形数据就绪后，打开 `tests/terrain-check.html?simulate` 自动模拟北京至张家口，日期固定为 2026-12-20。仅演示页自动启动，正常入口需手动开启行程浏览。
+
+在普通地图点「3D」，窄屏入口位于路线页签旁。进入后只能浏览当前线路。拖动平移，滚轮缩放，左右键旋转，上下键俯仰。触屏可双指捏合、旋转和上下滑动。按 R 或点顶部复位重新显示全程。点「行程浏览」沿可用区间以低机位跟随（视线低于水平线 8°），默认每秒 5 公里，可选 0.5、1、2 倍速。可暂停、继续或停止，换乘直接切换，缺段跳过。没有轨迹时显示全国概览。返回普通地图或按 Esc 继续规划。暂停绿色轨迹流光请先在普通地图操作。
+
+### 本地数据准备
+
+使用 Java 17、PowerShell 7 和支持并行请求的 curl，在工作树根目录依次运行以下命令。已有完整数据时无需重复下载。数据目录由 Git 忽略，正式对外分发需另行确认。
+
+~~~powershell
+./scripts/terrain-download.ps1
+java -Xmx384m scripts/TerrainAtlas.java
+~~~
+
+脚本从 [Copernicus DEM](https://registry.opendata.aws/copernicus-dem/) 和 [ESA WorldCover](https://esa-worldcover.org/en/data-access) 的公开 S3 存储读取目录和 GeoTIFF 概览，在 output/national 缓存原始文件头部。对照 GLO-90 索引校验 GLO-30 陆地文件清单。生成文件位于 src/frontend/terrain-data/national。下载中断时重新执行脚本，生成失败时按错误中的分块名核查缓存。目录数量或 GeoTIFF 布局变化时先复核版本和许可。
+
+在 config.local.js 导出对象中设置 `terrainSample: "./terrain-data/"`。应用使用 WebGL 2 和 DecompressionStream，通过同源静态目录按视野加载。每个 .bin 文件内部为 gzip 流，服务器按二进制文件原样提供，不对该文件额外标记 Content-Encoding。浏览器不向外部数据源发送行程。
+
+- WGS84 范围为东经 72° 至 138°、北纬 3° 至 54°，包含周边区域。矩形为数据窗口，不表达行政边界。使用标准纬线约 40° 的等距圆柱投影，仅用于展示。
+- 高程采用 Copernicus DEM GLO-30 2021 的约 450 行/度概览，高纬度从 300 列/度重采样。地表采用 ESA WorldCover 2021 v200 每 3° 区块 562 × 562 的分类概览。源产品的 30 m 和 10 m 分辨率不代表实际显示精度。
+- 全国概览每度 25 点，长途视野每度 50 点，分区每度 150 或 450 点，按视野重采样为 450 × 450 网格，高程展示放大 5 倍。按行从西北向东南存放高程低字节、高字节和地类三个平面，高程为有符号米值。无陆地源文件的海区按零米绘制，索引中存在的文件缺失时构建失败。
+- 官厅精细层可选，使用 terrain-data 下的 height.bin、land.jpg 和 roads.json。范围为东经 115.5° 至 116°、北纬 40.1° 至 40.6°。高程为自西北角每 1/900 度采样的 450 × 450 小端有符号 16 位米值，配 2000 × 2000 分类阴影图和 WGS84 道路折线数组。仅此区域叠加 2026-12-19 的 [OpenStreetMap 骨干道路](https://www.openstreetmap.org/copyright)。
+
+可访问[分区校验](tests/terrain-data-check.html)核验高程和投影。连接本地铁路后端后使用[双模式检查](tests/terrain-check.html)，参数 mobile、outside、stay 分别用于窄屏、京津和带模拟景点及缺段的行程，from 和 to 可指定起终点城市。
+
+### 全国高清近景
+
+完成基础数据准备后，在工作树根目录按顺序执行。近景为可选的离线层，只在生成数据时访问公开数据源。首次下载约 4.8 GB，复用 output/national 下的索引和文件头。再次运行 ranges 只列出本地缺失或长度不符的区段。若 build 报某个区段解压失败，先检查对应缓存与源文件版本。
+
+~~~powershell
+java scripts/TerrainDetail.java ranges
+if ($LASTEXITCODE) { throw "生成区段清单失败" }
+if ((Get-Item output/terrain-near/ranges.txt).Length) {
+    curl.exe --parallel --parallel-max 12 --silent --show-error --config output/terrain-near/ranges.txt
+    if ($LASTEXITCODE) { throw "下载中断，请重新生成清单后续传" }
+}
+java -Xmx384m scripts/TerrainDetail.java build
+if ($LASTEXITCODE) { throw "近景分块生成失败" }
+java -Xmx384m scripts/TerrainDetail.java verify
+~~~
+
+- 视野网格跨度缩小至 145 km 以内时，加载对应的 1° 分块及边界相邻采样。任一近景文件不可用时，整个视野回退到每度 450 点的基础层，继续平移、缩放或复位即可重试。
+- 每个 fine-经度-纬度.bin 以西南角整数度命名，内部为 gzip 流。前两个平面为 900 × 900 米制高程的低、高字节，最后一个平面为 1500 × 1500 的 WorldCover 分类。各平面从西北角向东、向南排列。高程源每度 900 行，北纬 50° 起横向每度 600 列，插值到统一列数。地表只对显示颜色插值。
+- 近景仍以 450 × 450 网格绘制。镜头随放大缩小外围余量，高海拔近景以镜头中心地面为高度参照，轨迹和山体共用参照。官厅保留精细纹理与道路。
+- 访问[分块与回退检查](tests/terrain-detail-check.html)验证四片交界、缓存、回退、恢复、取消与全国边缘。完整分区检查需要基础层、近景层和官厅数据。
+
 ## 铁路图册桌面工作区
 
 在停留或终点点「找景点」，有实际到达站时按站点周边查询。编号图钉可预览详情，确认加入后显示勾选。路线和 AI 助手共用清单，可以追问「第二个附近呢」「换一批」「看看我的旅行计划」。景点只保留在当前页面，保存铁路行程不会保存景点。铁路条件待补或轨迹不完整时，可按草稿中的城市浏览，确认铁路方案后再加入。

@@ -1,6 +1,6 @@
 # 当前设计入口
 
-[普通地图与 3D 地形](feature-list.md#terrain)提供行程规划和沉浸式浏览两种视图。参见[交互边界](design-spec.md#terrain)与[沙盘呈现](frontend-spec.md#terrain)。
+[普通地图与 3D 地形](feature-list.md#terrain)提供行程规划和全国地形自由浏览与沉浸式行程浏览两种视图。参见[交互边界](design-spec.md#terrain)与[沙盘呈现](frontend-spec.md#terrain)。
 
 新建行程、按日开行与兼容范围，见[列车开行日历与自然日期规划](service-calendar.md)。
 

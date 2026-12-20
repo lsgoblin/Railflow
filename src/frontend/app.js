@@ -1,9 +1,10 @@
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
+import { mountTerrain } from "./terrain.js?v=tour4";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=20261216-stay";
 import { mountItineraries } from "./saved-itineraries.js";
-import { gcj02ToWgs84, initMapController } from "./map.js?v=20261216-stay";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=terrain1";
 import { createAttractions } from "./attractions.js";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
@@ -1567,7 +1568,26 @@ function renderResults() {
   renderGeometryStatuses();
 }
 
+function currentRoutes() {
+  const active = routePreview?.candidate.plan ?? plan;
+  const shapes = routePreview?.geometry ?? geometry;
+  const focus = routePreview ? routePreview.selectedTrain : selectedTrain;
+  const lines = [];
+  let missing = 0;
+  for (const leg of active?.legs ?? []) {
+    leg.trains.forEach((train, index) => {
+      const key = trainKey(leg, index);
+      const shape = shapes.get(key);
+      if (shape?.status === "READY" && shape.points.length > 1) {
+        lines.push({ key, candidateId: key, role: key === focus ? "selected" : "current", points: shape.points, source: shape.source });
+      } else missing++;
+    });
+  }
+  return { lines, missing };
+}
+
 function renderMap() {
+  refreshTerrain();
   const displayNodes = routePreview?.nodes ?? nodes;
   const canvas = $("#map-canvas");
   if (plan?.planVersion) canvas.dataset.planVersion = plan.planVersion;
@@ -1578,10 +1598,8 @@ function renderMap() {
   else delete canvas.dataset.previewCandidateId;
   if (!map) return;
   const shownPlan = routePreview?.candidate.plan ?? plan;
-  const shapes = routePreview?.geometry ?? geometry;
-  const focusedTrain = routePreview ? routePreview.selectedTrain : selectedTrain;
   const markers = [];
-  const lines = [];
+  const { lines } = currentRoutes();
   displayNodes.forEach((node, index) => {
     const first = index === 0;
     const last = index === displayNodes.length - 1;
@@ -1604,10 +1622,6 @@ function renderMap() {
   for (const leg of shownPlan?.legs ?? []) {
     leg.trains.forEach((train, index) => {
       const key = trainKey(leg, index);
-      const shape = shapes.get(key);
-      if (shape?.status === "READY" && shape.points.length > 1) {
-        lines.push({ key, candidateId: key, role: key === focusedTrain ? "selected" : "current", points: shape.points });
-      }
       if (index > 0) {
         const previous = leg.trains[index - 1];
         const connection = leg.connections[index - 1];
@@ -1808,6 +1822,7 @@ $(".replay-search").addEventListener("keydown", (event) => {
 });
 
 function setRouteMotion(playing) {
+  $("#terrain").dataset.routeMotion = playing ? "playing" : "paused";
   $("#map-region").dataset.routeMotion = playing ? "playing" : "paused";
   routeMotionButton.setAttribute("aria-pressed", String(playing));
   routeMotionButton.title = playing ? "暂停路线动画" : "播放路线动画";
@@ -1827,6 +1842,8 @@ $(".map-tools").addEventListener("click", (event) => {
   if (action === "zoom-in") map?.zoomIn();
   if (action === "zoom-out") map?.zoomOut();
 });
+
+const refreshTerrain = mountTerrain(currentRoutes, config.terrainSample);
 
 const mapParams = new URLSearchParams(location.search);
 function focusTrain(key) {
