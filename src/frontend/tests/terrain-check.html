@@ -8,6 +8,7 @@
 import { drape } from "../terrain-surface.js?v=near2";
 import { worldX, worldY } from "../terrain-data.js?v=near2";
 import { tourSegments } from "../terrain-tour.js";
+import { rideStations } from "../terrain-stations.js";
 const frame = document.querySelector("iframe");
 const report = document.querySelector("output");
 const params = new URLSearchParams(location.search);
@@ -32,6 +33,11 @@ async function city(name) {
   ui("#location-city-matches button").click();
 }
 async function run() {
+  const train = {trip:{from:{stopId:"B"}, to:{stopId:"D"}, boardSequence:2, alightSequence:4}};
+  const next = {trip:{from:{stopId:"D"}, to:{stopId:"E"}}};
+  const callsByTrain = new Map([[train, [..."ABCDE"].map((stopId,i) => ({stopId,stopSequence:i+1}))]]);
+  const pins = rideStations({legs:[{trains:[train,next]}]}, callsByTrain);
+  check(pins.map(p => p.stopId+":"+p.kind).join() === "B:start,C:via,D:via,E:end", "裁剪区间与换乘去重");
   const result = drape([{points:[[115.7,40.3],[116.2,40.3],[115.8,40.4]]}], {
     heights: new Float32Array(450*450), bounds: { x: worldX(115.5), y: worldY(40.6), width: 42.5, height: 55.6 },
   });
@@ -58,10 +64,14 @@ async function run() {
     return;
   }
   const original = win.fetch.bind(win);
-  let writes = 0, fail = false, stall = false, calls = 0;
+  let stopReads = 0, writes = 0, fail = false, stall = false, calls = 0;
   win.fetch = (url, opts) => {
     if (String(url).includes("/api/")) {
-      calls++;
+      if (String(url).includes("/stops?") && opts?.method === "GET") {
+        stopReads++;
+        if (params.has("stopFailure")) return new Response("{}", {status:503});
+      }
+      else calls++;
       if (opts?.method && opts.method !== "GET") writes++;
     }
     if (String(url).endsWith("overview.bin")) {
@@ -175,6 +185,22 @@ async function run() {
   open.click();
   await ready();
   const info = message();
+  const pin = kind => ui('.terrain-station[data-kind="' + kind + '"]');
+  await wait(() => pin("start")?.style.transform && pin("end")?.style.transform, "起终点投影");
+  check(!pin("start").hidden && !pin("end").hidden, "起终点可见");
+  check(win.getComputedStyle(pin("start")).pointerEvents === "none", "标识拦截操作");
+  if (params.has("stations")) {
+    await wait(() => pin("via")?.style.transform, "途中停站");
+    check(!pin("via").hidden && stopReads > 0, "途中站坐标");
+  }
+  if (params.has("stopFailure")) check(stopReads > 0 && !pin("via"), "停站失败时保留起终点");
+  if (params.has("stations") || params.has("stopFailure")) {
+    check(pin("start").dataset.stop === ui(".station-row").dataset.stop, "起点不符");
+    const rows = frame.contentDocument.querySelectorAll(".station-row");
+    check(pin("end").dataset.stop === rows[rows.length-1].dataset.stop, "终点不符");
+  }
+  const readCount = stopReads;
+  const position = pin("start").style.transform;
   check(ui("#terrain svg"), info);
   ui("#location-search").focus();
   check(dialog.contains(frame.contentDocument.activeElement), "焦点逸出");
@@ -207,6 +233,7 @@ async function run() {
     const key = key => close.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
     key("ArrowRight");
     await wait(() => ui("#terrain path")?.getAttribute("d") !== d, "键盘旋转");
+    check(pin("start").style.transform !== position, "起点未跟随旋转");
     const rotated = ui("#terrain path").getAttribute("d");
     key("ArrowUp");
     await wait(() => ui("#terrain path")?.getAttribute("d") && ui("#terrain path").getAttribute("d") !== rotated, "键盘俯仰");
@@ -227,6 +254,7 @@ async function run() {
     const old = ui("#terrain path");
     play.click();
     await wait(() => ui("#terrain path") !== old && ui("#terrain path")?.hasAttribute("d"), "起点");
+    check(pin("start") && pin("end"), "播放时丢失站点");
     const gl = ui("#terrain canvas").getContext("webgl2");
     const program = gl.getParameter(gl.CURRENT_PROGRAM);
     const rotation = gl.getUniform(program, gl.getUniformLocation(program, "rotation"));
@@ -253,8 +281,9 @@ async function run() {
       play.click();
     }
   }
+  check(stopReads === readCount, "镜头操作重复请求停站");
   check(network === calls && count === writes && before === snapshot(), "行程变化");
-  const summary = info + " API增量 " + (calls-network) + " 写入 " + (writes-count);
+  const summary = info + " 停站读取 " + stopReads + " 其他API增量 " + (calls-network) + " 写入 " + (writes-count);
   if (!params.has("view")) {
     close.click();
     check(frame.contentDocument.activeElement === open && !ui("#terrain canvas"), "退出回收");

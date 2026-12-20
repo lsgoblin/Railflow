@@ -37,3 +37,24 @@
 #terrain details a { color: inherit; }
 #terrain[data-route-motion="playing"] .map-route-flow { opacity: 1; animation-play-state: running; }
 #panel-head #terrain-open { background: #e5f0ea; width: 40px; height: 40px; border-radius: 10px; }
+.terrain-stations { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.terrain-station { position: absolute; top: 0; left: 0; --pin: #08705a; }
+.terrain-station[data-kind=end] { --pin: #b64129; }
+.terrain-station::before {
+  content: ""; position: absolute; left: -7px; top: -7px; width: 14px; height: 14px;
+  box-sizing: border-box; background: var(--pin); border-radius: 50%; border: 2px solid white;
+  box-shadow: 0 1px 5px #102f3280;
+}
+.terrain-station[data-kind=via]::before {
+  width: 10px; height: 10px; left: -5px; top: -5px; background: white; border-color: #164d40;
+}
+.terrain-station > span:not([hidden]) {
+  position: absolute; display: flex; gap: 5px; align-items: center; padding: 4px 8px 4px 4px;
+  height: 30px; box-sizing: border-box; border-radius: 8px; background: white;
+  color: #153c33; font: 650 14px/1 system-ui, sans-serif; white-space: nowrap;
+  box-shadow: 0 1px 6px #0a302d50;
+}
+.terrain-station b { color: white; background: var(--pin); border-radius: 5px; padding: 4px; }
+.terrain-station[data-kind=via] > span:not([hidden]) {
+  height: 25px; padding: 4px 7px; background: #153c33ed; color: white; font-size: 12px;
+}

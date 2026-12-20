@@ -1,7 +1,8 @@
 import { appendRoute } from "./map.js?v=terrain1";
-import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=pilot49";
+import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=stations1";
 import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=pilot49";
 
+import { stationLayer } from "./terrain-stations.js";
 import { tourSegments } from "./terrain-tour.js";
 
 const maxTilt = 72;
@@ -52,12 +53,13 @@ function viewport(camera, stage, [c, s, ct]) {
   };
 }
 
-function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
+function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory) {
   const stage = gl.canvas.parentNode;
   const status = dialog.querySelector('[role="status"]');
   const renderer = createRenderer(gl);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   stage.append(svg);
+  const stations = stationLayer(stage, directory, signal, schedule);
   const camera = {};
   let frame, timer, pending, current, paths = [];
   function angles() {
@@ -74,12 +76,15 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
     const [c, s, ct, st] = angles();
     const px = camera.px;
     renderer.draw(camera, [c, s, ct, st], 2 * px / w, 2 * px / h);
+    function project([x, y, z]) {
+      x -= camera.x;
+      y -= camera.y;
+      return [w / 2 + px * (x * c + y * s), h / 2 + px * ((y * c - x * s) * ct - z * st)];
+    }
+    stations.draw(current.surface, project, w, h);
     for (const path of paths) {
-      const d = path.points.map(([x, y, z], i) => {
-        x -= camera.x;
-        y -= camera.y;
-        const u = w / 2 + px * (x * c + y * s);
-        const v = h / 2 + px * ((y * c - x * s) * ct - z * st);
+      const d = path.points.map((point, i) => {
+        const [u, v] = project(point);
         return (i ? "L" : "M") + u.toFixed(2) + " " + v.toFixed(2);
       }).join("");
       for (const stroke of path.strokes) stroke.setAttribute("d", d);
@@ -115,7 +120,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
       }
       if (surface.patch) alignPatch(surface, reference);
       renderer.update(surface);
-      current = { lines, missing, patch: !!surface.patch };
+      current = { lines, missing, surface, patch: !!surface.patch };
       if (tour) tour.loading = false;
       paths = drape(lines, surface).paths;
       svg.replaceChildren();
@@ -167,7 +172,8 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
   function reset() {
     stop();
     play.disabled = true;
-    const { lines, initialFocus } = routes();
+    const { lines, initialFocus, plan } = routes();
+    stations.setPlan(plan);
     segments = tourSegments(lines);
     fit(camera, lines, stage);
     if (!current && initialFocus) {
@@ -324,15 +330,16 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot) {
   });
   reset();
   return () => {
-    const { lines, missing } = routes();
+    const { lines, missing, plan } = routes();
+    stations.setPlan(plan);
     if (current?.missing === missing && current.lines.length === lines.length &&
-        lines.every((line, i) => line.points === current.lines[i].points && line.role === current.lines[i].role)) return;
+        lines.every((line, i) => line.points === current.lines[i].points && line.role === current.lines[i].role)) return schedule();
     svg.replaceChildren();
     reset();
   };
 }
 
-export function mountTerrain(routes, base, pilot = false) {
+export function mountTerrain(routes, base, pilot = false, directory) {
   const dialog = document.querySelector("#terrain");
   const open = document.querySelector("#terrain-open");
   const stage = dialog.querySelector(".terrain-stage");
@@ -377,7 +384,7 @@ export function mountTerrain(routes, base, pilot = false) {
       signal.addEventListener("abort", () => gl.getExtension("WEBGL_lose_context")?.loseContext());
       canvas.addEventListener("webglcontextlost", () => fail("地形渲染中断"), { signal });
       stage.append(canvas);
-      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, pilot);
+      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, pilot, directory);
     } catch {
       fail("当前设备无法绘制地形");
     }

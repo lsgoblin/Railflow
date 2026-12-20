@@ -26,6 +26,15 @@ export function alignPatch(surface, reference) {
   }
 }
 
+export function groundPoint(surface, x, y) {
+  for (const grid of [surface.patch, surface]) {
+    if (!grid) continue;
+    const b = grid.bounds;
+    const u = (x - b.x) * last / b.width, v = (y - b.y) * last / b.height;
+    if (u >= 0 && u <= last && v >= 0 && v <= last) return sample(grid, u, v);
+  }
+}
+
 export function drape(lines, surface) {
   const { x, y, width, height } = surface.bounds;
   const paths = [];

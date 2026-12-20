@@ -289,7 +289,7 @@ export function createApi({ live = false } = {}) {
     });
   }
 
-  async function loadTripStops({ datasetVersion, tripId, referenceServiceDate }) {
+  async function loadTripStops({ datasetVersion, tripId, referenceServiceDate }, signal) {
     if (synthetic) {
       await sleep(160);
       if (tripId !== FIXTURE_TRIP.tripId) {
@@ -306,7 +306,7 @@ export function createApi({ live = false } = {}) {
     }
     return railQuery(`trips/${encodeURIComponent(tripId)}/stops`, datasetVersion, {
       referenceServiceDate: referenceServiceDate ?? "",
-    });
+    }, signal);
   }
 
   async function loadGeometry({
