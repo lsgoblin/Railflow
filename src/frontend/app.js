@@ -702,7 +702,7 @@ async function recalculate() {
   }
   const { candidates, ...primary } = response.data;
   if (candidates?.length) {
-    comparisonGroup = { candidates, selectedId: candidates[0].candidateId, checked: new Set() };
+    comparisonGroup = { candidates, rankLabel: railRank.selectedOptions[0].textContent, selectedId: candidates[0].candidateId, checked: new Set() };
   }
   plan = comparisonGroup?.candidates[0].plan ?? primary;
   trip.matched = key;

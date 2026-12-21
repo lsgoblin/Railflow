@@ -16,7 +16,12 @@ function dateTime(value, dayOffset = 0) {
   return `${date} ${time.slice(0, 5)} ${formatDayOffset(dayOffset)}`.trim();
 }
 
-export function comparisonMetrics(plan) {
+export function secondsLabel(seconds) {
+  return [seconds >= 60 && formatDuration(Math.floor(seconds / 60)),
+    (seconds % 60 || !seconds) && (seconds % 60) + "秒"].filter(Boolean).join("") || "0秒";
+}
+
+export function comparisonMetrics(plan, stats, baseline) {
   const trains = plan.legs.flatMap((leg) => leg.trains);
   const departure = trains[0].departureDateTime;
   const arrival = trains.at(-1).arrivalDateTime;
@@ -27,16 +32,29 @@ export function comparisonMetrics(plan) {
     formatDuration(Math.floor((beijingTimestamp(arrival) - beijingTimestamp(departure)) / 60_000)),
     "未知",
     `${trains.length} 段票价未知`,
+    ...(!stats ? Array(7).fill("未知") : [
+      secondsLabel(stats.travelSeconds), secondsLabel(stats.rideSeconds), secondsLabel(stats.waitSeconds),
+      secondsLabel(stats.staySeconds), stats.crossCount + " 次", stats.matched + "/" + stats.trains,
+      arrivalDifference(arrival, baseline),
+    ]),
   ];
 }
 
-const metricNames = ["换乘次数", "首次出发", "最终到达", "全程耗时（含停留）", "历史费用", "缺失项"];
+function arrivalDifference(arrival, baseline) {
+  if (!baseline) return "—";
+  const seconds = (beijingTimestamp(arrival) - beijingTimestamp(baseline)) / 1000;
+  return seconds ? (seconds > 0 ? "晚到 " : "早到 ") + secondsLabel(Math.abs(seconds)) : "同时到达";
+}
+
+const metricNames = ["换乘次数", "首次出发", "最终到达", "全程耗时（含停留）", "历史费用", "缺失项",
+  "交通耗时", "乘车", "等待（含接驳）", "主动停留", "跨站", "G/D/C 前缀", "对比当前到达"];
 
 export function renderRouteComparison(group, { previewId, view, adopt, back, refresh }) {
   const { candidates, checked, comparing, expanded, selectedId } = group;
+  const baseline = candidates.find(c => c.candidateId === selectedId).plan.legs.at(-1).trains.at(-1).arrivalDateTime;
   const options = candidates.map((candidate, index) => ({ ...candidate, label: `方案 ${index + 1}` + (candidate.plan.legs.some(leg =>
     leg.trains.some(train => train.trip.calendarSource?.startsWith("SIMULATED_"))) ? " · 含模拟推算" : ""),
-    metrics: comparisonMetrics(candidate.plan) }));
+    metrics: comparisonMetrics(candidate.plan, candidate.metrics, baseline) }));
   const section = el("section", { class: "route-comparison", attrs: { "aria-label": "铁路候选方案" } });
   const control = (label, key, onClick, disabled = false, variant = "secondary", ariaLabel) =>
     createButton({ label, variant, disabled, onClick, ariaLabel, attrs: { "data-comparison-focus": key } });
@@ -91,10 +109,12 @@ export function renderRouteComparison(group, { previewId, view, adopt, back, ref
         el("label", {}, checkbox, el("span", { text: "加入比较", attrs: { "aria-hidden": "true" } }),
           el("span", { class: "visually-hidden", text: `${label}加入比较` }))),
       el("p", { text: `换乘 ${metrics[0]} · ${metrics[3]} · 历史费用未知` }),
+      el("p", { text: `交通 ${metrics[6]} · 等待 ${metrics[8]} · G/D/C ${metrics[11]}` }),
+      !active && el("p", { text: "对比当前 · " + metrics[12] }),
       el("p", { text: `${metrics[1]} → ${metrics[2]}` }),
       !active && control("查看路线", `use-${candidateId}`, () => view(candidateId), false, "secondary", `查看${label}路线`)));
   }
-  section.append(el("h2", { class: "results-title", text: "铁路候选 · 换乘最少" }), list);
+  section.append(el("h2", { class: "results-title", text: "铁路候选 · " + (group.rankLabel || "换乘最少") }), list);
   if (options.length > COLLAPSED_COUNT) section.append(control(expanded ? "收起更多方案" : "更多方案", "more", () => {
     group.expanded = !expanded;
     refresh("more");
