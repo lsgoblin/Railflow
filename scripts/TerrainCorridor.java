@@ -8,6 +8,7 @@ import java.util.zip.*;
 public class TerrainCorridor {
     static final Path source = Path.of(".local/cache/national"), cache = Path.of(".local/cache/jz49");
     static final Path target = Path.of("src/frontend/terrain-data/national");
+    static final Map<String,Path> packed = new HashMap<>();
     static final Map<String,String> urls = new HashMap<>();
     static final Map<String,Grid> grids = new HashMap<>();
     static final Set<String> jobs = new LinkedHashSet<>();
@@ -39,6 +40,12 @@ public class TerrainCorridor {
             grids.put(key,grid);
             return grid;
         }
+        int first() { return Arrays.stream(start).min().orElseThrow(); }
+        int end() {
+            int end=0;
+            for(int i=0;i<start.length;i++) end=Math.max(end,start[i]+length[i]);
+            return end;
+        }
         byte[] block(int x,int y,boolean plan) throws IOException {
             int id=y*((width+1023)/1024)+x;
             Path path=cache.resolve(key+"-"+id);
@@ -49,10 +56,20 @@ public class TerrainCorridor {
                 return null;
             }
             if(blocks.containsKey(path)) return blocks.get(path);
-            if(Files.size(path)!=length[id]) throw new IOException("Incomplete "+path);
+
             boolean dem=key.startsWith("d");
             byte[] raw=new byte[1024*1024*(dem?4:1)];
-            try(var in=new DataInputStream(new InflaterInputStream(Files.newInputStream(path)))) {
+            byte[] compressed=new byte[length[id]];
+            if(packed.containsKey(key)) {
+                try(var file=new RandomAccessFile(packed.get(key).toFile(),"r")) {
+                    file.seek(start[id]-first());
+                    file.readFully(compressed);
+                }
+            } else {
+                if(Files.size(path)!=length[id]) throw new IOException("Incomplete "+path);
+                compressed=Files.readAllBytes(path);
+            }
+            try(var in=new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(compressed)))) {
                 in.readFully(raw);
                 if(in.read()!=-1) throw new IOException("Invalid size "+path);
             }
