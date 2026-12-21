@@ -64,6 +64,9 @@ quickDays.forEach((button, i) => button.addEventListener("click", () => {
   departure.dispatchEvent(new Event("change", { bubbles: true }));
 }));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) updateDays(); });
+const railStart = $("#rail-start");
+const railEnd = $("#rail-end");
+const railRank = $("#rail-rank");
 const transfer = $("#transfer-minutes");
 const routeMotionButton = $("#route-motion");
 const toggle = $("#panel-toggle");
@@ -645,6 +648,10 @@ function applicableTransfer(tripTransfer) {
 }
 
 function syncTransferInput() {
+  const trip = trips.get(visibleTrip);
+  railStart.value = trip.window?.earliest ?? "";
+  railEnd.value = trip.window?.latest ?? "";
+  railRank.value = trip.rank ?? "";
   transfer.value = applicableTransfer(trips.get(visibleTrip).transfer) ?? "";
 }
 
@@ -681,7 +688,7 @@ async function recalculate() {
   status.textContent = "正在计算行程…";
   const body = conditions();
   const key = conditionsKey();
-  const response = await api.replayCandidates(body, request.signal);
+  const response = await api.replayCandidates(body, request.signal, trip.rank);
   if (request.signal.aborted) return;
   if (!response.ok) {
     status.textContent = errorText(response.error);
@@ -1517,6 +1524,14 @@ function renderResults() {
   const group = routePreview?.nodes ? null : comparisonGroup;
   const preview = routePreview;
   const shownPlan = preview?.candidate.plan ?? plan;
+  const selected = group?.candidates.find(c => c.plan === shownPlan);
+  if (selected?.metrics) {
+    const m = selected.metrics;
+    const prefix = trips.get(visibleTrip).rank === "GDC"
+      ? " · G/D/C 前缀 " + m.matched + "/" + m.trains + (m.matched < m.trains ? "，未全部匹配，保留可行车次" : "") : "";
+    container.append(el("p", { class: "replay-connection",
+      text: "本次比较范围 " + group.candidates.length + " 条候选" + prefix }));
+  }
   if (group?.candidates.length > 1) {
     const choices = el("details", { class: "route-choices", attrs: { open: Boolean(preview || group.comparing || group.open) },
       on: { toggle: () => { if (choices.isConnected && !preview && !group.comparing) group.open = choices.open; } } },
@@ -1776,6 +1791,24 @@ $("#ai-form").addEventListener("submit", (event) => {
   event.preventDefault();
   runAi(aiInput.value.trim());
 });
+for (const input of [railStart, railEnd, railRank]) {
+  input.addEventListener("change", () => {
+    invalidateComparison();
+    const trip = trips.get(visibleTrip);
+    trip.rank = railRank.value;
+    const earliest = railStart.value || undefined;
+    const latest = railEnd.value || undefined;
+    trip.window = earliest || latest ? { earliest, latest } : undefined;
+    const change = { window: trip.window, windowConflict: false };
+    if (visibleTrip !== targetTrip) {
+      if (trip.aiDraft) Object.assign(trip.aiDraft, change);
+      if (trip.aiQueryDraft) Object.assign(trip.aiQueryDraft, change);
+      trip.aiPreview = undefined;
+    }
+    invalidateAi(change, { patchQuery: true });
+    recalculate();
+  });
+}
 for (const [input, field] of [[departure, "departureDate"], [transfer, "minimumTransferMinutes"]]) {
   input.addEventListener("input", () => {
     invalidateComparison();
@@ -1889,6 +1922,7 @@ function discardAccountWorkspace() {
   departureEdited = false;
   nodes.length = 0;
   search.value = aiInput.value = transfer.value = "";
+  syncTransferInput();
   departure.value = currentDay();
   clearSearchResults();
   aiLog.replaceChildren();

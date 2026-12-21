@@ -176,3 +176,8 @@
 }
 .map-tools { top: auto; bottom: 52px; right: 20px; gap: 6px; }
 .map-tools .map-tool { border-radius: 12px; background: var(--color-surface); box-shadow: var(--atlas-shadow); }
+
+.rail-preferences { margin-block: var(--space-3); }
+.rail-preferences summary { color: var(--color-primary); cursor: pointer; font-weight: 600; }
+.rail-preferences small { display: block; margin-top: var(--space-2); }
+.rail-preferences select { width: 100%; }

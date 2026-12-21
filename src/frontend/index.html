@@ -96,6 +96,22 @@
               </div>
               <label class="field"><span class="field-label">最短换乘（分钟，选填）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
             </div>
+            <details class="rail-preferences">
+              <summary>首车时段与选车偏好</summary>
+              <div class="replay-constraints">
+                <label class="field"><span class="field-label">首车不早于</span><input class="date-input" type="time" id="rail-start"></label>
+                <label class="field"><span class="field-label">首车不晚于</span><input class="date-input" type="time" id="rail-end"></label>
+              </div>
+              <label class="field"><span class="field-label">候选排序（本次行程）</span>
+                <select class="date-input" id="rail-rank">
+                  <option value="">全程换乘最少</option>
+                  <option value="TIME">交通耗时短</option>
+                  <option value="WAIT">换乘等待少</option>
+                  <option value="GDC">G / D / C 前缀占比高</option>
+                </select>
+              </label>
+              <small>北京时间，含边界。仅在最多 4 条可行候选中排序。</small>
+            </details>
             <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
           </div>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>

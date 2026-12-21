@@ -467,7 +467,7 @@ export function createApi({ live = false } = {}) {
     attractions: (params, signal) => request(`/api/places/attractions?${new URLSearchParams(params)}`, { signal }),
     attractionTurn: (body, signal) => request("/api/ai/attraction-turn", { method: "POST", body, signal, timeoutMs: 18000 }),
     replayPlan: (body, signal) => request("/api/replay/plans", { method: "POST", body, signal }),
-    replayCandidates: (body, signal) => request("/api/replay/plans?candidates=true", { method: "POST", body, signal, timeoutMs: 30000 }),
+    replayCandidates: (body, signal, rank) => request("/api/replay/plans?candidates=true" + (rank ? `&rank=${encodeURIComponent(rank)}` : ""), { method: "POST", body, signal, timeoutMs: 30000 }),
     aiIntent: (body, signal) => request("/api/ai/intent", { method: "POST", body, signal, timeoutMs: 24000 }),
     aiQuestion: (body, signal) => request("/api/ai/question", { method: "POST", body, signal, timeoutMs: 24000 }),
     aiRailTurn: (body, signal) => request("/api/ai/rail-turn", { method: "POST", body, signal, timeoutMs: null }),
