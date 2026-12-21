@@ -15,6 +15,7 @@ import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
 import { mountAccount } from "./auth.js?v=20261220-map";
+import { orderTrial } from "./rail-order.js";
 import { renderRouteComparison } from "./route-comparison.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1577,6 +1578,12 @@ function renderResults() {
       },
     }));
     if (group.comparing && !preview) return;
+  }
+  if (!preview && selected?.metrics && trips.get(visibleTrip).matched === conditionsKey()) {
+    const rank = trips.get(visibleTrip).rank;
+    const trial = orderTrial(selected, nodes.map(n => n.city.name), conditions(),
+      (body, signal) => api.replayCandidates(body, signal, rank));
+    if (trial) container.append(trial);
   }
   for (let index = 0; index < displayNodes.length - 1; index++) {
     const leg = shownPlan.legs[index];
