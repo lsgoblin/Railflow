@@ -655,7 +655,28 @@ function syncTransferInput() {
   transfer.value = applicableTransfer(trips.get(visibleTrip).transfer) ?? "";
 }
 
+const segmentHistory = new WeakMap();
+
+function rememberSegments(result, previous) {
+  const old = segmentHistory.get(previous)?.current;
+  const current = new Map();
+  const before = result.legs.map((leg, index) => {
+    const key = nodes[index].id + "/" + nodes[index + 1].id;
+    current.set(key, leg);
+    if (old) return old.get(key);
+    const prior = previous?.legs[index];
+    return prior?.fromCityId === leg.fromCityId && prior?.toCityId === leg.toCityId ? prior : undefined;
+  });
+  segmentHistory.set(result, { current, before });
+}
+
+function segmentSummary(leg) {
+  return leg.trains.map(t => [t.trip.trainName, t.trip.from.stopName, t.trip.from.stopId, t.departureDateTime.slice(0, 19),
+    t.trip.to.stopName, t.trip.to.stopId, t.arrivalDateTime.slice(0, 19)].join(" ")).join(" / ");
+}
+
 async function recalculate() {
+  const previous = plan;
   const trip = trips.get(visibleTrip);
   trip.explanation = trip.intent = trip.matched = undefined;
   trip.stale = false;
@@ -705,6 +726,9 @@ async function recalculate() {
     comparisonGroup = { candidates, rankLabel: railRank.selectedOptions[0].textContent, selectedId: candidates[0].candidateId, checked: new Set() };
   }
   plan = comparisonGroup?.candidates[0].plan ?? primary;
+  for (const item of comparisonGroup?.candidates ?? [{ plan }]) {
+    rememberSegments(item.plan, previous?.datasetVersion === plan.datasetVersion ? previous : undefined);
+  }
   trip.matched = key;
   status.textContent = plan.emptyReason ? "部分行程未匹配。" : "行程已匹配，以下时间为北京时间。";
   renderRoute();
@@ -1565,6 +1589,12 @@ function renderResults() {
         : shownPlan.departureDate > context?.calendar?.reliableEnd ? "该日期没有可用方案，部分列车缺少推算依据。" : "未找到可行铁路区间";
       section.append(el("p", { class: "field-error", text: message }));
       continue;
+    }
+    const before = segmentHistory.get(shownPlan)?.before[index];
+    if (before && segmentSummary(before) !== segmentSummary(leg)) {
+      section.append(el("details", { class: "replay-connection" },
+        el("summary", { text: "本段已调整 · 查看原安排" }),
+        el("p", { text: segmentSummary(before) })));
     }
     if (index > 0) section.append(el("p", { class: "replay-connection", text: `停留 ${shownPlan.nodes[index].stayDays} 天后续程` }));
     leg.trains.forEach((train, trainIndex) => {
