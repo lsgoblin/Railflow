@@ -17,6 +17,7 @@ import com.railflow.rail.model.DatasetRow;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
@@ -63,6 +64,19 @@ public class CityPlanner {
     public ComparablePlans comparablePlans(Request request) {
         var result = plan(request, false, false, true, null);
         return new ComparablePlans(result.plan(), result.candidates());
+    }
+
+    static ComparablePlans ranked(ComparablePlans plans, String rank) {
+        Comparator<Candidate> order = switch (rank) {
+            case "" -> null;
+            case "TIME" -> Comparator.comparingLong(c -> c.metrics().travelSeconds());
+            case "WAIT" -> Comparator.comparingLong(c -> c.metrics().waitSeconds());
+            case "GDC" -> Comparator.comparingDouble(c -> -(double) c.metrics().matched() / c.metrics().trains());
+            default -> throw invalid("不支持的候选排序");
+        };
+        if (order == null || plans.candidates().isEmpty()) return plans;
+        var sorted = plans.candidates().stream().sorted(order).toList();
+        return new ComparablePlans(sorted.get(0).plan(), sorted);
     }
 
     /** Validate against the same search space as the two producers, never substitute the first plan. */
@@ -654,7 +668,37 @@ public class CityPlanner {
                        List<Node> nodes, List<Leg> legs, Integer failedLegIndex, String emptyReason) {
     }
 
-    public record Candidate(String candidateId, Plan plan) {
+    public record Candidate(String candidateId, Plan plan, Metrics metrics) {
+        Candidate(String candidateId, Plan plan) {
+            this(candidateId, plan, Metrics.of(plan));
+        }
+    }
+
+    public record Metrics(long rideSeconds, long waitSeconds, long staySeconds, long travelSeconds,
+                          int crossCount, int matched, int trains) {
+        static Metrics of(Plan plan) {
+            long ride = 0, wait = 0, stay = 0;
+            int cross = 0, matched = 0, count = 0;
+            OffsetDateTime previous = null;
+            for (Leg leg : plan.legs()) {
+                if (previous != null) {
+                    stay += previous.until(OffsetDateTime.parse(leg.trains().get(0).departureDateTime()), ChronoUnit.SECONDS);
+                }
+                for (Train train : leg.trains()) {
+                    var start = OffsetDateTime.parse(train.departureDateTime());
+                    previous = OffsetDateTime.parse(train.arrivalDateTime());
+                    ride += start.until(previous, ChronoUnit.SECONDS);
+                    String name = train.trip().trainName();
+                    if (name != null && !name.isBlank() && "GDC".indexOf(name.charAt(0)) >= 0) matched++;
+                    count++;
+                }
+                for (Connection connection : leg.connections()) {
+                    wait += connection.availableSeconds();
+                    if (connection.crossStation()) cross++;
+                }
+            }
+            return new Metrics(ride, wait, stay, ride + wait, cross, matched, count);
+        }
     }
 
     public record ComparablePlans(@JsonUnwrapped Plan plan, List<Candidate> candidates) {
