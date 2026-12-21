@@ -47,6 +47,8 @@ AI 可对“想去新疆”先明确建议具体目的城市并点亮可修改�
 
 旧前端预览与旧后端启动均见 [归档说明](archive/20261116/README.md)。旧后端的 Maven 工作目录已迁至 `archive/20261116/src/backend/`；当前 `src/backend/` 是新版 MVP 后端，启动与导入步骤见 [后端说明](src/backend/README.md)。
 
+本机运行依赖存放在 Git 忽略的 `.local/`。其中 `mysql/` 保存数据库和私有配置，`data/` 保存[铁路恢复包](data/README.md)和日历，`apps/` 保存与构建目录隔离的运行包，`logs/` 保存实例日志，`tools/` 和 `.m2/` 支持离线构建，`cache/` 保存[地形重建缓存](src/frontend/README.md)。请勿整目录清理或分发。`output/` 用于临时产物，清理历史文件前请核对备份和交付材料。
+
 当前主页使用统一城市行程入口，地图点选和地点搜索产生同一份行程。启动、选站自动重算和地图操作见 [前端说明](src/frontend/README.md)。
 
 ## 铁路数据恢复

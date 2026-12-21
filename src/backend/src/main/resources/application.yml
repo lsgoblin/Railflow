@@ -1,6 +1,6 @@
 # RailFlow MVP backend shared configuration.
 # Connection values come from environment variables exported by the local private
-# loader (output/mysql-mvp/load-env.ps1). They are never written into the repository.
+# loader (.local/mysql/load-env.ps1). They are never written into the repository.
 spring:
   application:
     name: railflow-backend

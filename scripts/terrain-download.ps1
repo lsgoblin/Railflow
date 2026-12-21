@@ -1,6 +1,6 @@
 # Run from the repository root with PowerShell 7 and curl.
 $ErrorActionPreference = 'Stop'
-$dir = 'output/national'
+$dir = '.local/cache/national'
 New-Item -ItemType Directory -Force $dir | Out-Null
 function Get-IndexFile($url, $file) {
     if (!(Test-Path $file)) {

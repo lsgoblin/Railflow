@@ -35,31 +35,37 @@ src/backend/
 | 项 | 要求 | 本机实测 |
 | --- | --- | --- |
 | JDK | 17 | `C:\Program Files\Java\jdk-17`（17.0.10）；PATH 默认是 21，**必须显式设置 `JAVA_HOME`** |
-| Maven | 3.9+ | `output/tools/apache-maven-3.9.9`（不在 PATH；本地仓库 `output/.m2/repository`） |
+| Maven | 3.9+ | `.local/tools/apache-maven-3.9.9`（不在 PATH；本地仓库 `.local/.m2/repository`） |
 | MySQL | 8.x，仅本地专用实例 | 127.0.0.1:3307，库 `railflow_mvp_dev` / `railflow_mvp_test`，账号仅两库权限 |
-| 固定包 | `gtfs-20261116-085531` | `output/gtfs-20261116-085531.zip`，73,465,159 B，SHA-256 `4D60E725…9666D` |
+| 固定包 | `gtfs-20261116-085531` | `.local/data/gtfs-20261116-085531.zip`，73,465,159 B，SHA-256 `4D60E725…9666D` |
 
 连接值只经私有加载器注入**当前 PowerShell 进程**，不写入代码、台账、交接或日志：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-. 'D:\test\RailFlow\output\mysql-mvp\load-env.ps1' -Database dev    # 测试库用 -Database test
+. 'D:\test\RailFlow\.local\mysql\load-env.ps1' -Database dev    # 测试库用 -Database test
 ```
 
 `DB_URL`/`DB_USERNAME`/`DB_PASSWORD`（以及 `DB_TEST_URL`）由加载器导出；每个新 shell 都要重新加载。需要 mysql CLI 时把密码放进临时进程环境 `MYSQL_PWD` 并在 `finally` 移除，不放命令行参数。
+
+### 本机多实例启动
+
+在本机仓库根目录，确认 3307、8080、8081、5005 和 18087 均空闲后运行 `./.local/start.ps1`。若本机 3307 已启动且三个 Web 实例均已停止，用 `./.local/start.ps1 -WebOnly`。该私有脚本仅适用于已配置的本机，依赖 `.local/mysql/my.ini` 和 `.local/apps/<端口>.jar`，仅监听回环地址。8081 使用 5005 调试，18087 保留本机收藏联调参数。检查 `.local/logs/` 和各端口的 `/api/rail/context` 确认就绪。
+
+构建不会更新正在运行的实例。需升级时先停止目标实例，备份该端口的 JAR，核对版本后用可执行包替换。新环境按下文构建及启动，不复制本机凭据。
 
 ## 3. 构建
 
 ```powershell
 $env:JAVA_HOME='C:\Program Files\Java\jdk-17'
-$mvn='D:\test\RailFlow\output\tools\apache-maven-3.9.9\bin\mvn.cmd'
-& $mvn -o -Dmaven.repo.local=D:/test/RailFlow/output/.m2/repository `
+$mvn='D:\test\RailFlow\.local\tools\apache-maven-3.9.9\bin\mvn.cmd'
+& $mvn -o -Dmaven.repo.local=D:/test/RailFlow/.local/.m2/repository `
        -f D:/test/RailFlow/src/backend/pom.xml package
 # 产物：src/backend/target/railflow-backend.jar（约 25.5 MB）
 & $mvn ... test      # 含城市行程排序、同站换乘及源异常回归
 ```
 
-离线构建依赖 `output/.m2/repository` 中已有依赖；`mvn clean` 需要的插件未缓存，删产物请直接删 `target/` 下文件。
+离线构建依赖 `.local/.m2/repository` 中已有依赖；`mvn clean` 需要的插件未缓存，删产物请直接删 `target/` 下文件。
 
 ## 4. 运行
 
@@ -75,7 +81,7 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 
 # 2) 固定包整包导入（一次性；参数不可绕过固定 release 与哈希）
 & $java -jar $jar --spring.profiles.active=import --spring.main.web-application-type=none `
-  --railflow.import.file=D:\test\RailFlow\output\gtfs-20261116-085531.zip `
+  --railflow.import.file=D:\test\RailFlow\.local\data\gtfs-20261116-085531.zip `
   --railflow.import.version=gtfs-20261116-085531 `
   --railflow.import.expected-sha256=4D60E72512C4595B516A5E13BE41235C87620A1C39D38FD2310E1094A5D9666D
 
@@ -121,7 +127,7 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 ./scripts/compare-calendars.ps1 -Previous $oldSnapshot -Current $newSnapshot | Group-Object Status
 ```
 
-快照默认写入 `output/calendars/<包摘要>-cycle-1.json`，可通过 `--railflow.calendar.dir` 指定目录。同版原子替换，文件不参与线上查车。pattern 从 anchor 开始重复，1 表示有记录。对比只在唯一匹配的同名、同站序与累计时刻车次上核验新包可靠期内的旧推算，Days 为核验日数，Extra、Missed 为多报和漏报。Days 为零时无可比较日期。Geometry 标记需要复核的关联，不复制轨迹。
+快照默认写入 `.local/data/calendars/<包摘要>-cycle-1.json`，可通过 `--railflow.calendar.dir` 指定目录。同版原子替换，文件不参与线上查车。pattern 从 anchor 开始重复，1 表示有记录。对比只在唯一匹配的同名、同站序与累计时刻车次上核验新包可靠期内的旧推算，Days 为核验日数，Extra、Missed 为多报和漏报。Days 为零时无可比较日期。Geometry 标记需要复核的关联，不复制轨迹。
 
 ### 前端与 AI 联调
 
@@ -243,7 +249,7 @@ Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapp
 - 几何端点为 200 m 容差内的投影近似，`READY` 只表示源关联与区间边界匹配；真实铁路走向仍以真实底图逐段核对为准，不能把 `READY` 当作时刻正确或当前开行。
 - 11/19 已接前端与真实高德底图：`web` profile 同源挂载 `src/frontend`；`api.js` 默认 live、失败不静默回退夹具；`app.js` 启动读 `/context`；`map.js` 仍只做一次 WGS84→GCJ-02，底图失败时隐藏轨迹并保留文字结果。
 - 未做并发查询压力测试；命名锁只覆盖导入互斥。本轮无账号/属主逻辑，后续用户接口须另加 Session 与属主校验。
-- 凭据仅在本机私有目录；`output/`（含固定包、日志、探针脚本）与 `target/` 均被 Git 忽略，不进交付。
+- 凭据仅在本机私有目录；`output/`、`.local/` 与 `target/` 均被 Git 忽略，不进交付。
 
 ## 10. 变更记录（16 号独立审核后修复，任务 17–21、C1.2、24、27、08、11/19 同源挂载）
 

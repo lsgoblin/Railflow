@@ -28,7 +28,7 @@ public class CalendarCommand implements ApplicationRunner {
     private final Path directory;
 
     CalendarCommand(DatasetResolver datasets, TimetableMapper timetable, ObjectMapper json,
-                    @Value("${railflow.calendar.dir:output/calendars}") String directory) {
+                    @Value("${railflow.calendar.dir:.local/data/calendars}") String directory) {
         this.datasets = datasets;
         this.timetable = timetable;
         this.json = json;

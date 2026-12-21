@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $manifest = Get-Content (Join-Path $root 'data/manifest.json') -Raw -Encoding utf8 | ConvertFrom-Json
-if (!$Directory) { $Directory = Join-Path $root "output/$($manifest.release)" }
+if (!$Directory) { $Directory = Join-Path $root ".local/data/$($manifest.release)" }
 if (!$Jar) { $Jar = Join-Path $root 'src/backend/target/railflow-backend.jar' }
 
 function Test-RailDataFile($Path, $Entry) {

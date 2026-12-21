@@ -21,7 +21,7 @@
 java -Xmx384m scripts/TerrainAtlas.java
 ~~~
 
-脚本从 [Copernicus DEM](https://registry.opendata.aws/copernicus-dem/) 和 [ESA WorldCover](https://esa-worldcover.org/en/data-access) 的公开 S3 存储读取目录和 GeoTIFF 概览，在 output/national 缓存原始文件头部。对照 GLO-90 索引校验 GLO-30 陆地文件清单。生成文件位于 src/frontend/terrain-data/national。下载中断时重新执行脚本，生成失败时按错误中的分块名核查缓存。目录数量或 GeoTIFF 布局变化时先复核版本和许可。
+脚本从 [Copernicus DEM](https://registry.opendata.aws/copernicus-dem/) 和 [ESA WorldCover](https://esa-worldcover.org/en/data-access) 的公开 S3 存储读取目录和 GeoTIFF 概览，在 .local/cache/national 缓存原始文件头部。对照 GLO-90 索引校验 GLO-30 陆地文件清单。生成文件位于 src/frontend/terrain-data/national。下载中断时重新执行脚本，生成失败时按错误中的分块名核查缓存。目录数量或 GeoTIFF 布局变化时先复核版本和许可。
 
 在 config.local.js 导出对象中设置 `terrainSample: "./terrain-data/"`。应用使用 WebGL 2 和 DecompressionStream，通过同源静态目录按视野加载。每个 .bin 文件内部为 gzip 流，服务器按二进制文件原样提供，不对该文件额外标记 Content-Encoding。浏览器不向外部数据源发送行程。
 
@@ -34,13 +34,13 @@ java -Xmx384m scripts/TerrainAtlas.java
 
 ### 全国高清近景
 
-完成基础数据准备后，在工作树根目录按顺序执行。近景为可选的离线层，只在生成数据时访问公开数据源。首次下载约 4.8 GB，复用 output/national 下的索引和文件头。再次运行 ranges 只列出本地缺失或长度不符的区段。若 build 报某个区段解压失败，先检查对应缓存与源文件版本。
+完成基础数据准备后，在工作树根目录按顺序执行。近景为可选的离线层，只在生成数据时访问公开数据源。首次下载约 4.8 GB，复用 .local/cache/national 下的索引和文件头。再次运行 ranges 只列出本地缺失或长度不符的区段。若 build 报某个区段解压失败，先检查对应缓存与源文件版本。
 
 ~~~powershell
 java scripts/TerrainDetail.java ranges
 if ($LASTEXITCODE) { throw "生成区段清单失败" }
-if ((Get-Item output/terrain-near/ranges.txt).Length) {
-    curl.exe --parallel --parallel-max 12 --silent --show-error --config output/terrain-near/ranges.txt
+if ((Get-Item .local/cache/terrain-near/ranges.txt).Length) {
+    curl.exe --parallel --parallel-max 12 --silent --show-error --config .local/cache/terrain-near/ranges.txt
     if ($LASTEXITCODE) { throw "下载中断，请重新生成清单后续传" }
 }
 java -Xmx384m scripts/TerrainDetail.java build

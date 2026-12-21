@@ -191,12 +191,12 @@ CLI 错误码另有 IMPORT_IN_PROGRESS、DATASET_HASH_CONFLICT、PACKAGE_HASH_MI
 
 ## 9. 本地数据库与授权边界
 
-用户明确授权复用已装 MySQL 8.4，在 `D:\test\RailFlow\output\mysql-mvp` 启动 RailFlow 独立实例，仅监听 127.0.0.1:3307；专用库为 railflow_mvp_dev、railflow_mvp_test。不安装系统服务，不改 3306 或 `D:\data\mysql-trade`。
+用户明确授权复用已装 MySQL 8.4，在 `D:\test\RailFlow\.local\mysql` 启动 RailFlow 独立实例，仅监听 127.0.0.1:3307；专用库为 railflow_mvp_dev、railflow_mvp_test。不安装系统服务，不改 3306 或 `D:\data\mysql-trade`。
 
 连接值仅保存于当前 Windows 用户可访问、Git 忽略的私有目录；不把实际 JDBC URL、账号或密码复制进版本化文件。开发在同一个 PowerShell 进程 dot-source 以下加载器后运行 Java/Maven：
 
 ```powershell
-. 'D:\test\RailFlow\output\mysql-mvp\load-env.ps1' -Database dev
+. 'D:\test\RailFlow\.local\mysql\load-env.ps1' -Database dev
 # 或在独立测试命令的同一进程中使用 -Database test
 ```
 

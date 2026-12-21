@@ -6,7 +6,7 @@ import java.util.zip.*;
 
 // Java 17. Only the smallest single-block overview of the two documented COG products.
 public class TerrainAtlas {
-    static final Path INPUT = Path.of("output/national");
+    static final Path INPUT = Path.of(".local/cache/national");
     static final Path OUTPUT = Path.of("src/frontend/terrain-data/national");
     static final int EDGE = 1350;
     static final Set<String> catalog = new HashSet<>();

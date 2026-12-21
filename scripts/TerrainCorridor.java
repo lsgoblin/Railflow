@@ -6,7 +6,7 @@ import java.util.zip.*;
 
 // Input coordinates are longitude latitude pairs in degrees, one per line.
 public class TerrainCorridor {
-    static final Path source = Path.of("output/national"), cache = Path.of("output/jz49");
+    static final Path source = Path.of(".local/cache/national"), cache = Path.of(".local/cache/jz49");
     static final Path target = Path.of("src/frontend/terrain-data/national");
     static final Map<String,String> urls = new HashMap<>();
     static final Map<String,Grid> grids = new HashMap<>();

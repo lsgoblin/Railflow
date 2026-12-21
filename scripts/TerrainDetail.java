@@ -5,8 +5,8 @@ import java.util.*;
 import java.util.zip.*;
 
 public class TerrainDetail {
-    static final Path SOURCE = Path.of("output/national");
-    static final Path CACHE = Path.of("output/terrain-near");
+    static final Path SOURCE = Path.of(".local/cache/national");
+    static final Path CACHE = Path.of(".local/cache/terrain-near");
     static final Path TARGET = Path.of("src/frontend/terrain-data/national");
     static final Map<String, String> urls = new LinkedHashMap<>();
 
@@ -64,7 +64,7 @@ public class TerrainDetail {
                     continue;
                 }
                 if (jobs++>0) out.write("next\n");
-                out.write("fail\nretry = 2\nmax-time = 150\nurl = "+urls.get(key)+"\noutput = output/terrain-near/"+dest.getFileName()+
+                out.write("fail\nretry = 2\nmax-time = 150\nurl = "+urls.get(key)+"\noutput = "+dest.toString().replace('\\','/')+
                     "\nrange = "+l.start()+"-"+(l.end()-1)+"\n");
                 total += length;
             }

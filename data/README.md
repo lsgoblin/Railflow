@@ -1,6 +1,6 @@
 # RailFlow 铁路数据 · data-v1.0.0
 
-[清单](manifest.json)固定两个文件的大小和 SHA-256。将整个 `output/data-v1.0.0/` 复制到独立备份介质即可保存恢复输入。此目录被 Git 忽略，清理 output 前先在其他位置验证备份。源码、迁移、脚本和清单随仓库保存。
+[清单](manifest.json)固定两个文件的大小和 SHA-256。将整个 `.local/data/data-v1.0.0/` 复制到独立备份介质即可保存恢复输入。此目录被 Git 忽略，清理本机数据前先在其他位置验证备份。源码、迁移、脚本和清单随仓库保存。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -11,7 +11,7 @@
 
 使用 Java 17、Maven 3.9、MySQL 8、PowerShell 7。在仓库根目录运行。先创建专用空库，按[后端说明](../src/backend/README.md)在当前进程注入 DB_URL、DB_USERNAME、DB_PASSWORD。连接指向恢复目标，建议 JDBC 参数包含 rewriteBatchedStatements=true。当前脚本只使用上述环境变量，不自行选库。不要将连接配置写入仓库。
 
-1. 把补充包放到 `output/data-v1.0.0/`。固定 GTFS 可从本机 output 根目录复用或从上游下载。补充包没有公开下载地址，已有可信 HTTPS 镜像时可给下载命令传入 `-SupplementUrl`。仅克隆仓库无法取得补充包。
+1. 把补充包放到 `.local/data/data-v1.0.0/`。固定 GTFS 可从本机 .local/data 根目录复用或从上游下载。补充包没有公开下载地址，已有可信 HTTPS 镜像时可给下载命令传入 `-SupplementUrl`。仅克隆仓库无法取得补充包。
 2. 构建并依次运行以下命令。脚本接受 `-Directory` 指定其他输入目录。导入和验证也接受 `-Jar` 指定已构建的可执行 JAR。
 
 ~~~powershell
@@ -25,7 +25,7 @@ mvn -f src/backend/pom.xml package
 
 ## 从已有库重新导出
 
-在含完整补充表的数据库上运行 `./scripts/export-data.ps1 -Directory output/reexport`。只读取激活版本的铁路数据，目标文件已存在时拒绝覆盖。将生成的文件 SHA-256 与清单对比，内容摘要是按 trip_id 二进制顺序逐行序列化的 UTF-8 JSON 加 LF 后计算。换版本时应另存清单并重新验证，不要直接替换既有版本。
+在含完整补充表的数据库上运行 `./scripts/export-data.ps1 -Directory .local/data/reexport`。只读取激活版本的铁路数据，目标文件已存在时拒绝覆盖。将生成的文件 SHA-256 与清单对比，内容摘要是按 trip_id 二进制顺序逐行序列化的 UTF-8 JSON 加 LF 后计算。换版本时应另存清单并重新验证，不要直接替换既有版本。
 
 每行保留 trip、route、type、method、points、geometry、sha256 和 provenance。geometry 是 WGS84 经度在前的 LineString JSON 字符串。provenance 包含原来源和核查信息，171 趟有逐站投影。导入时重新绑定本库激活版本主键。不含账号、密码、个人行程或本机数据库 ID。若需要恢复账号和行程，应另做私有数据库备份。
 
@@ -42,7 +42,7 @@ V4 新增 rail_geometry_supplement。原始 gtfs_trip.shape_id、gtfs_shape_poin
 从仓库根目录运行以下离线回归，按库内七位小数精度复算固定包原始轨迹的首末站区间。请将 zip 参数指向已校验的固定包绝对路径。未提供参数时跳过该项，不连接数据库。
 
 ```powershell
-$zip = (Resolve-Path output/data-v1.0.0/gtfs-20261116-085531.zip).Path
+$zip = (Resolve-Path .local/data/data-v1.0.0/gtfs-20261116-085531.zip).Path
 mvn -f src/backend/pom.xml "-Dtest=FixedGeometryTest" "-Drailflow.geometry.zip=$zip" "-DargLine=-Xmx1800m" test
 ```
 

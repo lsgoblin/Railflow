@@ -4,7 +4,7 @@ New-Item -ItemType Directory -Force -Path $Directory | Out-Null
 foreach ($entry in @($manifest.supplement, $manifest.base)) {
     $path = Join-Path $Directory $entry.file
     if (!(Test-Path -LiteralPath $path)) {
-        $local = Join-Path $root "output/$($entry.file)"
+        $local = Join-Path $root ".local/data/$($entry.file)"
         $url = if ($entry -eq $manifest.supplement) { $SupplementUrl } else { $entry.url }
         $temp = "$path.$([guid]::NewGuid()).part"
         try {
