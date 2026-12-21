@@ -13,7 +13,7 @@ const colors = new Map([
 
 async function read(base, file, signal) {
   const url = new URL(file, new URL(base, document.baseURI));
-  const response = await fetch(url, { signal, mode: "same-origin" });
+  const response = await fetch(url, { signal, mode: "same-origin", cache: file.endsWith("native.json") ? "no-cache" : "default" });
   if (!response.ok) throw Error(file);
   return response;
 }
@@ -65,10 +65,19 @@ async function unpack(base, name, count, signal) {
 function nearElevations(bounds, tiles, elevations, native = false) {
   const side = native ? 720 : 900, stride = native ? 330 : 66;
   const rate = native ? 3600 : 900;
-  function meters(x, y) {
-    const data = tiles.get(Math.floor(y / side) * stride + Math.floor(x / side));
-    const i = (y % side) * side + x % side;
-    return (data[i] | data[i + side*side] << 8) << 16 >> 16;
+  // North of 50° the native DEM has 480 columns per tile. Interpolate
+  // each row in its own longitude grid, including at the latitude seam.
+  function meters(x, y, width) {
+    const data = tiles.get(Math.floor(y / side) * stride + Math.floor(x / width));
+    const i = (y % side) * width + x % width;
+    return (data[i] | data[i + width*side] << 8) << 16 >> 16;
+  }
+  function horizontal(x, y) {
+    const width = native && y < 4*rate ? 480 : side;
+    const columns = width * (native ? 5 : 1);
+    const u = Math.max(0, Math.min(66*columns-1, x*columns-.5));
+    const left = Math.floor(u), right = Math.min(66*columns-1, left+1);
+    return meters(left,y,width)*(1-(u-left)) + meters(right,y,width)*(u-left);
   }
   const cols = new Float64Array(pixels);
   for (let i = 0; i < pixels; i++) {
@@ -80,11 +89,7 @@ function nearElevations(bounds, tiles, elevations, native = false) {
     const y0 = Math.floor(v), y1 = Math.min(51*rate-1, y0+1), fy = v-y0;
 
     for (let i = 0; i < pixels; i++) {
-      const x = cols[i];
-      const u = Math.max(0, Math.min(66*rate-1, x*rate-.5));
-      const x0 = Math.floor(u), x1 = Math.min(66*rate-1, x0+1), fx = u-x0;
-      const north = meters(x0, y0)*(1-fx) + meters(x1, y0)*fx;
-      const south = meters(x0, y1)*(1-fx) + meters(x1, y1)*fx;
+      const north = horizontal(cols[i],y0), south = horizontal(cols[i],y1);
       const k = j*pixels+i;
       elevations[k] = north*(1-fy) + south*fy;
     }
@@ -216,6 +221,7 @@ function raster(bounds, density, tiles, local) {
 
 export function terrainSource(base) {
   const cache = new Map();
+  let manifestTime = -Infinity;
   let wide, manifest, detail, localUnavailable = false;
   return async (bounds, signal, focus) => {
     const { x, y, width, height } = bounds;
@@ -285,12 +291,15 @@ export function terrainSource(base) {
       wide = { ...raster(bounds, density, tiles, near && detail), fallback, localUnavailable: near && localUnavailable };
     }
     const surface = { ...wide, heights: wide.heights.slice() };
-    if (!focus || focus.x < worldX(115) || focus.x > worldX(116.4)
-        || focus.y < worldY(40.8) || focus.y > worldY(39.8)) return surface;
+    if (!focus || focus.x < 5.04 || focus.x > east-5.04
+        || focus.y < 5.04 || focus.y > south-5.04) return surface;
     // 10 km covers at most four 0.2° cells, including the interpolation halo.
     const patch = { x: focus.x - 5, y: focus.y - 5, width: 10, height: 10 };
     try {
-      manifest ??= new Set(await (await read(base, "national/native.json", signal)).json());
+      if (performance.now()-manifestTime > 60000) {
+        manifest = new Set(await (await read(base, "national/native.json", signal)).json());
+        manifestTime = performance.now();
+      }
       const requests = [];
       for (let j = Math.floor((patch.y-.04)/22.24); j <= Math.floor((patch.y+10.04)/22.24); j++) {
         for (let i = Math.floor((patch.x-.04)/17); i <= Math.floor((patch.x+10.04)/17); i++) {

@@ -1,6 +1,6 @@
 import { appendRoute } from "./map.js?v=terrain1";
 import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=stations1";
-import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=pilot49";
+import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=national1";
 
 import { stationLayer } from "./terrain-stations.js";
 import { tourSegments } from "./terrain-tour.js";
@@ -53,7 +53,7 @@ function viewport(camera, stage, [c, s, ct]) {
   };
 }
 
-function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory) {
+function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, directory) {
   const stage = gl.canvas.parentNode;
   const status = dialog.querySelector('[role="status"]');
   const renderer = createRenderer(gl);
@@ -97,7 +97,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory)
     const controller = new AbortController();
     pending = controller;
     const bounds = viewport(camera, stage, angles());
-    const near = pilot && (tour || camera.px >= 10);
+    const near = enableNative && (tour || camera.px >= 10);
     if (tour || near) {
       // 旋转时保持视口四角在同一块地形内，给下一次加载留出路程。
       const size = Math.hypot(stage.clientWidth, stage.clientHeight / angles()[2]) / camera.px + (tour ? 64 : 48);
@@ -135,8 +135,8 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory)
       dialog.querySelector("#terrain-controls").hidden = false;
       const notes = ["全国地形"];
       if (surface.density === 900) notes.push("高清近景");
-      if (surface.patch) notes.push("京张近场");
-      if (surface.nativeUnavailable) notes.push("京张近场不可用，已回退");
+      if (surface.patch) notes.push("精细近场");
+      if (surface.nativeUnavailable) notes.push("精细近场不可用，已回退");
       if (surface.fallback) notes.push("高清数据暂不可用，已显示基础地形");
       const inGuanting = lines.some(line => line.points.some(([lng, lat]) =>
         lng >= 115.5 && lng < 116 && lat > 40.1 && lat <= 40.6));
@@ -152,7 +152,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory)
       }
       status.textContent = notes.join(" · ");
       dialog.querySelector("#terrain-resolution").textContent =
-        surface.patch ? "京张近场 10 km，原始高程每度 3600 行，地表分类每度 12000 点。网格 450 × 450，纹理 1024 × 1024。" :
+        surface.patch ? "精细近场 10 km，原始高程每度 3600 行，北纬 50° 起每度 2400 列，地表分类每度 12000 点。网格 450 × 450，纹理 1024 × 1024。" :
         surface.density === 900
           ? "近景高程每度 900 行，北纬 50° 起每度 600 列。地表分类每度 1,500 点。按当前视野绘制 450 × 450 地形网格。"
           : "当前分区每度 " + surface.density + " 个采样点，按视野重采样至 450 × 450 网格。";
@@ -339,7 +339,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, pilot, directory)
   };
 }
 
-export function mountTerrain(routes, base, pilot = false, directory) {
+export function mountTerrain(routes, base, enableNative = false, directory) {
   const dialog = document.querySelector("#terrain");
   const open = document.querySelector("#terrain-open");
   const stage = dialog.querySelector(".terrain-stage");
@@ -384,7 +384,7 @@ export function mountTerrain(routes, base, pilot = false, directory) {
       signal.addEventListener("abort", () => gl.getExtension("WEBGL_lose_context")?.loseContext());
       canvas.addEventListener("webglcontextlost", () => fail("地形渲染中断"), { signal });
       stage.append(canvas);
-      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, pilot, directory);
+      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, enableNative, directory);
     } catch {
       fail("当前设备无法绘制地形");
     }

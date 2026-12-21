@@ -1,6 +1,6 @@
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
-import { mountTerrain } from "./terrain.js?v=stations1";
+import { mountTerrain } from "./terrain.js?v=national1";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=stations1";
 import { mountItineraries } from "./saved-itineraries.js";
@@ -1855,7 +1855,7 @@ $(".map-tools").addEventListener("click", (event) => {
   if (action === "zoom-out") map?.zoomOut();
 });
 
-const refreshTerrain = mountTerrain(currentRoutes, config.terrainSample, new URLSearchParams(location.search).get("terrainPilot") === "jz", {
+const refreshTerrain = mountTerrain(currentRoutes, config.terrainSample, new URLSearchParams(location.search).get("terrainPilot") !== "off", {
   api, lookup: stopId => stationIndex.get(stopId) ?? stations.get(stopId),
 });
 

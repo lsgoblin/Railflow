@@ -95,3 +95,17 @@ java -Xmx384m scripts/TerrainDetail.java verify
 地图默认使用「铁路图册」配色。`config.local.js` 中 `amapMapStyleId` 留空时，对高德「远山黛」底图做本地调色。取得已发布的高德地图样式后，可填入其样式 ID 直接加载逐要素定制。色值与标注层级见[前端规范](../../docs/design/frontend-spec.md#611-铁路图册底图)。
 
 打开 [地图同步测试](tests/map-sync-check.html) 可用模拟视图检查拖动、惯性、连续缩放、点击区域和离线绘制。已配置高德时，可打开[实图测试](tests/map-sync-check.html?live=1)，页面自动放大、缩小并变更中心，随后可手动拖动。顶部记录覆盖物与高德投影在事件回调中的最大像素偏差。测试折线只用于核对位置。
+
+### 全国精细近场
+
+使用已有 .local/cache/national 目录和支持 %header{content-range} 的 curl.exe，在主项目根目录执行。plan 仅读本地目录。build 访问公开数据源，范围包括数据窗口内的周边区域。按当前源目录预计下载约 69 GiB，运行片体积随地貌变化。保留原分区和高清近景。
+
+~~~powershell
+javac --release 17 -d .local/cache/native scripts/TerrainCorridor.java scripts/TerrainNation.java
+java -cp .local/cache/native TerrainNation plan
+java -Xmx768m -cp .local/cache/native TerrainNation build
+~~~
+
+每个源文件只读取全分辨率块所在字节范围，校验 HTTP 206、Content-Range 和长度。缓存写在 .local/cache/native，创建该目录下的 pause 文件可在区域间暂停，已排队下载可能继续。等进程退出后移走 pause 文件并重新执行 build。已下载的完整范围会复用，部分文件从 .part 末尾续传，.tail 是临时后缀。若解压报错请核对日志中的源文件，隔离损坏的缓存后重试。任务遇到低磁盘空间会退出。不要同时重建京张试点索引。
+
+运行文件 native-经度格-纬度格.bin 采用 0.2° 西南角整数格号和 gzip。各片解压后 6796800 字节，高程为两块连续的 720 行低、高字节平面，北纬 50° 起每行 480 列，其余 720 列。地表 2400 × 2400，固定从字节偏移 1036800 开始。每个 1° 区域完成后原子替换 native.json，已有页面在下次近场加载时按一分钟间隔刷新。索引只列可用片，视野未完全覆盖时回退。使用 ?terrainPilot=off 关闭精细近场。[定点自由浏览](tests/terrain-native-view.html?lng=123.5&lat=50)可指定经纬度，追加 &base 对照原层。[高纬及跨界检查](tests/terrain-native-check.html)需要东经 123°、北纬 49° 和 50° 以及东经 121°、北纬 31° 的区域。

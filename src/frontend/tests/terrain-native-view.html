@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>全国精细近场 · 定点查看</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../atlas.css">
+<link rel="stylesheet" href="../terrain.css">
+<div class="map-tools"></div><div id="panel-head"></div>
+<output>正在加载</output>
+<p><a href="../">返回普通地图</a></p>
+<script type="module">
+import { mountTerrain } from "../terrain.js?v=national1";
+const q = new URLSearchParams(location.search);
+const report = document.querySelector("output");
+try {
+  const lng = Number(q.get("lng") ?? 123.5);
+  const lat = Number(q.get("lat") ?? 50);
+  if (!(lng>=72 && lng<=138 && lat>=3 && lat<=54)) throw Error("坐标超出范围");
+  const doc = new DOMParser().parseFromString(await (await fetch("../index.html")).text(),"text/html");
+  document.body.append(doc.querySelector("#terrain-open"),doc.querySelector("#terrain"));
+  const status = document.querySelector("#terrain [role=status]");
+  const lines = [];
+  mountTerrain(()=>({lines,missing:0,initialFocus:[lng,lat]}),"/terrain-data/",!q.has("base"));
+  new MutationObserver(()=>{
+    if (!document.querySelector("#terrain-retry").hidden) report.textContent = "FAIL "+status.textContent;
+    else if (!document.querySelector("#terrain-controls").hidden) {
+      report.textContent = "PASS "+status.textContent;
+    }
+  }).observe(status,{childList:true});
+  document.querySelector("#terrain-open").click();
+} catch(error) { report.textContent = "FAIL "+error; }
+</script>

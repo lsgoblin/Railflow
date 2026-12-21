@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>全国精细近场分片检查</title>
+<output>检测中</output>
+<script type="module">
+import {terrainSource, worldX, worldY} from "../terrain-data.js";
+const signal = new AbortController().signal;
+const source = terrainSource("/terrain-data/");
+const output = document.querySelector("output");
+const original = window.fetch;
+const results = [];
+async function sample(lng, lat) {
+  const x = worldX(lng), y = worldY(lat);
+  return source({x:x-55,y:y-55,width:110,height:110},signal,{x,y});
+}
+try {
+  // Compare rendered vertices to source pixels at their actual geographic positions.
+  for (const [lng,lat] of [[123.5,50.5],[123.5,50],[123.5,49.5],[121.5,31.25]]) {
+    const {patch} = await sample(lng,lat);
+    if (!patch || !patch.heights.every(Number.isFinite)) throw Error("缺少近场 "+lat);
+    const raw = new Map();
+    for (const row of [150,224,225,300]) {
+      const pixel = Math.round(row*1023/449);
+      const x = (patch.bounds.x+pixel*10/1023)/85;
+      const y = (patch.bounds.y+pixel*10/1023)/111.2;
+      async function line(globalRow) {
+        const tileY = Math.floor(globalRow/720);
+        const width = tileY < 20 ? 480 : 720;
+        const id = (360+Math.floor(x*5))+"-"+(269-tileY);
+        if (!raw.has(id)) {
+          const file = await fetch("/terrain-data/national/native-"+id+".bin");
+          raw.set(id,new Uint8Array(await new Response(file.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()));
+        }
+        const data = raw.get(id);
+        const u = (x*5%1)*width-.5, i = Math.floor(u);
+        const k = (globalRow%720)*width+i;
+        const height = p => (data[p]|data[p+width*720]<<8)<<16>>16;
+        return height(k)*(1-(u-i))+height(k+1)*(u-i);
+      }
+      const v = y*3600-.5, j = Math.floor(v);
+      const expected = (await line(j))*(1-(v-j))+(await line(j+1))*(v-j);
+      if (Math.abs(patch.heights[row*450+row]/.005-expected)>.01) throw Error("高度不符 "+lat+" "+row);
+    }
+    results.push(lat);
+  }
+  window.fetch = (url,opts) => String(url).includes("native-")
+    ? Promise.resolve(new Response("",{status:503})) : original(url,opts);
+  const fallback = await sample(123.5,50.7);
+  if (!fallback.nativeUnavailable || fallback.patch || fallback.density!==900) throw Error("缺片回退");
+  window.fetch = original;
+  if (!(await sample(123.5,50.7)).patch) throw Error("恢复");
+  output.textContent = "PASS "+results+" 缺片回退与恢复";
+} catch(e) { output.textContent = "FAIL "+e+" 已通过 "+results; }
+finally { window.fetch = original; }
+</script>
