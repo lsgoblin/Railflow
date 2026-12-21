@@ -151,7 +151,11 @@ JSON ID、日期和原始时刻是 string；sequence/seconds/count 为非负整�
 
 ## 7. 几何匹配、精度与缺失语义
 
-优先使用同版本 shape，无关联或无点时按 dataset_id、trip_id 读取 rail_geometry_supplement 的 WGS84 LineString。响应保留原 shapeId，sourceType 区分 GTFS、HISTORICAL_MATCH、HISTORICAL_PROXY、INFERRED_UNVERIFIED，source 标明来源。补充轨迹附带 stop_projections 时须逐站匹配 trip_id、code 和 seq 后采用其站位重新投影，错配返回 BOUNDARY_UNRESOLVED；未附时使用 GTFS 站位。补充站位有多个候选时，允许使用该站明确记录的 s_m 沿线里程插值，须在折线范围内、距站位不超过 200 米并通过全程站序校验。无有效里程时保留原多解判定。两类数据共用以下裁剪规则，阈值是本轮明确的技术容差，不是已核实的测绘精度。固定包缺距离字段，采用以下保守、可复现判定，不能靠样例硬编码 shape 下标。
+优先使用同版本 shape，无关联或无点时按 dataset_id、trip_id 读取 rail_geometry_supplement 的 WGS84 LineString。响应保留原 shapeId，sourceType 区分 GTFS、GTFS_PROXY、GTFS_OSM_PROXY、GTFS_OSM_SECTION、HISTORICAL_MATCH、HISTORICAL_PROXY、INFERRED_UNVERIFIED，source 标明来源。补充轨迹附带 stop_projections 时须逐站匹配 trip_id、code 和 seq 后采用其站位重新投影，错配返回 BOUNDARY_UNRESOLVED；未附时使用 GTFS 站位。补充站位有多个候选时，允许使用该站明确记录的 s_m 沿线里程插值，须在折线范围内、距站位不超过 200 米并通过全程站序校验。无有效里程时保留原多解判定。仅固定版 gtfs-20261116-085531 的原始轨迹返回 BOUNDARY_UNRESOLVED 时，允许按版本、站码与原坐标匹配留档站位，通常只替换没有有效投影的站位。另有一种零长度例外，乘车两端站码不同、原坐标完全相同且该坐标仅有一个有效投影时，可将同一坐标组内标为 SHARED_OSM 的站点按各自留档位置重试。两种情况都只重算一次，推算站位须在原线 200 米范围内，仍需满足全程站序和边界唯一要求。使用 OSM 站位时返回 GTFS_OSM_PROXY 并标明 OpenStreetMap 贡献者，其余站位推算成功返回 GTFS_PROXY。两者均保留 shapeId 和原始折线，source 注明推算站位未核验，边界距离按实际用于投影的站位计算。失败保留原响应。除该零长度例外，不覆盖已有投影。站位回退不得消除原有多解或改写站表。
+
+在固定版原始裁剪返回 BOUNDARY_UNRESOLVED 且站位重试未成功时，可尝试离线验过的局部铁路补段。按版本、tripId、shapeId、原线及停站时刻指纹精确匹配，在副本上替换缺口，重新校验全程站序、200 米和上下车边界唯一性，必要时沿用站位回退。接入点要贴合铁路边，路径连通，涉及补段车站的相邻区间须有正运行时间、正里程且区间均速不超过 400 km/h（沿用离线筛查上限）。原始 BOUNDARY_AMBIGUOUS 仅允许另一类专门核验的端点补段。须有独立铁路路网支持，精确匹配上述指纹及清单指定的始发或终到站码，且该端点为本次上车或下车边界。此时只用重建折线和原站位重新投影，不叠加站位回退。仍有多解、站序不符、距离或运行时间不合格则保留不可用，禁止强选最近点。成功时保留 shapeId，sourceType=GTFS_OSM_SECTION，标注局部补段推算未核验及 OSM 来源，表示本次裁剪使用了补段后的全线。失败保留原响应。
+
+各类数据共用以下裁剪规则，阈值是本轮明确的技术容差，不是已核实的测绘精度。固定包缺距离字段，采用以下保守、可复现判定，不能靠样例硬编码 shape 下标。
 
 1. 按 shape_pt_sequence 读 WGS84 折线，去除相邻相同坐标但保留映射；小于两点为 INVALID_SHAPE。累计里程 s 用相邻点球面距离，保持形状原方向。
 2. 对该 trip 的每个停站，将坐标投影到每条 shape 线段：在以站点为原点的局部等距近似平面 `x=R*cos(lat0)*(lon-lon0), y=R*(lat-lat0)`（弧度，R=6371008.8m）上作垂足，t 截到 [0,1]；得到 distance 和 s。非有限/越界站点坐标为 INVALID_STATION_COORDINATE。候选要求 distance<=200m。

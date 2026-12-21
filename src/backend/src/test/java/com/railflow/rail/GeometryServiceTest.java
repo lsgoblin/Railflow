@@ -5,6 +5,8 @@ import com.railflow.rail.mapper.TripMapper;
 import com.railflow.rail.model.DatasetRow;
 import com.railflow.rail.model.StopTimeRow;
 import com.railflow.rail.model.TripRow;
+import com.railflow.rail.model.ShapePointRow;
+import com.railflow.importer.FixedPackage;
 import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,6 +80,73 @@ class GeometryServiceTest {
         assertEquals("BOUNDARY_UNRESOLVED", segment().reason());
         assertEquals("READY", segment().status());
         assertEquals("BOUNDARY_UNRESOLVED", segment().reason());
+    }
+
+    @Test
+    void recoversOnlyTheFixedOriginalLineAndLabelsTheEstimate() {
+        String version = FixedPackage.RELEASE_NAME;
+        var resolved = resolver.resolve("v");
+        when(resolver.resolve(version)).thenReturn(resolved);
+        var trip = mapper.findTrip(42, "t");
+        trip.shapeId = "original";
+        middle.stopId = "KVQ";
+        middle.stopLat = new BigDecimal("27.7719840");
+        middle.stopLon = new BigDecimal("113.1628280");
+        var stops = mapper.findStopTimes(42, "t");
+        var line = new java.util.ArrayList<ShapePointRow>();
+        for (int i = 0; i < 3; i++) {
+            var point = new ShapePointRow();
+            point.shapePtLat = new BigDecimal("27.7791433");
+            point.shapePtLon = BigDecimal.valueOf(113.14 + i * 0.02);
+            if (i != 1) {
+                stops.get(i).stopLat = point.shapePtLat;
+                stops.get(i).stopLon = point.shapePtLon;
+            }
+            line.add(point);
+        }
+        when(mapper.findShapePoints(42, "original")).thenReturn(line);
+        var recovered = service.segment(version, "t", "2026-11-16", "KVQ", "s3", "2", "3");
+        assertEquals("READY", recovered.status());
+        assertEquals("GTFS_PROXY", recovered.sourceType());
+        assertTrue(recovered.source().contains("未核验"));
+        assertEquals("original", recovered.shapeId());
+        assertEquals(27.7791433, recovered.points().get(0)[1], 1e-7);
+        assertEquals("BOUNDARY_UNRESOLVED",
+                service.segment("v", "t", "2026-11-16", "KVQ", "s3", "2", "3").reason());
+        middle.stopLat = new BigDecimal("27.7719841");
+        assertEquals("BOUNDARY_UNRESOLVED",
+                service.segment(version, "t", "2026-11-16", "KVQ", "s3", "2", "3").reason());
+        middle.stopLat = line.get(1).shapePtLat;
+        assertEquals("GTFS", service.segment(version, "t", "2026-11-16", "KVQ", "s3", "2", "3").sourceType());
+        verify(mapper, never()).findSupplement(anyLong(), anyString());
+    }
+
+    @Test
+    void labelsSharedCoordinateRecoveryWithOsmAttribution() {
+        var resolved = resolver.resolve("v");
+        when(resolver.resolve(FixedPackage.RELEASE_NAME)).thenReturn(resolved);
+        mapper.findTrip(42, "t").shapeId = "line";
+        var from = station(1);
+        var to = station(2);
+        from.stopId = "XDY";
+        to.stopId = "APY";
+        from.stopLat = to.stopLat = new BigDecimal("34.215506");
+        from.stopLon = to.stopLon = new BigDecimal("109.058937");
+        when(mapper.findStopTimes(42, "t")).thenReturn(List.of(from, to));
+        var start = new ShapePointRow();
+        start.shapePtLat = from.stopLat;
+        start.shapePtLon = from.stopLon;
+        var end = new ShapePointRow();
+        end.shapePtLat = new BigDecimal("32.732888");
+        end.shapePtLon = new BigDecimal("108.9467906");
+        when(mapper.findShapePoints(42, "line")).thenReturn(List.of(start, end));
+        var result = service.segment(FixedPackage.RELEASE_NAME, "t", "2026-11-16", "XDY", "APY", "1", "2");
+        assertEquals("READY", result.status());
+        assertEquals("GTFS_OSM_PROXY", result.sourceType());
+        assertTrue(result.source().contains("OpenStreetMap"));
+        assertTrue(result.source().contains("未核验"));
+        assertEquals(from.stopLat, to.stopLat);
+        assertEquals(from.stopLon, to.stopLon);
     }
 
     @Test

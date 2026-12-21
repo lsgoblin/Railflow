@@ -797,6 +797,9 @@ function adoptComparisonPlan(group, preview) {
 
 function trackLabel(shape) {
   switch (shape.sourceType) {
+    case "GTFS_PROXY": return "原始轨迹（站位推算，未核验）";
+    case "GTFS_OSM_PROXY": return "原始轨迹（OSM 站位，未核验）";
+    case "GTFS_OSM_SECTION": return "局部铁路补段（推算未核验）";
     case "HISTORICAL_MATCH": return "历史匹配轨迹";
     case "HISTORICAL_PROXY": return "历史轨迹（站位推算）";
     case "INFERRED_UNVERIFIED": return "推算轨迹（未核验）";

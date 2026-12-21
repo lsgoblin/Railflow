@@ -4,6 +4,8 @@ import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
 import com.railflow.geometry.SegmentGeometryCalculator;
+import com.railflow.geometry.StationProxies;
+import com.railflow.geometry.LocalRail;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -80,6 +82,31 @@ public class GeometryService {
         String source = supplement != null ? "rail_geometry_supplement · " + type + " · " + version
                 : source(version);
         var result = clip(rows, supplement, stops, boardIndex, alightIndex);
+        if (!rows.isEmpty() && ("BOUNDARY_UNRESOLVED".equals(result.reason())
+                || "BOUNDARY_AMBIGUOUS".equals(result.reason()))) {
+            var line = rows.stream().map(r -> new Point(r.shapePtLat.doubleValue(), r.shapePtLon.doubleValue())).toList();
+            var stations = stops.stream().map(r -> new Point(r.stopLat.doubleValue(), r.stopLon.doubleValue())).toList();
+            var attempt = StationProxies.retry(version, line, stops.stream().map(r -> r.stopId).toList(),
+                    stations, boardIndex, alightIndex, result);
+            result = attempt.result();
+            if (result.ready()) {
+                type = attempt.usesOsm() ? "GTFS_OSM_PROXY" : "GTFS_PROXY";
+                source += " · 推算站位（未核验）";
+                if (attempt.usesOsm()) source += " · © OpenStreetMap contributors (ODbL)";
+            } else {
+                var timetable = new ArrayList<LocalRail.Stop>(stops.size());
+                for (int i = 0; i < stops.size(); i++) {
+                    var stop = stops.get(i);
+                    timetable.add(new LocalRail.Stop(stop.stopId, stop.stopSequence, stop.arrivalSeconds,
+                            stop.departureSeconds, stations.get(i)));
+                }
+                result = LocalRail.retry(version, tripId, trip.shapeId, line, timetable, boardIndex, alightIndex, result);
+                if (result.ready()) {
+                    type = "GTFS_OSM_SECTION";
+                    source += " · 局部铁路补段（推算未核验） · © OpenStreetMap contributors (ODbL)";
+                }
+            }
+        }
         return new MvpDtos.SegmentGeometry(version, referenceDate.toString(), tripId, trip.shapeId, fromStopId,
                 toStopId, boardSequence, alightSequence, "WGS84", result.status(), result.reason(), result.points(),
                 "APPROXIMATE", SegmentGeometryCalculator.METHOD, result.fromDistanceMeters(), result.toDistanceMeters(),

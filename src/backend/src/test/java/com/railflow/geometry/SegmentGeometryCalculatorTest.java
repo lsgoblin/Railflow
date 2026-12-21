@@ -19,6 +19,53 @@ import org.junit.jupiter.api.Test;
 class SegmentGeometryCalculatorTest {
 
     @Test
+    void sharedCoordinateRecoveryRequiresDistinctStopsAndOrderedEstimates() {
+        String version = "gtfs-20261116-085531";
+        var start = new Point(34.215506, 109.058937);
+        var middle = new Point(33.8548957, 109.0465992);
+        var end = new Point(32.732888, 108.9467906);
+        var line = List.of(start, middle, end);
+        var stations = List.of(start, start, start);
+        var calc = new SegmentGeometryCalculator();
+        var before = calc.compute(line, stations, 0, 2);
+        assertEquals("BOUNDARY_UNRESOLVED", before.reason());
+        var codes = List.of("XDY", "NGY", "APY");
+        var attempt = StationProxies.retry(version, line, codes, stations, 0, 2, before);
+        assertTrue(attempt.usesOsm());
+        assertTrue(attempt.result().ready());
+        assertEquals(3, attempt.result().points().size());
+        for (var invalid : List.of(List.of("APY", "NGY", "APY"), List.of("XDY", "APY", "NGY"))) {
+            assertEquals(before, StationProxies.retry(version, line, invalid, stations, 0, 2, before).result());
+        }
+        var reversed = List.of(end, middle, start);
+        assertEquals(before, StationProxies.retry(version, reversed, codes, stations, 0, 2, before).result());
+        assertEquals(before, StationProxies.retry(version, line, codes, List.of(start, start, middle),
+                0, 2, before).result());
+    }
+
+    @Test
+    void stationEstimateCannotBypassDistanceOrRepeatedPasses() {
+        var original = new Point(27.771984, 113.162828);
+        var estimate = new Point(27.779143258937502, 113.1636261388125);
+        var start = new Point(estimate.lat(), 113.14);
+        var turn = new Point(estimate.lat(), 113.18);
+        var end = new Point(27.80, 113.14);
+        var repeated = List.of(start, turn, start, end);
+        var far = List.of(start, end);
+        var calc = new SegmentGeometryCalculator();
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(repeated, List.of(estimate, end), 0, 1).reason());
+        assertEquals("BOUNDARY_UNRESOLVED", calc.compute(far, List.of(estimate, end), 0, 1).reason());
+        for (var line : List.of(repeated, far)) {
+            var stations = List.of(original, end);
+            var before = calc.compute(line, stations, 0, 1);
+            assertEquals("BOUNDARY_UNRESOLVED", before.reason());
+            var after = StationProxies.retry("gtfs-20261116-085531", line, List.of("KVQ", "end"),
+                    stations, 0, 1, before);
+            assertEquals(before, after.result());
+        }
+    }
+
+    @Test
     void nonFiniteMileageCannotResolveAnOtherwiseOrderedSegment() {
         var shape = List.of(metres(0, 0), new Point(Double.NaN, 120), metres(1000, 0), metres(3000, 0));
         var stops = List.of(metres(1500, 0), metres(2500, 0));
