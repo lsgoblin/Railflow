@@ -1562,7 +1562,11 @@ function renderResults() {
         const text = connection?.crossStation
           ? `${city}跨站换乘 · ${arrival.stopName} → ${trip.from.stopName} · 可用 ${minutes(connection.availableSeconds)} 分钟，接驳 ${minutes(connection.transferSeconds)} 分钟，额外缓冲 ${minutes(connection.bufferSeconds)} 分钟（${connection.source}）`
           : `${city}换乘 · ${trip.from.stopName} · 可用 ${minutes(connection.availableSeconds)} 分钟，最短间隔 ${minutes(connection.bufferSeconds)} 分钟`;
-        section.append(el("p", { class: "replay-connection", text }));
+        const margin = connection.availableSeconds - connection.transferSeconds - connection.bufferSeconds;
+        const start = leg.trains[trainIndex - 1].arrivalDateTime.slice(0, 19).replace("T", " ");
+        const end = train.departureDateTime.slice(0, 19).replace("T", " ");
+        section.append(el("p", { class: "replay-connection",
+          text: text + " · 余量 " + margin + " 秒 · " + start + " → " + end }));
       }
       section.append(el("div", { class: "replay-train", dataset: { trainKey: key }, attrs: { id: `${preview?.nodes ? "preview-" : ""}train-${key}`, tabindex: "-1" } },
         el("strong", { text: trip.trainName }),
