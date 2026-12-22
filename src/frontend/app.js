@@ -12,6 +12,7 @@ import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
+import { diagnose } from "./ai-diagnosis.js";
 import { changes } from "./ai-changes.js";
 import { railNodes, travelSummary } from "./ai-travel.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
@@ -1062,7 +1063,9 @@ function isConditionalAiDraft(draft) {
 
 function explainAiPlan(number) {
   const route = number === visibleTrip ? visibleRoute() : trips.get(number).route;
-  const { plan, geometry } = route ?? {};
+  const preview = aiPreview?.previewVersion === routeVersion && aiPreview.targetTrip === number ? aiPreview : null;
+  const plan = preview?.previewPlan ?? route?.plan;
+  const geometry = preview ? preview.previewGeometry : route?.geometry;
   const trains = plan?.legs.flatMap((leg) => leg.trains.map((train, index) => {
     const { trip, departureDateTime, arrivalDateTime } = train;
     const shape = geometry.get(trainKey(leg, index));
@@ -1077,6 +1080,7 @@ function explainAiPlan(number) {
     `时刻表版本 ${plan.datasetVersion}。`,
     plan.emptyReason && "部分区间未匹配，以下为已匹配区间。",
     ...trains,
+    ...diagnose(plan, cityNameFor),
   ].filter(Boolean).join("\n");
 }
 
@@ -1424,7 +1428,7 @@ function settleAiRailResult(turn, draft, result) {
     const accepted = acceptAiPlan({ turn, receipt, authorization, request, draft });
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
-      aiPreview = { ...draftFromRailRequest(draft, request), previewPlan: receipt.plan, previewSegments: segmentIds, previewVersion: routeVersion };
+      aiPreview = { ...draftFromRailRequest(draft, request), previewGeometry: accepted.candidate.geometry, previewPlan: receipt.plan, previewSegments: segmentIds, previewVersion: routeVersion };
       clearRoutePreview();
       routePreview = { candidate: accepted.candidate, geometry: accepted.candidate.geometry,
         nodes: railNodes(aiPreview), referenceDate: aiPreview.referenceDate };
