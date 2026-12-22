@@ -38,6 +38,21 @@ class AiIntentServiceTest {
     }
 
     @Test
+    void preservesTravelScopeAndSuggestionSource() throws Exception {
+        var service = fixture(200, """
+                {"operation":"QUERY","boundary":"QUERY_ONLY","origin":"广州","destination":"哈尔滨",
+                 "travel":{"totalDays":7,"explore":true,"lastPreference":"尽量不坐高铁"},
+                 "preference":"不赶路","stops":[{"place":"武汉","action":"STOP","suggested":true,"stayDays":2}]}
+                """, Duration.ofSeconds(3), new AtomicReference<>());
+        var result = service.parse("广州到哈尔滨七天沿途看看", mapper.createObjectNode());
+        assertEquals(7, result.travel().totalDays());
+        assertEquals("尽量不坐高铁", result.travel().lastPreference());
+        assertEquals(true, result.stops().get(0).suggested());
+        assertNull(result.minimumTransferMinutes());
+        assertNull(result.departureDate());
+    }
+
+    @Test
     void sendsJsonFormatAndResolvesRelativeDateAtBeijingMidnight() throws Exception {
         var request = new AtomicReference<JsonNode>();
         var service = fixture(200, """
@@ -51,7 +66,7 @@ class AiIntentServiceTest {
         assertEquals("北京南站", result.origin());
         assertEquals("哈尔滨", result.destination());
         assertEquals("慢节奏铁路出行", result.preference());
-        assertEquals(List.of(new AiIntentService.Stop("沈阳", "STOP", 2, null, null)), result.stops());
+        assertEquals(List.of(new AiIntentService.Stop("沈阳", "STOP", 2, null, null, false)), result.stops());
         assertEquals("json_object", request.get().path("response_format").path("type").textValue());
     }
 
@@ -76,8 +91,8 @@ class AiIntentServiceTest {
                 {"stops":[{"place":"天津","action":"STOP","stayDays":1,"position":"BEFORE","relativeTo":"济南"},
                           {"place":"郑州","action":"UNCLEAR","position":"AFTER"}]}
                 """);
-        assertEquals(List.of(new AiIntentService.Stop("天津", "STOP", 1, "BEFORE", "济南"),
-                new AiIntentService.Stop("郑州", "UNCLEAR", null, "AFTER", null)),
+        assertEquals(List.of(new AiIntentService.Stop("天津", "STOP", 1, "BEFORE", "济南", false),
+                new AiIntentService.Stop("郑州", "UNCLEAR", null, "AFTER", null, false)),
                 service.decode(body, LocalDate.now(BEIJING)).stops());
     }
 

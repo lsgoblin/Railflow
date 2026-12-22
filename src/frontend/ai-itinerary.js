@@ -46,6 +46,11 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
     ...current, stops: [...current.stops], pendingStops: [...(current.pendingStops ?? [])],
     unresolved: { ...current.unresolved },
   };
+  draft.travel = { ...current.travel };
+  for (const [key, value] of Object.entries(intent.travel ?? {})) {
+    if (value != null && !["clearDays", "cancelPreview"].includes(key)) draft.travel[key] = value;
+  }
+  if (intent.travel?.clearDays) delete draft.travel.totalDays;
   function endpoint(field, place) {
     const node = resolvePlace(place);
     if (!node) {
@@ -110,6 +115,7 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
 
 export function questions(draft, coverageStart, coverageEnd) {
   const needs = [];
+  if (draft.travel?.conflict) needs.push("这趟旅行一共安排几个自然日？包含首尾日与交通时间。");
   if (draft.unresolved.origin) needs.push(`未能唯一匹配出发地「${draft.unresolved.origin}」，请给出具体城市或站码。`);
   else if (!draft.origin) needs.push("从哪个城市出发？");
   if (draft.unresolved.destination) needs.push(`未能唯一匹配目的地「${draft.unresolved.destination}」，请给出具体城市或站码。`);

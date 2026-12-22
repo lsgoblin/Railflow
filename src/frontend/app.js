@@ -1016,6 +1016,7 @@ function renderAiSummary() {
     draft.minimumTransferMinutes && `最短换乘 ${draft.minimumTransferMinutes} 分钟`,
     draft.window?.earliest && `首班不早于 ${draft.window.earliest}`,
     draft.window?.latest && `首班不晚于 ${draft.window.latest}`,
+    draft.travel?.totalDays && `共 ${draft.travel.totalDays} 天（含交通）`,
     draft.preference && `偏好 ${draft.preference}`,
     draft.suggestion?.node && `建议目的城市 ${draft.suggestion.node.city.name}`].filter(Boolean);
   summary.hidden = !labels.length;
@@ -1129,7 +1130,7 @@ function routeAiIntent(intent) {
     throw new AiTurnError("service_error", "AI 未返回与回合类型一致的操作范围，请重试。");
   }
   if (!queryOnly && aiQueryDraft && !Object.entries(rules).some(([key, value]) => key !== "targetTrip" && value) &&
-      !isConditionalAiDraft(intent) && !intent.stops.length && [
+      !intent.travel && !isConditionalAiDraft(intent) && !intent.stops.length && [
     intent.origin, intent.destination, intent.region, intent.departureDate,
     intent.referenceDate, intent.minimumTransferMinutes, intent.preference,
   ].every((value) => value == null)) {
@@ -1473,7 +1474,7 @@ async function runAi(message, acceptedDraft, forced) {
           return { number, origin: describeAiNode(draft?.origin ?? route?.[0]),
             destination: describeAiNode(draft?.destination ?? route?.at(-1)) };
         }),
-        firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
+        travel: known.travel, firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
         operation: task.operation, boundary: task.boundary,
         continueWhen: task.continueWhen, alternatives: task.alternatives,
         origin: describeAiNode(known.origin), destination: describeAiNode(known.destination),

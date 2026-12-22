@@ -45,7 +45,17 @@ public class AiIntentService {
             你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，先写 operation，每个键只能出现一次。
             省略未知或本轮未改字段。允许的字段为 operation、boundary、origin、destination、region、suggestedCity、
             departureDate、departureOffsetDays、referenceDate、minimumTransferMinutes、preference、stops、continueWhen、
-            alternatives、railPreferences、reply、attraction。不要把 context 原样复制进回复。
+            alternatives、railPreferences、reply、attraction、travel。不要把 context 原样复制进回复。
+            travel 是可选旅行条件增量，例如 {"totalDays":7,"roundTrip":false,"explore":true}。
+            天数按含出发到达和交通的自然日，默认单程，明确往返才 roundTrip=true，destination 仍填去程目的地，
+            往返给出目的地停留 destinationDays。撤销总天数用 clearDays=true。天数矛盾用 conflict=true，澄清后填 false。
+            “沿途看看”或自由安排用 explore=true，主动建议合适中途城市，在 stops 用 STOP、stayDays、suggested:true，
+            即便缺日期也先给城市建议。按总天数和节奏分配，预留交通及目的地时间。用户指定城市不用 suggested。
+            这种旅行建议默认 QUERY/QUERY_ONLY，除非明确要求执行。补日期沿用已有建议，不重复添加。
+            不想太赶等软需求写 preference，综合已有与新增偏好，纠正覆盖旧值。末段偏好只写 travel.lastPreference，撤销填空串。
+            “途经武汉”在沿途游玩语境按 STOP。省略城市的停留更正指 context.lastStop，多留一天要在原值上加一。
+            取消预览用 QUERY 和 travel.cancelPreview=true。确认采用已有预览用 MODIFY 且不重复条件。
+            诊断、是否太赶、解释选择均 EXPLAIN。禁止自行删除或调序指定城市。
             operation 必填：CREATE 新建行程、MODIFY 明确要求修改行程、QUERY 查询或仅预览、COMPARE 比较、
             EXPLAIN 解释已有方案、ATTRACTIONS 查询停留景点、GREETING 问候、OUT_OF_SCOPE 超出范围。
             纯问候、致谢、简短闲聊（包括“哈哈，我还没想好”）用 GREETING，能力咨询或无关请求用 OUT_OF_SCOPE。
@@ -93,7 +103,11 @@ public class AiIntentService {
             中间停靠变更填 stops 数组，字段为 place、action、stayDays、position、relativeTo。
             动作为 STOP（加停或修改停留天数）、REMOVE（移除中间节点）、PASS（仅经过）、TRANSFER（指定换乘）、
             UNCLEAR（只说途经或经由，需问经过、换乘或停留）、CLEAR（撤销待补条件，保留已有行程节点）。
-            stayDays 仅在 STOP 且用户说出天数时填正整数。
+            stayDays 在 STOP 且用户说出天数或授权沿途游玩时填正整数。
+            沿途游玩是例外：必须主动填真实城市名和建议天数，不得填空占位。例“广州到哈尔滨七天沿途看看，不想太赶”
+            {"operation":"QUERY","boundary":"QUERY_ONLY","origin":"广州","destination":"哈尔滨","preference":"不想太赶",
+            "travel":{"totalDays":7,"explore":true},"stops":[{"place":"武汉","action":"STOP","stayDays":2,"suggested":true}]}
+            context.travel.explore 时途经默认游玩停留。
             STOP 或 UNCLEAR 若用户指定在另一个节点之前或之后，必须填写 position（BEFORE 或 AFTER）及 relativeTo（参照点名称或站码）。
             例如“在济南之前加停天津一天”输出 {"place":"天津","action":"STOP","stayDays":1,"position":"BEFORE","relativeTo":"济南"}。
             有前后要求但没说参照点时保留 position，relativeTo 填 null。没有位置要求时两字段均填 null。
@@ -164,11 +178,11 @@ public class AiIntentService {
             """;
     private static final Set<String> FIELDS = Set.of("origin", "destination", "region", "suggestedCity", "departureDate",
             "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops",
-            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction");
+            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction", "travel");
     private static final Set<String> RAIL_PREFERENCE_FIELDS = Set.of(
             "targetTrip", "earliest", "latest", "clearWindow", "clearTransfer", "sessionTransfer", "sessionPreference",
             "clarification", "collectOnly");
-    private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo");
+    private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo", "suggested");
     private static final Set<String> ACTIONS = Set.of("STOP", "REMOVE", "PASS", "TRANSFER", "UNCLEAR", "CLEAR");
     private static final Set<String> ALTERNATIVE_FIELDS = Set.of("departureDate", "departureOffsetDays", "origin", "destination");
 
@@ -228,7 +242,7 @@ public class AiIntentService {
         var nearby = new AttractionCommand(AttractionAction.NEARBY, null, false, null, List.of(),
                 List.of(index), List.of(), false, List.of(), null, null, List.of(), false);
         return new Intent(null, null, null, null, null, null, null, null, List.of(),
-                Operation.ATTRACTIONS, null, null, null, null, null, false, nearby);
+                Operation.ATTRACTIONS, null, null, null, null, null, false, nearby, null);
     }
 
     Intent parse(String message, JsonNode context) {
@@ -420,7 +434,7 @@ public class AiIntentService {
                 if (position == null ? relativeTo != null
                         : (!"BEFORE".equals(position) && !"AFTER".equals(position))
                         || (!"STOP".equals(action) && !"UNCLEAR".equals(action))) throw invalid();
-                stops.add(new Stop(place, action, stay, position, relativeTo));
+                stops.add(new Stop(place, action, stay, position, relativeTo, flag(stop, "suggested")));
             }
             LocalDate reference = date(data, "referenceDate");
             Integer transfer = integer(data, "minimumTransferMinutes", 1, Integer.MAX_VALUE);
@@ -454,9 +468,20 @@ public class AiIntentService {
                 if (operation == null || operation == Operation.GREETING || operation == Operation.OUT_OF_SCOPE) throw invalid();
                 command = AttractionCommand.decode(data.get("attraction"));
             }
+            Travel travel = null;
+            if (data.hasNonNull("travel")) {
+                JsonNode value = data.get("travel");
+                if (boundary == null || !value.isObject()) throw invalid();
+                checkFields(value, Set.of("totalDays", "clearDays", "explore", "roundTrip", "destinationDays",
+                        "lastPreference", "conflict", "cancelPreview"));
+                travel = new Travel(integer(value, "totalDays", 1, Integer.MAX_VALUE), flag(value, "clearDays"),
+                        optionalFlag(value, "explore"), optionalFlag(value, "roundTrip"),
+                        integer(value, "destinationDays", 1, Integer.MAX_VALUE),
+                        text(value, "lastPreference", 120, true), optionalFlag(value, "conflict"), flag(value, "cancelPreview"));
+            }
             return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
                     preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives, railPreferences,
-                    text(data, "reply", 160, false), flag(data, "resumeTrip"), command);
+                    text(data, "reply", 160, false), flag(data, "resumeTrip"), command, travel);
         } catch (DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
@@ -571,7 +596,15 @@ public class AiIntentService {
                          @JsonInclude(JsonInclude.Include.NON_NULL) RailPreferences railPreferences,
                          @JsonInclude(JsonInclude.Include.NON_NULL) String reply,
                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean resumeTrip,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) AttractionCommand attraction) {}
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AttractionCommand attraction,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Travel travel) {}
+
+    private static Boolean optionalFlag(JsonNode value, String key) {
+        return value.hasNonNull(key) ? flag(value, key) : null;
+    }
+
+    public record Travel(Integer totalDays, boolean clearDays, Boolean explore, Boolean roundTrip,
+                         Integer destinationDays, String lastPreference, Boolean conflict, boolean cancelPreview) {}
 
     public record RailPreferences(Integer targetTrip, String earliest, String latest, boolean clearWindow,
                                   boolean clearTransfer, boolean sessionTransfer, boolean sessionPreference,
@@ -636,7 +669,7 @@ public class AiIntentService {
         }
     }
 
-    public record Stop(String place, String action, Integer stayDays, String position, String relativeTo) {}
+    public record Stop(String place, String action, Integer stayDays, String position, String relativeTo, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean suggested) {}
 
     public enum Operation { CREATE, MODIFY, QUERY, COMPARE, EXPLAIN, ATTRACTIONS, GREETING, OUT_OF_SCOPE }
 
