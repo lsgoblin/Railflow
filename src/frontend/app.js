@@ -12,6 +12,7 @@ import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
+import { changes } from "./ai-changes.js";
 import { railNodes, travelSummary } from "./ai-travel.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
@@ -1126,6 +1127,15 @@ function routeAiIntent(intent) {
   pendingTripRequest = undefined;
   if (newTrip) trips.set(next, {});
   selectAiTarget(newTrip ? next : requested);
+  if (intent.travel?.cancelPreview) {
+    aiPreview = aiQueryDraft = undefined;
+    if (routePreview?.nodes) {
+      clearRoutePreview();
+      renderRoute();
+    }
+    addAiMessage("assistant", "已取消预览，原行程保留。");
+    return;
+  }
   if (intent.operation === "EXPLAIN") {
     addAiMessage("assistant", explainAiPlan(targetTrip));
     return;
@@ -1135,7 +1145,7 @@ function routeAiIntent(intent) {
   if (intent.boundary !== (queryOnly ? "QUERY_ONLY" : "ITINERARY_CHANGE")) {
     throw new AiTurnError("service_error", "AI 未返回与回合类型一致的操作范围，请重试。");
   }
-  if (!queryOnly && aiQueryDraft && !Object.entries(rules).some(([key, value]) => key !== "targetTrip" && value) &&
+  if (!queryOnly && (aiQueryDraft || intent.operation === "MODIFY") && !Object.entries(rules).some(([key, value]) => key !== "targetTrip" && value) &&
       !intent.travel && !isConditionalAiDraft(intent) && !intent.stops.length && [
     intent.origin, intent.destination, intent.region, intent.departureDate,
     intent.referenceDate, intent.minimumTransferMinutes, intent.preference,
@@ -1398,7 +1408,8 @@ function settleAiRailResult(turn, draft, result) {
     }
     const segmentIds = Array.isArray(receipt?.geometries) && receipt.geometries.map(({ segment }) =>
       [segment?.tripId, segment?.referenceServiceDate, segment?.boardSequence, segment?.alightSequence]);
-    if (draft.previewSegments && JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments)) {
+    if (draft.previewSegments && (JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments) ||
+        JSON.stringify(receipt.plan) !== JSON.stringify(draft.previewPlan))) {
       throw new AiTurnError("invalid_receipt", "这次核对的车次与原候选不同，请重新查询后再确认。");
     }
     if (!receipt?.plan?.legs?.length) throw invalidRailReceipt();
@@ -1407,11 +1418,13 @@ function settleAiRailResult(turn, draft, result) {
       addAiMessage("assistant", summary.error);
       return () => turn.needsInput();
     }
-    draft.recommendation = [summary.text, recommendation].filter(Boolean).join("\n");
+    const before = targetTrip === visibleTrip ? plan : trips.get(targetTrip).route?.plan;
+    const difference = action === "PREVIEW" ? changes(before, receipt.plan, cityNameFor) : "";
+    draft.recommendation = [summary.text, recommendation, difference].filter(Boolean).join("\n");
     const accepted = acceptAiPlan({ turn, receipt, authorization, request, draft });
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
-      aiPreview = { ...draftFromRailRequest(draft, request), previewSegments: segmentIds, previewVersion: routeVersion };
+      aiPreview = { ...draftFromRailRequest(draft, request), previewPlan: receipt.plan, previewSegments: segmentIds, previewVersion: routeVersion };
       clearRoutePreview();
       routePreview = { candidate: accepted.candidate, geometry: accepted.candidate.geometry,
         nodes: railNodes(aiPreview), referenceDate: aiPreview.referenceDate };
