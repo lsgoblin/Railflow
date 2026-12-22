@@ -63,6 +63,7 @@ class AiRailTurnController {
                 input.boundary() == null || input.primary() == null || input.remainingCalls() == null ||
                 input.remainingCalls() < 0 || input.deadlineEpochMs() == null ||
                 (input.targetTrip() != null && input.targetTrip() < 1) ||
+                (input.totalDays() != null && input.totalDays() < 1) ||
                 (input.preference() != null && (input.preference().isBlank() || input.preference().length() > 120))) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED);
         }
@@ -75,13 +76,13 @@ class AiRailTurnController {
             String stopped = previous.reason().get();
             if (stopped == null) throw new ApiException(ErrorCode.AI_BUSY);
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new AiRailTurnService.Result(
-                    input.requestId(), 0, null, null, AiRailDecision.Action.END, stopped, List.of(), input.targetTrip(), null));
+                    input.requestId(), 0, null, null, AiRailDecision.Action.END, stopped, List.of(), input.targetTrip(), null, null));
         }
         var budget = new AiRailTurnBudget(clock, input.remainingCalls(), Instant.ofEpochMilli(input.deadlineEpochMs()),
                 () -> "user_cancelled".equals(control.reason().get()));
         var scope = new AuthorizedTurn(input.requestId(), input.itineraryVersion(), input.operation(), input.boundary(),
                 input.primary(), input.continueWhen(), input.alternatives() == null ? List.of() : input.alternatives(),
-                input.targetTrip(), input.preference());
+                input.targetTrip(), input.preference(), input.candidateId(), input.totalDays());
         var result = service.execute(scope,
                 () -> "route_changed".equals(control.reason().get()) ? -1 : scope.itineraryVersion(), budget, advisor, recommender);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
@@ -129,5 +130,5 @@ class AiRailTurnController {
 
     record Input(String requestId, Long itineraryVersion, Operation operation, Boundary boundary, Request primary,
                  ContinueWhen continueWhen, List<Alternative> alternatives, Integer remainingCalls, Long deadlineEpochMs,
-                 Integer targetTrip, String preference) {}
+                 Integer targetTrip, String preference, UUID candidateId, Integer totalDays) {}
 }

@@ -66,7 +66,9 @@ public class AiIntentService {
             解释、景点、问候及无关请求的 boundary 填 null。不能因为提到了地名、车站或日期就当作修改。
             补答、纠正、撤销单个条件时继承 context.operation 和 context.boundary（特别是 QUERY_ONLY），
             只有用户明确改变任务目标或要求应用修改时才改类型或边界。没有可靠上下文时不推定修改。
-            QUERY_ONLY 后只说“采用这个”等指向已有候选的请求仍保留查询边界，不能用重新规划来代替应用候选。
+            已生成预览 context.hasPreview=true 后明确说“确认采用这个预览”，仅输出
+            {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","stops":[]}。
+            预览中的停留、偏好增量一律 QUERY/QUERY_ONLY，不能自行采用。
             条件式任务把首查条件放在通常的铁路字段里。仅在用户明确说无匹配后再查时填 continueWhen 为 NO_MATCH，
             不把超时、失败、部分结果或日期越界当作无匹配。
             alternatives 为 null 表示沿用，[] 表示撤销全部授权，非空数组为用户明确授权的完整备选列表。
@@ -107,7 +109,9 @@ public class AiIntentService {
             沿途游玩是例外：必须主动填真实城市名和建议天数，不得填空占位。例“广州到哈尔滨七天沿途看看，不想太赶”
             {"operation":"QUERY","boundary":"QUERY_ONLY","origin":"广州","destination":"哈尔滨","preference":"不想太赶",
             "travel":{"totalDays":7,"explore":true},"stops":[{"place":"武汉","action":"STOP","stayDays":2,"suggested":true}]}
-            context.travel.explore 时途经默认游玩停留。
+            context.travel.explore=true 时，用户“途经武汉”表示确认游玩，
+            输出 {"operation":"QUERY","boundary":"QUERY_ONLY","stops":[{"place":"武汉","action":"STOP"}]}，不要 PASS。
+            “武汉两天”输出 {"operation":"QUERY","boundary":"QUERY_ONLY","stops":[{"place":"武汉","action":"STOP","stayDays":2}]}。
             STOP 或 UNCLEAR 若用户指定在另一个节点之前或之后，必须填写 position（BEFORE 或 AFTER）及 relativeTo（参照点名称或站码）。
             例如“在济南之前加停天津一天”输出 {"place":"天津","action":"STOP","stayDays":1,"position":"BEFORE","relativeTo":"济南"}。
             有前后要求但没说参照点时保留 position，relativeTo 填 null。没有位置要求时两字段均填 null。
@@ -305,9 +309,9 @@ public class AiIntentService {
             Runnable beforeDispatch, Runnable checkActive) {
         var facts = candidates.stream().map(AiIntentService::recommendationFacts).toList();
         String prompt = """
-                根据用户偏好，从已通过铁路规则校验的候选中选择一项。
-                只输出 {"candidate":0,"fact":0}，索引均从 0 开始，fact 属于所选候选。
-                候选的事实列表包含第一班车发车时间和实际换乘间隔。使用最能支持偏好的一项。
+                根据用户偏好，从已通过铁路规则校验的候选中选择一项。不要假定票价或实时开行。
+                只输出 JSON 对象 {"candidate":0,"fact":0}，索引均从 0 开始，fact 属于所选候选。
+                综合各项偏好比较交通耗时、换乘、车次和到达时刻。末段要求只看最后区间。选择最能支持偏好的事实。
                 对“换乘别太赶”比较可用换乘时间，结合接驳耗时，不能编造数据或放宽条件。
                 """;
         JsonNode result = responseContent(requestModel(prompt, Map.of("preference", preference, "candidates", facts),
@@ -318,7 +322,7 @@ public class AiIntentService {
         List<String> available = facts.get(option);
         Integer fact = integer(result, "fact", 0, available.size() - 1);
         if (fact == null) throw invalid();
-        return new AiRailTurnService.Recommendation(option, "按你的偏好推荐：" + available.get(fact));
+        return new AiRailTurnService.Recommendation(option, "综合偏好「" + preference + "」推荐，参考事实：" + available.get(fact));
     }
 
     private static List<String> recommendationFacts(Plan plan) {
@@ -336,6 +340,15 @@ public class AiIntentService {
                         + (connection.crossStation() ? "，接驳耗时 " + duration(connection.transferSeconds()) : "") + "。");
             }
         }
+        for (var leg : plan.legs()) {
+            for (var train : leg.trains()) {
+                facts.add("区间 " + leg.index() + " " + train.trip().trainName() + " "
+                        + train.departureDateTime() + " → " + train.arrivalDateTime());
+            }
+        }
+        var legs = plan.legs();
+        facts.add("共换乘 " + legs.stream().mapToInt(leg -> leg.transfers()).sum() + " 次，末段 "
+                + legs.get(legs.size() - 1).trains().stream().map(t -> t.trip().trainName()).toList());
         return List.copyOf(facts);
     }
 

@@ -74,6 +74,12 @@ public class AiRailTools {
         private final Consumer<Tool> beforeDispatch;
         private final List<Call> calls = new ArrayList<>();
         private List<Request> authorizedPlans = List.of();
+        private List<CityPlanner.Candidate> options = List.of();
+
+        public List<CityPlanner.Candidate> options() {
+            return options;
+        }
+
         private int nextPlan;
         private Outcome lastPlanOutcome;
 
@@ -167,6 +173,10 @@ public class AiRailTools {
         }
 
         public synchronized Receipt plan(int index, ToIntFunction<List<Plan>> choose) {
+            return plan(index, null, choose);
+        }
+
+        public synchronized Receipt plan(int index, Integer totalDays, ToIntFunction<List<Plan>> choose) {
             Request query = railRequestForDispatch(index);
             prepareDispatch(Tool.RAIL_PLAN);
             nextPlan++;
@@ -184,9 +194,17 @@ public class AiRailTools {
                 return receipt(outcome, result.errorCode(), query, plan, failedLeg, List.of(), List.of(), null);
             }
             if (outcome == Outcome.COMPLETE && choose != null) {
-                Plan alternative = result.value().alternative();
-                List<Plan> candidates = alternative == null ? List.of(plan) : List.of(plan, alternative);
-                int selected = choose.applyAsInt(candidates);
+                options = result.value().candidates().stream().filter(option -> {
+                    if (totalDays == null) return true;
+                    var legs = option.plan().legs();
+                    var trains = legs.get(legs.size() - 1).trains();
+                    var arrival = java.time.OffsetDateTime.parse(trains.get(trains.size() - 1).arrivalDateTime());
+                    return java.time.temporal.ChronoUnit.DAYS.between(option.plan().departureDate(),
+                            arrival.toLocalDate()) < totalDays;
+                }).toList();
+                List<Plan> candidates = options.stream().map(CityPlanner.Candidate::plan).toList();
+                // Keep the primary timing for the overrun explanation, never offer it as an alternative.
+                int selected = candidates.isEmpty() ? -1 : choose.applyAsInt(candidates);
                 requireCurrent();
                 if (selected >= 0 && selected < candidates.size()) plan = candidates.get(selected);
             }

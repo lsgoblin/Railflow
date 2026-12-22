@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>旅行条件与到发诊断</title>
+<pre id="result">执行中</pre>
+<script type="module">
+import { mergeIntent, questions } from "../ai-itinerary.js";
+import { travelSummary, railNodes } from "../ai-travel.js";
+import { diagnose } from "../ai-diagnosis.js";
+import { changes } from "../ai-changes.js";
+function check(ok, label) {
+  if (!ok) { document.querySelector("pre").textContent = label; throw Error(label); }
+}
+const resolve = name => ({ city: { cityId: name, name } });
+const update = (draft, intent) => mergeIntent(draft, { stops: [], ...intent }, resolve);
+const stop = (stayDays, suggested = false) => [{ place: "武汉", action: "STOP", stayDays, suggested }];
+let draft = update({ stops: [] }, { origin: "广州", destination: "哈尔滨", stops: stop(2,true),
+  travel: { totalDays: 7, explore: true }, preference: "不想太赶" });
+check(questions(draft).join("") === "计划哪天出发？" && !draft.minimumTransferMinutes, "只补日期");
+draft = update(draft, { departureDate: "2026-12-25" });
+for (const days of [undefined, 2, 1]) draft = update(draft, { stops: stop(days) });
+draft = update(draft, { travel: { lastPreference: "尽量不坐高铁" } });
+check(railNodes(draft).length === 3 && draft.stops[0].stayDays === 1 && !draft.stops[0].suggested &&
+  draft.preference === "不想太赶" && draft.lastStop === "武汉" && draft.departureDate === "2026-12-25", "停留纠正");
+check(update(draft,{travel:{lastPreference:""}}).travel.lastPreference === "", "撤销末段偏好");
+check(railNodes(update(draft,{travel:{roundTrip:true}})).at(-1).city.name === "广州", "返程");
+const leg = (fromCityId,toCityId,trainName,departureDateTime,arrivalDateTime) =>
+  ({fromCityId,toCityId,trains:[{trip:{trainName},departureDateTime,arrivalDateTime}]});
+const plan = { departureDate: draft.departureDate, nodes: [{},{stayDays:1},{}], legs: [
+  leg("广州","武汉","A","2026-12-25T10:00:00+08:00","2026-12-25T22:40:00+08:00"),
+  leg("武汉","哈尔滨","B","2026-12-26T07:10:00+08:00","2026-12-27T12:00:00+08:00")] };
+check(diagnose(plan,x=>x)[0].includes("8 小时 30 分钟"), "跨夜间隔");
+check(travelSummary(draft,plan).text.includes("第 3 天"), "自然日");
+check(travelSummary(update(draft,{travel:{totalDays:2}}),plan).error.includes("超出 1 天"), "超期");
+check(changes(plan,{...plan,nodes:[{},{stayDays:2},{}]},x=>x).includes("停留 2 天"), "预览");
+document.querySelector("pre").textContent = "PASS 旅行条件、纠正、撤销、返程、跨日、超期与预览";
+</script>

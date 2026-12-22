@@ -1080,6 +1080,7 @@ function explainAiPlan(number) {
     `时刻表版本 ${plan.datasetVersion}。`,
     plan.emptyReason && "部分区间未匹配，以下为已匹配区间。",
     ...trains,
+    preview ? preview.recommendation : trips.get(number).proofPlan === plan ? trips.get(number).proof : null,
     ...diagnose(plan, cityNameFor),
   ].filter(Boolean).join("\n");
 }
@@ -1145,6 +1146,11 @@ function routeAiIntent(intent) {
     return;
   }
 
+  // A condition delta on a travel preview cannot by itself authorize adoption.
+  if (aiQueryDraft?.travel?.explore && intent.operation === "MODIFY" &&
+      (intent.stops.length || intent.travel || intent.preference != null || intent.departureDate)) {
+    intent = { ...intent, operation: "QUERY", boundary: "QUERY_ONLY" };
+  }
   const queryOnly = intent.operation === "QUERY" || intent.operation === "COMPARE";
   if (intent.boundary !== (queryOnly ? "QUERY_ONLY" : "ITINERARY_CHANGE")) {
     throw new AiTurnError("service_error", "AI 未返回与回合类型一致的操作范围，请重试。");
@@ -1165,7 +1171,7 @@ function routeAiIntent(intent) {
     return;
   }
   const creating = intent.operation === "CREATE";
-  const previous = queryOnly ? aiQueryDraft : creating && aiDraft?.operation !== "CREATE" ? undefined : aiDraft;
+  const previous = queryOnly ? aiQueryDraft ?? aiDraft : creating && aiDraft?.operation !== "CREATE" ? undefined : aiDraft;
   const draft = mergeIntent(previous ?? currentAiDraft(creating, targetTrip), intent, resolveAiPlace, naturalDates());
   mergeAiPreferences(draft, intent, rules);
   const sameOperation = previous?.operation === intent.operation;
@@ -1187,8 +1193,9 @@ function mergeAiPreferences(draft, intent, rules) {
   const trip = trips.get(targetTrip);
   // Clear the confirmed fallback as well as the draft, so revisiting this trip cannot revive a cleared value.
   const clearTripRule = (key, field) => {
-    delete trip[key];
     delete draft[field];
+    if (intent.boundary === "QUERY_ONLY") return;
+    delete trip[key];
     if (aiDraft) delete aiDraft[field];
     if (aiQueryDraft) delete aiQueryDraft[field];
   };
@@ -1304,6 +1311,7 @@ async function requestAiDraft(draft, turn, message, acknowledgment) {
   if (draft.window) primary.firstDepartureWindow = draft.window;
   draft.dispatch = { operation: draft.operation, boundary: draft.boundary, primary,
     continueWhen: draft.continueWhen, alternatives, targetTrip: draft.targetTrip,
+    candidateId: draft.previewCandidateId, totalDays: draft.travel?.totalDays,
     preference: [draft.travel?.lastPreference && `仅最后一段：${draft.travel.lastPreference}`, draft.preference]
       .filter(Boolean).join("；").slice(0, 120) || undefined };
   return requestAiRailTurn(api, turn, draft.dispatch);
@@ -1356,6 +1364,8 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   plan = { ...candidate.plan, planVersion };
   edited();
   trip.stale = false;
+  trip.proofPlan = plan;
+  trip.proof = draft.recommendation;
   trip.explanation = text;
   trip.intent = draft.operation === "MODIFY" ? "调整行程" : "规划行程";
   trip.matched = conditionsKey();
@@ -1412,7 +1422,7 @@ function settleAiRailResult(turn, draft, result) {
     }
     const segmentIds = Array.isArray(receipt?.geometries) && receipt.geometries.map(({ segment }) =>
       [segment?.tripId, segment?.referenceServiceDate, segment?.boardSequence, segment?.alightSequence]);
-    if (draft.previewSegments && (JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments) ||
+    if (draft.previewSegments && (draft.previewCandidateId !== result.candidateId || JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments) ||
         JSON.stringify(receipt.plan) !== JSON.stringify(draft.previewPlan))) {
       throw new AiTurnError("invalid_receipt", "这次核对的车次与原候选不同，请重新查询后再确认。");
     }
@@ -1424,11 +1434,12 @@ function settleAiRailResult(turn, draft, result) {
     }
     const before = targetTrip === visibleTrip ? plan : trips.get(targetTrip).route?.plan;
     const difference = action === "PREVIEW" ? changes(before, receipt.plan, cityNameFor) : "";
-    draft.recommendation = [summary.text, recommendation, difference].filter(Boolean).join("\n");
+    const proof = draft.previewProof ?? recommendation;
+    draft.recommendation = [summary.text, proof, difference].filter(Boolean).join("\n");
     const accepted = acceptAiPlan({ turn, receipt, authorization, request, draft });
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
-      aiPreview = { ...draftFromRailRequest(draft, request), previewGeometry: accepted.candidate.geometry, previewPlan: receipt.plan, previewSegments: segmentIds, previewVersion: routeVersion };
+      aiPreview = { ...draftFromRailRequest(draft, request), previewProof: proof, previewCandidateId: result.candidateId, previewGeometry: accepted.candidate.geometry, previewPlan: receipt.plan, previewSegments: segmentIds, previewVersion: routeVersion };
       clearRoutePreview();
       routePreview = { candidate: accepted.candidate, geometry: accepted.candidate.geometry,
         nodes: railNodes(aiPreview), referenceDate: aiPreview.referenceDate };
@@ -1447,7 +1458,10 @@ function settleAiRailResult(turn, draft, result) {
   }
   const needsInput = action === "ASK";
   if (!needsInput && action !== "EXPLAIN" && action !== "END") throw invalidRailReceipt();
-  const details = formatAiRailResult({ receipt, reason, needsInput, natural: naturalDates(), conditions: draft.dispatch.primary }, cityNameFor);
+  const details = reason === "duration_exceeded" && receipt?.plan
+    ? travelSummary(draft, receipt.plan).error
+    : formatAiRailResult({ receipt, reason, needsInput, natural: naturalDates(), conditions: draft.dispatch.primary }, cityNameFor);
+  if (!details) throw invalidRailReceipt();
   const message = trips.size > 1 ? `第 ${targetTrip} 趟\n${details}` : details;
   if (needsInput) {
     addAiMessage("assistant", message);
@@ -1506,7 +1520,7 @@ async function runAi(message, acceptedDraft, forced) {
           return { number, origin: describeAiNode(draft?.origin ?? route?.[0]),
             destination: describeAiNode(draft?.destination ?? route?.at(-1)) };
         }),
-        lastStop: known.lastStop, travel: known.travel, firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
+        hasPreview: Boolean(aiPreview && aiPreview.previewVersion === routeVersion), lastStop: known.lastStop, travel: known.travel, firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
         operation: task.operation, boundary: task.boundary,
         continueWhen: task.continueWhen, alternatives: task.alternatives,
         origin: describeAiNode(known.origin), destination: describeAiNode(known.destination),

@@ -90,7 +90,7 @@ public class CityPlanner {
     }
 
     DetailedPlan planForTool(Request request, boolean recommend, Runnable checkActive) {
-        return plan(request, true, recommend, false, checkActive);
+        return plan(request, true, false, recommend, checkActive);
     }
 
     private DetailedPlan plan(Request request, boolean diagnoseConnection, boolean recommend, boolean compare,

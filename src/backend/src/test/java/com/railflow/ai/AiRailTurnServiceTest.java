@@ -75,6 +75,10 @@ class AiRailTurnServiceTest {
 
     @BeforeEach
     void setup() {
+        setupRail(false);
+    }
+
+    private void setupRail(boolean overnight) {
         var dataset = new DatasetRow();
         dataset.id = 1;
         dataset.versionName = VERSION;
@@ -94,7 +98,13 @@ class AiRailTurnServiceTest {
         day.serviceDate = SERVICE_DAY;
         var timetable = mock(TimetableMapper.class);
         when(timetable.findServiceDays(1)).thenReturn(List.of(day));
-        when(timetable.findStops(1)).thenReturn(List.of(stop("VNP", 1, "06:08"), stop("NKH", 10, "10:42")));
+        var arrival = stop("NKH", 10, "10:42");
+        if (overnight) {
+            arrival.arrivalSeconds += 86400;
+            arrival.departureSeconds += 86400;
+            arrival.arrivalTime = arrival.departureTime = "34:42:00";
+        }
+        when(timetable.findStops(1)).thenReturn(List.of(stop("VNP", 1, "06:08"), arrival));
         when(geometry.segment(VERSION, TRIP, SERVICE_DAY.toString(), "VNP", "NKH", "1", "10")).thenReturn(shape());
         var datasets = new DatasetResolver(datasetMapper, timetable);
         var planner = new CityPlanner(datasets, catalog, new RailTimetable(timetable));
@@ -118,6 +128,20 @@ class AiRailTurnServiceTest {
         assertEquals(VERSION, result.receipt().datasetVersion());
         assertEquals(TRIP, result.receipt().plan().legs().get(0).trains().get(0).trip().tripId());
         assertNotNull(result.receipt().planVersion());
+    }
+
+    @Test
+    void overnightArrivalExceedsOneDayEvenWhenAuthorizedToApply() {
+        setupRail(true);
+        var scope = new AiRailTurnService.AuthorizedTurn(REQUEST_ID, 7, AiRailTools.Operation.MODIFY,
+                AiRailTools.Boundary.ITINERARY_CHANGE, new CityPlanner.Request(VERSION, DEPARTURE.toString(),
+                SERVICE_DAY.toString(), BigDecimal.valueOf(30), List.of(ORIGIN, DESTINATION)),
+                null, List.of(), 1, null, null, 1);
+        var budget = new AiRailTurnBudget(Clock.fixed(NOW, ZoneOffset.UTC), 5, NOW.plusSeconds(60), cancelled::get);
+        var result = service.execute(scope, () -> 7, budget, null);
+        assertEquals(AiRailDecision.Action.ASK, result.action());
+        assertEquals("duration_exceeded", result.reason());
+        assertNull(result.candidateId());
     }
 
     @Test
