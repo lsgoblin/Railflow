@@ -12,6 +12,7 @@ import { closeModal, el, ICONS, openModal } from "./ui.js";
 import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { createAiPlanApplication, matchesRailDispatch } from "./ai-plan-receipt.js";
+import { railNodes, travelSummary } from "./ai-travel.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 import { formatAiRailResult } from "./ai-rail-result.js";
 import { mountAccount } from "./auth.js?v=20261220-map";
@@ -1011,7 +1012,7 @@ function renderAiSummary() {
   const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const summary = $("#ai-summary");
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
-    `${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
+    `${node.suggested ? "建议" : ""}${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
   const labels = [trips.size > 1 && `第 ${targetTrip} 趟`, route, draft.departureDate && `出发 ${draft.departureDate}`,
     draft.minimumTransferMinutes && `最短换乘 ${draft.minimumTransferMinutes} 分钟`,
     draft.window?.earliest && `首班不早于 ${draft.window.earliest}`,
@@ -1279,7 +1280,7 @@ async function requestAiDraft(draft, turn, message, acknowledgment) {
   }
 
   if (acknowledgment) addAiMessage("assistant", acknowledgment);
-  const ordered = [draft.origin, ...draft.stops, draft.destination];
+  const ordered = railNodes(draft);
   const primary = planBody(ordered, draft.departureDate, draft.referenceDate, draft.minimumTransferMinutes);
   if (draft.window) primary.firstDepartureWindow = draft.window;
   draft.dispatch = { operation: draft.operation, boundary: draft.boundary, primary,
@@ -1291,15 +1292,16 @@ const cityNameFor = (id) => cities.get(id)?.name;
 const invalidRailReceipt = () => new AiTurnError("invalid_receipt", formatAiRailResult({ reason: "invalid_receipt" }, cityNameFor));
 
 function draftFromRailRequest(draft, request) {
-  const previous = [draft.origin, ...draft.stops, draft.destination];
+  const previous = railNodes(draft);
   const ordered = request.nodes.map(({ cityId, arrivalStopId, departureStopId, stayDays }, index) => {
     const city = cities.get(cityId);
     if (!city) throw invalidRailReceipt();
     return { id: previous[index]?.city.cityId === cityId ? previous[index].id : undefined,
-      city, arrivalStopId: arrivalStopId ?? undefined, departureStopId: departureStopId ?? undefined,
+      suggested: previous[index]?.suggested, city, arrivalStopId: arrivalStopId ?? undefined, departureStopId: departureStopId ?? undefined,
       stayDays: stayDays ?? undefined };
   });
   const { departureDate, referenceDate, minimumTransferMinutes } = request;
+  if (draft.travel?.roundTrip) ordered.pop();
   const destination = ordered.at(-1);
   const suggestion = draft.suggestion?.node?.city.cityId === destination.city.cityId ? draft.suggestion : undefined;
   return { ...draft, origin: ordered[0], stops: ordered.slice(1, -1), destination, suggestion,
@@ -1309,7 +1311,7 @@ function draftFromRailRequest(draft, request) {
 function applyAiDraft(candidate, { draft, request, receipt }) {
   const { planVersion } = candidate;
   const selected = draftFromRailRequest(draft, request);
-  const ordered = [selected.origin, ...selected.stops, selected.destination];
+  const ordered = railNodes(selected);
   const number = draft.targetTrip;
   const text = formatAiRailResult({ receipt, reason: "goal_reached", applied: true,
     recommendation: draft.recommendation }, cityNameFor);
@@ -1392,17 +1394,23 @@ function settleAiRailResult(turn, draft, result) {
     if (draft.previewSegments && JSON.stringify(segmentIds) !== JSON.stringify(draft.previewSegments)) {
       throw new AiTurnError("invalid_receipt", "这次核对的车次与原候选不同，请重新查询后再确认。");
     }
-    draft.recommendation = recommendation;
+    if (!receipt?.plan?.legs?.length) throw invalidRailReceipt();
+    const summary = travelSummary(draft, receipt.plan);
+    if (summary.error) {
+      addAiMessage("assistant", summary.error);
+      return () => turn.needsInput();
+    }
+    draft.recommendation = [summary.text, recommendation].filter(Boolean).join("\n");
     const accepted = acceptAiPlan({ turn, receipt, authorization, request, draft });
     if (accepted.status === "ignored") throw invalidRailReceipt();
     if (accepted.status === "preview") {
       aiPreview = { ...draftFromRailRequest(draft, request), previewSegments: segmentIds, previewVersion: routeVersion };
       clearRoutePreview();
       routePreview = { candidate: accepted.candidate, geometry: accepted.candidate.geometry,
-        nodes: [aiPreview.origin, ...aiPreview.stops, aiPreview.destination], referenceDate: aiPreview.referenceDate };
+        nodes: railNodes(aiPreview), referenceDate: aiPreview.referenceDate };
       renderRoute();
       map?.fit(mapPadding());
-      const text = formatAiRailResult({ receipt, reason, recommendation }, cityNameFor);
+      const text = formatAiRailResult({ receipt, reason, recommendation: draft.recommendation }, cityNameFor);
       const reply = addAiMessage("assistant", trips.size > 1 ? `第 ${targetTrip} 趟\n${text}` : text);
       reply.dataset.planVersion = accepted.candidate.planVersion;
     }

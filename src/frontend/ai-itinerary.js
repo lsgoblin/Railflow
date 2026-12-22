@@ -85,6 +85,8 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
       position: update.position ?? pending.position, relativeTo: update.position ? update.relativeTo : pending.relativeTo,
     } : update;
     const matches = draft.stops.filter((stop) => stop.city.cityId === key);
+    if (update.suggested && (!draft.travel.explore || matches.length || update.action !== "STOP" ||
+        [draft.origin, draft.destination].some(end => end?.city.cityId === key))) continue;
     if (!node || matches.length > 1 || ["UNCLEAR", "PASS", "TRANSFER"].includes(change.action)) {
       draft.pendingStops.push({ ...change, key, ambiguousPlace: !node || matches.length > 1 });
     } else if (change.action === "REMOVE") {
@@ -97,7 +99,7 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
         continue;
       }
       if (existing) draft.stops.splice(draft.stops.indexOf(existing), 1);
-      draft.stops.splice(index, 0, { ...existing, ...node, stayDays: change.stayDays ?? existing?.stayDays ?? 1 });
+      draft.stops.splice(index, 0, { ...existing, ...node, suggested: Boolean(update.suggested), stayDays: change.stayDays ?? existing?.stayDays ?? 1 });
     }
   }
 
@@ -126,6 +128,9 @@ export function questions(draft, coverageStart, coverageEnd) {
     else if (stop.action === "UNCLEAR") needs.push(`在${stop.place}是仅经过、换乘，还是下车停留？`);
     else if (stop.ambiguousPosition) needs.push(`请说明在行程中哪个节点之前或之后加停${stop.place}。`);
     else needs.push(`当前铁路规划无法指定在${stop.place}${stop.action === "PASS" ? "仅经过" : "换乘"}。可以改为下车停留，或跳过这个条件。`);
+  }
+  if (draft.travel?.explore && !draft.stops.length && !draft.pendingStops.length) {
+    needs.push("沿途想在哪座城市停留，或让我建议一站？");
   }
   if (!draft.departureDate) needs.push("计划哪天出发？");
   if (draft.referenceDate && (draft.referenceDate < coverageStart || draft.referenceDate > coverageEnd)) {
