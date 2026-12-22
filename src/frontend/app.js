@@ -987,10 +987,14 @@ function selectVisibleTrip(number) {
 function currentAiDraft(newItinerary = false, number = visibleTrip) {
   const trip = trips.get(number);
   const route = number === visibleTrip ? visibleRoute() : trip.route;
-  const ordered = newItinerary ? [] : route?.nodes ?? [];
+  const travel = newItinerary ? undefined : trip.travel;
+  const path = newItinerary ? [] : route?.nodes ?? [];
+  const ordered = travel?.roundTrip && path.length >= 3 && path[0].city.cityId === path.at(-1).city.cityId
+    ? path.slice(0, -1) : path;
   const chosenDate = !newItinerary && (route?.departureEdited || ordered.length > 1) ? route.departureDate : null;
   const destination = ordered.length > 1 ? ordered.at(-1) : null;
   return {
+    travel, lastStop: newItinerary ? undefined : trip.lastStop,
     origin: ordered[0], destination, stops: ordered.slice(1, -1), targetTrip: number,
     pendingStops: [], unresolved: {},
     departureDate: chosenDate, referenceDate: naturalDates() ? chosenDate : route?.referenceDate ?? context?.defaultReferenceServiceDate,
@@ -1017,6 +1021,7 @@ function renderAiSummary() {
     draft.minimumTransferMinutes && `最短换乘 ${draft.minimumTransferMinutes} 分钟`,
     draft.window?.earliest && `首班不早于 ${draft.window.earliest}`,
     draft.window?.latest && `首班不晚于 ${draft.window.latest}`,
+    draft.travel?.lastPreference && `末段偏好 ${draft.travel.lastPreference}`,
     draft.travel?.totalDays && `共 ${draft.travel.totalDays} 天（含交通）`,
     draft.preference && `偏好 ${draft.preference}`,
     draft.suggestion?.node && `建议目的城市 ${draft.suggestion.node.city.name}`].filter(Boolean);
@@ -1284,7 +1289,9 @@ async function requestAiDraft(draft, turn, message, acknowledgment) {
   const primary = planBody(ordered, draft.departureDate, draft.referenceDate, draft.minimumTransferMinutes);
   if (draft.window) primary.firstDepartureWindow = draft.window;
   draft.dispatch = { operation: draft.operation, boundary: draft.boundary, primary,
-    continueWhen: draft.continueWhen, alternatives, targetTrip: draft.targetTrip, preference: draft.preference };
+    continueWhen: draft.continueWhen, alternatives, targetTrip: draft.targetTrip,
+    preference: [draft.travel?.lastPreference && `仅最后一段：${draft.travel.lastPreference}`, draft.preference]
+      .filter(Boolean).join("；").slice(0, 120) || undefined };
   return requestAiRailTurn(api, turn, draft.dispatch);
 }
 
@@ -1322,7 +1329,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   clearRoutePreview();
   planRequest = undefined;
   nodes.splice(0, nodes.length, ...ordered.map((node) => node.id ? node : { ...node, id: nextNodeId++ }));
-  Object.assign(trip, { preference: selected.tripPreference, transfer: selected.tripTransfer,
+  Object.assign(trip, { travel: selected.travel, lastStop: selected.lastStop, preference: selected.tripPreference, transfer: selected.tripTransfer,
     window: selected.window });
   appliedSuggestion = selected.suggestion && { ...selected.suggestion, node: nodes.at(-1) };
   aiDraft = undefined;
@@ -1482,11 +1489,11 @@ async function runAi(message, acceptedDraft, forced) {
           return { number, origin: describeAiNode(draft?.origin ?? route?.[0]),
             destination: describeAiNode(draft?.destination ?? route?.at(-1)) };
         }),
-        travel: known.travel, firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
+        lastStop: known.lastStop, travel: known.travel, firstDepartureWindow: known.window, sessionTransfer, sessionPreference,
         operation: task.operation, boundary: task.boundary,
         continueWhen: task.continueWhen, alternatives: task.alternatives,
         origin: describeAiNode(known.origin), destination: describeAiNode(known.destination),
-        stops: known.stops.map((node) => ({ place: describeAiNode(node), stayDays: node.stayDays ?? 1 })),
+        stops: known.stops.map((node) => ({ place: describeAiNode(node), suggested: node.suggested, stayDays: node.stayDays ?? 1 })),
         departureDate: known.departureDate, referenceDate: known.referenceDate,
         minimumTransferMinutes: known.minimumTransferMinutes, preference: known.preference,
         pendingStops: known.pendingStops.map(({ place, action, stayDays, position, relativeTo }) =>

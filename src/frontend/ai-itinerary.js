@@ -91,6 +91,7 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
       draft.pendingStops.push({ ...change, key, ambiguousPlace: !node || matches.length > 1 });
     } else if (change.action === "REMOVE") {
       draft.stops = draft.stops.filter((stop) => stop.city.cityId !== key);
+      if (draft.lastStop && resolvePlace(draft.lastStop)?.city.cityId === key) delete draft.lastStop;
     } else {
       const existing = matches[0];
       const index = stopInsertionIndex(draft, change, existing, resolvePlace);
@@ -98,6 +99,7 @@ export function mergeIntent(current, intent, resolvePlace, natural = true) {
         draft.pendingStops.push({ ...change, key, ambiguousPosition: true });
         continue;
       }
+      if (!update.suggested) draft.lastStop = update.place;
       if (existing) draft.stops.splice(draft.stops.indexOf(existing), 1);
       draft.stops.splice(index, 0, { ...existing, ...node, suggested: Boolean(update.suggested), stayDays: change.stayDays ?? existing?.stayDays ?? 1 });
     }
