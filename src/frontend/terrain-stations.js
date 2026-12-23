@@ -92,9 +92,15 @@ export function stationLayer(stage, directory, signal, schedule) {
     const visible = [];
     for (const m of markers) {
       const station = m.station ?? directory.lookup(m.stopId);
-      const point = station && groundPoint(surface, worldX(station.longitude), worldY(station.latitude));
+      if (station && (m.surface !== surface || m.location !== station)) {
+        m.surface = surface;
+        m.location = station;
+        m.point = groundPoint(surface, worldX(station.longitude), worldY(station.latitude));
+      }
+      const point = station && m.point;
       const [x,y] = point ? project(point) : [NaN,NaN];
-      m.dot.hidden = !(x >= 0 && x <= w && y >= 0 && y <= h);
+      const hidden = !(x >= 0 && x <= w && y >= 0 && y <= h);
+      if (m.dot.hidden !== hidden) m.dot.hidden = hidden;
       if (m.dot.hidden) continue;
       m.dot.style.visibility = "visible";
       m.dot.style.transform = "translate(" + x + "px," + y + "px)";
@@ -108,7 +114,7 @@ export function stationLayer(stage, directory, signal, schedule) {
       const candidates = w < h ? [...sides, above, below] : [above, below, ...sides];
       const placement = candidates.find(([l,t]) => l >= 4 && l+m.width <= w-4 && t >= 4 && t+30 < h &&
         !occupied.some(b => l < b.right+3 && l+m.width > b.left-3 && t < b.bottom+3 && t+30 > b.top-3));
-      m.label.hidden = !placement;
+      if (m.label.hidden !== !placement) m.label.hidden = !placement;
       if (!placement) continue;
       const [left, top] = placement;
       const right = left + m.width;

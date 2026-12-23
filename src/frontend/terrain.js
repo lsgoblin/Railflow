@@ -141,17 +141,32 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     stations.draw(current.surface, project, w, h);
     if (globalThis.terrainTrace) performance.measure('labels', {start: labelsStart});
     for (const path of paths) {
-      const d = path.points.map((point, i) => {
-        const [u, v] = project(point);
-        return (i ? "L" : "M") + u.toFixed(2) + " " + v.toFixed(2);
-      }).join("");
+      let d = "", previous, connected = false;
+      for (const point of path.points) {
+        const [u,v] = project(point);
+        if (previous) {
+          const [x,y] = previous;
+          if ((u < -8 && x < -8) || (u > w+8 && x > w+8) ||
+              (v < -8 && y < -8) || (v > h+8 && y > h+8)) {
+            connected = false;
+          } else {
+            if (!connected) d += "M" + x.toFixed(2) + " " + y.toFixed(2);
+            d += "L" + u.toFixed(2) + " " + v.toFixed(2);
+            connected = true;
+          }
+        }
+        previous = [u,v];
+      }
+      if (path.d === d) continue;
+      path.d = d;
       for (const stroke of path.strokes) stroke.setAttribute("d", d);
     }
   }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(paint);
   }
-  async function load() {
+  async function load(target = camera, reusePaths = false) {
+    const started = performance.now();
     const controller = new AbortController();
     pending = controller;
     const bounds = viewport(camera, stage, angles());
@@ -160,12 +175,12 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       // 旋转时保持视口四角在同一块地形内，给下一次加载留出路程。
       const size = Math.hypot(stage.clientWidth, stage.clientHeight / angles()[2]) / camera.px + (tour ? 64 : 48);
       Object.assign(bounds, { width: size, height: size,
-        x: clamp(camera.x - size / 2, 0, east - size),
-        y: clamp(camera.y - size / 2, 0, south - size) });
+        x: clamp(target.x - size / 2, 0, east - size),
+        y: clamp(target.y - size / 2, 0, south - size) });
     }
     const { lines, missing } = routes();
     try {
-      const surface = await source(bounds, controller.signal, near && { x: camera.x, y: camera.y });
+      const surface = await source(bounds, controller.signal, near && { x: target.x, y: target.y });
       if (controller.signal.aborted) return;
       // 高海拔近景围绕镜头中心的地面旋转，避免整个山体被抬出屏幕。
       const { heights, bounds: loaded } = surface;
@@ -179,19 +194,28 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       renderer.update(surface);
       if (globalThis.terrainTrace) performance.measure('upload', {start: uploadStart});
       current = { px: camera.px, tilt: camera.tilt, lines, missing, surface, patch: !!surface.patch };
-      if (tour) tour.loading = false;
+      if (tour) {
+        tour.loading = false;
+        tour.delay = Math.min(.45, (performance.now()-started)/1000);
+      }
+      const previous = paths;
       const drapeStart = performance.now();
       paths = drape(lines, surface).paths;
       if (globalThis.terrainTrace) performance.measure('drape', {start: drapeStart});
-      svg.replaceChildren();
-      const flow = document.createElementNS(svg.namespaceURI, "g");
-      for (const path of paths) {
-        const group = document.createElementNS(svg.namespaceURI, "g");
-        svg.append(group);
-        appendRoute(group, flow, { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, path.role);
-        path.strokes = [...group.children, flow.lastElementChild];
+      if (reusePaths && paths.length === previous.length &&
+          paths.every((path,i) => path.role === previous[i].role)) {
+        paths.forEach((path,i) => { path.strokes = previous[i].strokes; });
+      } else {
+        svg.replaceChildren();
+        const flow = document.createElementNS(svg.namespaceURI, "g");
+        for (const path of paths) {
+          const group = document.createElementNS(svg.namespaceURI, "g");
+          svg.append(group);
+          appendRoute(group, flow, { fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }, path.role);
+          path.strokes = [...group.children, flow.lastElementChild];
+        }
+        svg.append(flow);
       }
-      svg.append(flow);
       dialog.querySelector("#terrain-controls").hidden = false;
       const notes = ["全国地形"];
       if (surface.density === 900) notes.push("高清近景");
@@ -280,16 +304,27 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     if (cut || (!tour.loading && Math.hypot(camera.x - tour.x, camera.y - tour.y) > (current?.patch ? 2.5 : 10))) {
       pending?.abort();
       clearTimeout(timer);
-      Object.assign(tour, { x: camera.x, y: camera.y, loading: true });
+      // 沿当前乘车区间前瞻，不跨越换乘或轨迹缺口。
+      const segment = segments[tour.index];
+      const lead = cut ? 0 : Math.min(2, 5 * Number(speed.value) * (tour.delay ?? .15));
+      const target = segment.pose(Math.min(segment.length, tour.distance + lead));
+      Object.assign(tour, { x: target.x, y: target.y, loading: true, cut });
       if (cut) {
         cancelAnimationFrame(frame);
         frame = 0;
         tour.last = null;
         progress.textContent = "第 " + (tour.index + 1) + " / " + segments.length + " 段";
       }
-      load();
+      load(target, !cut);
     }
     if (!cut) schedule();
+  }
+  function cancelAhead() {
+    if (tour?.loading && !tour.cut) {
+      pending.abort();
+      tour.loading = false;
+      tour.x = Infinity;
+    }
   }
   function tick(now) {
     if (!tour || tour.paused) return;
@@ -324,12 +359,14 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       follow(true);
     } else {
       tour.paused = !tour.paused;
+      if (tour.paused) cancelAhead();
       tour.last = null;
       cancelAnimationFrame(animation);
     }
     play.textContent = tour.paused ? "继续" : "暂停";
     if (!tour.paused) animation = requestAnimationFrame(tick);
   });
+  on(speed, "change", cancelAhead);
   on(end, "click", () => {
     stop();
     move();
