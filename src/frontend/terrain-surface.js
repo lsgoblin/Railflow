@@ -99,7 +99,8 @@ export function createRenderer(gl) {
     uniform vec2 center, scale;
     uniform vec4 bounds;
     uniform vec4 rotation;
-    layout(location=0) in float height;
+    layout(location=0) in float elevation;
+    uniform float reference;
     out vec2 uv;
     void main() {
       vec2 grid = vec2(gl_VertexID % 450, gl_VertexID / 450);
@@ -107,6 +108,7 @@ export function createRenderer(gl) {
       vec2 p = uv * bounds.zw + (bounds.xy - center);
       float x = dot(p, rotation.xy);
       float y = dot(p, vec2(-rotation.y, rotation.x));
+      float height = elevation - reference;
       float depth = y * rotation.w + height * rotation.z;
       gl_Position = vec4(vec2(x, height * rotation.w - y * rotation.z) * scale, -depth / 10000., 1.);
     }`);
@@ -160,10 +162,15 @@ export function createRenderer(gl) {
   const center = uniform("center"), rotation = uniform("rotation"), scale = uniform("scale");
   const boundsLocation = uniform("bounds");
   const detailLocation = uniform("detailed");
+  const reference = uniform("reference");
   const hole = uniform("hole");
   function update(surface) {
     active = surface;
-    transfer(wide, surface);
+    gl.uniform1f(reference, surface.reference ?? 0);
+    if (wide.source !== surface.texture) {
+      transfer(wide, surface);
+      wide.source = surface.texture;
+    }
     if (surface.patch) transfer(close ??= layer(), surface.patch);
   }
   function transfer(target, { heights, texture }) {
@@ -171,6 +178,10 @@ export function createRenderer(gl) {
     gl.bindTexture(gl.TEXTURE_2D, target.texture);
     gl.bufferData(gl.ARRAY_BUFFER, heights, gl.DYNAMIC_DRAW);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, texture);
+    if (globalThis.terrainTrace) performance.measure("uploadBytes", {
+      start: 0, duration: heights.byteLength + texture.width * texture.height * 3
+    });
+    texture.close?.();
     gl.generateMipmap(gl.TEXTURE_2D);
     if (gl.getError() !== gl.NO_ERROR) throw Error("地形上传失败");
   }

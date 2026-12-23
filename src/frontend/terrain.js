@@ -53,6 +53,57 @@ function viewport(camera, stage, [c, s, ct]) {
   };
 }
 
+// 一次只发布一个相机请求。仅确认主线程已收到的远景版本。
+function cameraSource(base, lifetime) {
+  if (!globalThis.OffscreenCanvas || !globalThis.Worker) return terrainSource(base);
+  let worker;
+  try {
+    worker = new Worker(new URL("./terrain-worker.js", import.meta.url), { type: "module" });
+  } catch {
+    return terrainSource(base);
+  }
+  let id = 0, known, wide, fallback;
+  lifetime.addEventListener("abort", () => worker.terminate());
+  return (bounds, signal, focus) => {
+    if (fallback) return fallback(bounds, signal, focus);
+    return new Promise((resolve, reject) => {
+      const token = ++id;
+      function cancel() {
+        worker.postMessage({ cancel: true });
+        reject(signal.reason);
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      worker.onerror = () => {
+        worker.terminate();
+        fallback = terrainSource(base);
+        signal.removeEventListener("abort", cancel);
+        if (!signal.aborted) resolve(fallback(bounds, signal, focus));
+      };
+      worker.onmessage = ({ data }) => {
+        if (signal.aborted || token !== data.id) {
+          data.surface?.texture?.close();
+          data.surface?.patch?.texture.close();
+          return;
+        }
+        signal.removeEventListener("abort", cancel);
+        if (data.error) return reject(Error(data.error));
+        if (globalThis.terrainTrace) {
+          for (const [name,duration] of data.metrics) performance.measure(name, {start:0,duration});
+          performance.measure("transfer", {start: Math.max(0,data.sent-performance.timeOrigin)});
+        }
+        const surface = data.surface;
+        if (known !== data.revision) {
+          known = data.revision;
+          wide = { texture: surface.texture, heights: surface.heights };
+        }
+        resolve({ ...surface, ...wide });
+      };
+      worker.postMessage({ id: token, known, base: new URL(base, document.baseURI).href,
+        bounds, focus, trace: !!globalThis.terrainTrace });
+    });
+  };
+}
+
 function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, directory) {
   const stage = gl.canvas.parentNode;
   const status = dialog.querySelector('[role="status"]');
@@ -70,18 +121,25 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     frame = 0;
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h || !current) return;
+    // 大幅跳转时保留上一帧，直到目的地的地形和轨迹一起到达。
+    const b = current.surface.bounds;
+    if (camera.x < b.x || camera.x > b.x+b.width || camera.y < b.y || camera.y > b.y+b.height) return;
     const ratio = Math.min(devicePixelRatio, 2);
     if (gl.canvas.width !== Math.round(w * ratio)) gl.canvas.width = Math.round(w * ratio);
     if (gl.canvas.height !== Math.round(h * ratio)) gl.canvas.height = Math.round(h * ratio);
     const [c, s, ct, st] = angles();
     const px = camera.px;
+    const drawStart = performance.now();
     renderer.draw(camera, [c, s, ct, st], 2 * px / w, 2 * px / h);
+    if (globalThis.terrainTrace) performance.measure('draw', {start: drawStart});
     function project([x, y, z]) {
       x -= camera.x;
       y -= camera.y;
-      return [w / 2 + px * (x * c + y * s), h / 2 + px * ((y * c - x * s) * ct - z * st)];
+      return [w / 2 + px * (x * c + y * s), h / 2 + px * ((y * c - x * s) * ct - (z - current.surface.reference) * st)];
     }
+    const labelsStart = performance.now();
     stations.draw(current.surface, project, w, h);
+    if (globalThis.terrainTrace) performance.measure('labels', {start: labelsStart});
     for (const path of paths) {
       const d = path.points.map((point, i) => {
         const [u, v] = project(point);
@@ -115,14 +173,16 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       const col = Math.round((camera.x - loaded.x) / loaded.width * (side-1));
       const row = Math.round((camera.y - loaded.y) / loaded.height * (side-1));
       const reference = heights[row*side + col] * clamp((camera.px - 2) / 12, 0, 1);
-      if (reference) {
-        for (let k = 0; k < heights.length; k++) heights[k] -= reference;
-      }
-      if (surface.patch) alignPatch(surface, reference);
+      surface.reference = reference || 0;
+      if (surface.patch) alignPatch(surface, 0);
+      const uploadStart = performance.now();
       renderer.update(surface);
-      current = { lines, missing, surface, patch: !!surface.patch };
+      if (globalThis.terrainTrace) performance.measure('upload', {start: uploadStart});
+      current = { px: camera.px, tilt: camera.tilt, lines, missing, surface, patch: !!surface.patch };
       if (tour) tour.loading = false;
+      const drapeStart = performance.now();
       paths = drape(lines, surface).paths;
+      if (globalThis.terrainTrace) performance.measure('drape', {start: drapeStart});
       svg.replaceChildren();
       const flow = document.createElementNS(svg.namespaceURI, "g");
       for (const path of paths) {
@@ -167,7 +227,10 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     pending?.abort();
     clearTimeout(timer);
     schedule();
-    timer = setTimeout(load, 160);
+    const p = current?.surface.patch?.bounds;
+    if (!tour && p && camera.px === current.px && camera.tilt === current.tilt &&
+        camera.x === p.x + 5 && camera.y === p.y + 5) return;
+    timer = setTimeout(load, 80);
   }
   function reset() {
     stop();
@@ -185,7 +248,8 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     }
     pending?.abort();
     clearTimeout(timer);
-    schedule();
+    cancelAnimationFrame(frame);
+    frame = 0;
     load();
   }
   function zoom(factor) {
@@ -384,7 +448,7 @@ export function mountTerrain(routes, base, enableNative = false, directory) {
       signal.addEventListener("abort", () => gl.getExtension("WEBGL_lose_context")?.loseContext());
       canvas.addEventListener("webglcontextlost", () => fail("地形渲染中断"), { signal });
       stage.append(canvas);
-      refresh = mountCamera(dialog, gl, terrainSource(base), routes, signal, fail, enableNative, directory);
+      refresh = mountCamera(dialog, gl, cameraSource(base, signal), routes, signal, fail, enableNative, directory);
     } catch {
       fail("当前设备无法绘制地形");
     }

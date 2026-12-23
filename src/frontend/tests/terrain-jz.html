@@ -17,6 +17,7 @@ try {
   const trip = await (await fetch("/api/rail/trips/24000D112706/geometry?datasetVersion=gtfs-20261116-085531&referenceServiceDate=2026-11-16&fromStopId=CPP&toStopId=OKP&boardSequence=2&alightSequence=3")).json();
   if (trip.points.length !== 226) throw Error("轨迹变更");
   if (q.has("missing")) {
+    window.Worker = undefined; // 让本页的 fetch 故障注入覆盖取片请求
     const original = window.fetch;
     window.fetch = (url, options) => String(url).includes("native-")
       ? Promise.resolve(new Response("", {status:503})) : original(url, options);

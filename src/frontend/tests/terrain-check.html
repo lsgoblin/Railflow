@@ -83,6 +83,9 @@ async function run() {
   const monitored = win.fetch;
   const message = () => ui("#terrain [role=status]").textContent;
   const ready = () => wait(() => !ui("#terrain-controls").hidden || !ui("#terrain-retry").hidden, "加载");
+  // Window.fetch 只能拦截主线程。故障注入后恢复真实 Worker。
+  const Worker = win.Worker;
+  win.Worker = undefined;
   stall = true;
   open.click();
   close.click();
@@ -92,6 +95,7 @@ async function run() {
   await ready();
   check(message().includes("加载失败"), message());
   fail = false;
+  win.Worker = Worker;
   ui("#terrain-retry").click();
   await ready();
   check(ui("#terrain-play").disabled && !ui("#terrain fieldset"), "空方案和底栏");

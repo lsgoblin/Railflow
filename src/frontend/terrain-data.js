@@ -11,8 +11,10 @@ const colors = new Map([
   [90, 0x86b9a7], [95, 0x5c9274], [100, 0xbab49d],
 ]);
 
+const palette = Uint32Array.from({ length: 256 }, (_, n) => colors.get(n) ?? 0xece6d8);
+
 async function read(base, file, signal) {
-  const url = new URL(file, new URL(base, document.baseURI));
+  const url = new URL(file, new URL(base, globalThis.document?.baseURI ?? location.href));
   const response = await fetch(url, { signal, mode: "same-origin", cache: file.endsWith("native.json") ? "no-cache" : "default" });
   if (!response.ok) throw Error(file);
   return response;
@@ -26,7 +28,7 @@ async function guanting(base, signal) {
   ]);
   if (bytes.byteLength !== 405000 || !Array.isArray(roads)) throw Error("样区格式错误");
   const bitmap = await createImageBitmap(image);
-  const texture = document.createElement("canvas");
+  const texture = globalThis.document ? document.createElement("canvas") : new OffscreenCanvas(1,1);
   texture.width = texture.height = 2000;
   const ctx = texture.getContext("2d");
   try {
@@ -53,10 +55,16 @@ async function guanting(base, signal) {
 }
 
 async function unpack(base, name, count, signal) {
+  const unpackStart = performance.now();
   const file = await read(base, "national/" + name + ".bin", signal);
+  const streamStart = performance.now();
   const stream = file.body.pipeThrough(new DecompressionStream("gzip"));
   const data = new Uint8Array(await new Response(stream).arrayBuffer());
   if (data.length !== count) throw Error(name);
+  if (globalThis.terrainTrace) {
+    performance.measure("fetch", {start: unpackStart, end: streamStart});
+    performance.measure("unpack", {start: streamStart});
+  }
   return data;
 }
 
@@ -79,6 +87,16 @@ function nearElevations(bounds, tiles, elevations, native = false) {
     const left = Math.floor(u), right = Math.min(66*columns-1, left+1);
     return meters(left,y,width)*(1-(u-left)) + meters(right,y,width)*(u-left);
   }
+  const rows = [new Float64Array(pixels), new Float64Array(pixels)];
+  const indices = [-1,-1];
+  function row(y) {
+    const n = y % 2;
+    if (indices[n] !== y) {
+      for (let i = 0; i < pixels; i++) rows[n][i] = horizontal(cols[i],y);
+      indices[n] = y;
+    }
+    return rows[n];
+  }
   const cols = new Float64Array(pixels);
   for (let i = 0; i < pixels; i++) {
     cols[i] = (bounds.x + i * bounds.width / (pixels-1)) / 85;
@@ -88,8 +106,9 @@ function nearElevations(bounds, tiles, elevations, native = false) {
     const v = Math.max(0, Math.min(51*rate-1, y*rate-.5));
     const y0 = Math.floor(v), y1 = Math.min(51*rate-1, y0+1), fy = v-y0;
 
+    const a = row(y0), b = row(y1);
     for (let i = 0; i < pixels; i++) {
-      const north = horizontal(cols[i],y0), south = horizontal(cols[i],y1);
+      const north = a[i], south = b[i];
       const k = j*pixels+i;
       elevations[k] = north*(1-fy) + south*fy;
     }
@@ -121,8 +140,8 @@ function nearColors(bounds, tiles, elevations, rgba, native = false) {
       const { lo: left, hi: right, fraction: fx } = columns[i];
       const nw = cover(left, top), ne = cover(right, top);
       const sw = cover(left, bottom), se = cover(right, bottom);
-      const a = colors.get(nw) ?? 0xece6d8, b = colors.get(ne) ?? 0xece6d8;
-      const c = colors.get(sw) ?? 0xece6d8, d = colors.get(se) ?? 0xece6d8;
+      const a = palette[nw], b = palette[ne];
+      const c = palette[sw], d = palette[se];
       const k = j * pixels + i;
       const water = (nw === 80 && ne === 80 && sw === 80 && se === 80);
       const shade = water ? 1 : reliefLight(elevations, k, bounds.width, bounds.height);
@@ -190,10 +209,11 @@ function baseRaster(bounds, density, tiles, local, elevations, rgba) {
   }
 }
 
-function raster(bounds, density, tiles, local) {
+function raster(bounds, density, tiles, local, elevations) {
   const { x, y, width, height } = bounds;
-  const elevations = new Float32Array(pixels * pixels);
-  const texture = document.createElement("canvas");
+  const rasterStart = performance.now();
+
+  const texture = globalThis.document ? document.createElement("canvas") : new OffscreenCanvas(1,1);
   texture.width = texture.height = pixels;
   const ctx = texture.getContext("2d");
   const image = ctx.createImageData(pixels, pixels);
@@ -216,11 +236,50 @@ function raster(bounds, density, tiles, local) {
       heights[j * mesh + i] = elevations[row * pixels + col] * .005;
     }
   }
+  if (globalThis.terrainTrace) performance.measure('raster', {start: rasterStart});
   return { bounds, heights, texture, density, detail: Boolean(local) };
 }
 
 export function terrainSource(base) {
-  const cache = new Map();
+  const elevations = new Float32Array(pixels * pixels);
+  const cache = new Map(), loading = new Map();
+  const queue = [];
+  let busy = 0;
+  function pump() {
+    while (busy < 4 && queue.length) {
+      const job = queue.shift();
+      if (!job.users.size) continue;
+      busy++;
+      unpack(base, job.file, job.count, job.controller.signal)
+        .then(job.resolve, job.reject).finally(() => {
+          busy--;
+          if (loading.get(job.file) === job) loading.delete(job.file);
+          pump();
+        });
+    }
+  }
+  function acquire(file, count, signal) {
+    signal.throwIfAborted();
+    let job = loading.get(file);
+    if (!job) {
+      job = { file, count, users: new Set(), controller: new AbortController() };
+      job.result = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
+      queue.push(job);
+      loading.set(file, job);
+    }
+    job.users.add(signal);
+    function release() {
+      job.users.delete(signal);
+      if (!job.users.size && loading.get(file) === job) {
+        loading.delete(file);
+        job.controller.abort();
+        job.reject(signal.reason);
+      }
+    }
+    signal.addEventListener("abort", release, { once: true });
+    pump();
+    return job.result.finally(() => signal.removeEventListener("abort", release));
+  }
   let manifestTime = -Infinity;
   let wide, manifest, detail, localUnavailable = false;
   return async (bounds, signal, focus) => {
@@ -230,7 +289,8 @@ export function terrainSource(base) {
     const tiles = new Map();
     const jobs = [];
     async function add(key, file, count) {
-      const data = cache.get(file) ?? await unpack(base, file, count, signal);
+      if (globalThis.terrainTrace) performance.measure(cache.has(file) ? "hit" : "miss", {start:0,duration:0});
+      const data = cache.get(file) ?? await acquire(file, count, signal);
       signal.throwIfAborted();
       cache.delete(file);
       cache.set(file, data);
@@ -241,10 +301,11 @@ export function terrainSource(base) {
         total -= cache.get(oldest).byteLength;
         cache.delete(oldest);
       }
+      if (globalThis.terrainTrace) performance.measure("cacheBytes", {start: 0, duration: total});
       tiles.set(key, data);
     }
     let fallback = false;
-    const reuse = focus && wide && wide.bounds.width === width && wide.bounds.height === height
+    const reuse = focus && wide && !wide.fallback && !wide.localUnavailable && wide.bounds.width === width && wide.bounds.height === height
       && Math.hypot(x-wide.bounds.x, y-wide.bounds.y) < 10;
     if (!reuse) {
       if (density === 900) {
@@ -288,7 +349,7 @@ export function terrainSource(base) {
       }
       await Promise.all(jobs);
       signal.throwIfAborted();
-      wide = { ...raster(bounds, density, tiles, near && detail), fallback, localUnavailable: near && localUnavailable };
+      wide = { ...raster(bounds, density, tiles, near && detail, elevations), fallback, localUnavailable: near && localUnavailable };
     }
     const surface = { ...wide, heights: wide.heights.slice() };
     if (!focus || focus.x < 5.04 || focus.x > east-5.04
@@ -310,7 +371,7 @@ export function terrainSource(base) {
       }
       tiles.clear();
       await Promise.all(requests.map(args => add(...args)));
-      surface.patch = raster(patch, 3600, tiles, null);
+      surface.patch = raster(patch, 3600, tiles, null, elevations);
       const ctx = surface.patch.texture.getContext("2d");
       ctx.globalCompositeOperation = "destination-in";
       for (const vertical of [true,false]) {
