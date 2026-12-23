@@ -179,7 +179,7 @@ export function createRenderer(gl) {
     gl.bufferData(gl.ARRAY_BUFFER, heights, gl.DYNAMIC_DRAW);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, texture);
     if (globalThis.terrainTrace) performance.measure("uploadBytes", {
-      start: 0, duration: heights.byteLength + texture.width * texture.height * 3
+      start: 0, duration: 0, detail: heights.byteLength + texture.width * texture.height * 3
     });
     texture.close?.();
     gl.generateMipmap(gl.TEXTURE_2D);

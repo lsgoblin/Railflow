@@ -88,7 +88,7 @@ function cameraSource(base, lifetime) {
         signal.removeEventListener("abort", cancel);
         if (data.error) return reject(Error(data.error));
         if (globalThis.terrainTrace) {
-          for (const [name,duration] of data.metrics) performance.measure(name, {start:0,duration});
+          for (const [name,duration,detail] of data.metrics) performance.measure(name, {start:0,duration,detail});
           performance.measure("transfer", {start: Math.max(0,data.sent-performance.timeOrigin)});
         }
         const surface = data.surface;
@@ -327,7 +327,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     }
   }
   function tick(now) {
-    if (!tour || tour.paused) return;
+    if (!tour || tour.paused || document.hidden) return;
     if (tour.last !== null || !tour.loading) {
       const dt = (now - (tour.last ?? now)) / 1000;
       tour.last = now;
@@ -349,7 +349,11 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     animation = requestAnimationFrame(tick);
   }
   on(document, "visibilitychange", () => {
-    if (tour) tour.last = null;
+    if (!tour) return;
+    tour.last = null;
+    cancelAnimationFrame(animation);
+    if (document.hidden) cancelAhead();
+    else if (!tour.paused) animation = requestAnimationFrame(tick);
   });
   on(play, "click", () => {
     if (!tour) {
@@ -418,6 +422,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     if (width === stage.clientWidth && height === stage.clientHeight) return;
     width = stage.clientWidth;
     height = stage.clientHeight;
+    if (!width || !height) return;
     if (tour) follow(true);
     else reset();
   });

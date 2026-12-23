@@ -119,6 +119,9 @@ async function run() {
       for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true }));
     }
     win.fetch = (url, options) => {
+      if (String(url).includes("/api/ai/attraction-turn")) return Promise.resolve(Response.json({
+        error: { code: "AI_LOCAL_ONLY", message: "测试普通搜索回退" }
+      }, {status:403}));
       if (String(url).includes("/api/places/attractions")) return Promise.resolve(Response.json({
         source: "AMAP", coordinateSystem: "GCJ-02", city: "南宁市",
         items: [{ name: "测试公园", poiId: "park", city: "南宁市", longitude: 108.3, latitude: 22.8, address: "测试路" }]

@@ -10,6 +10,7 @@
 <script type="module">
 import { mountTerrain } from "../terrain.js?v=free50";
 const q = new URLSearchParams(location.search);
+if (q.has("perf")) await import("./terrain-performance.js");
 const report = document.querySelector("output");
 try {
   const doc = new DOMParser().parseFromString(await (await fetch("../index.html")).text(), "text/html");
@@ -22,7 +23,7 @@ try {
     window.fetch = (url, options) => String(url).includes("native-")
       ? Promise.resolve(new Response("", {status:503})) : original(url, options);
   }
-  const free = q.has("free");
+  const free = q.has("free") || q.has("perf") || q.has("life");
   const start = Number(q.get("start") ?? (free ? 160 : 0));
   const points = free ? trip.points : trip.points.slice(start);
   const initialFocus = free ? points[start] : null;
@@ -43,8 +44,19 @@ try {
   }
   let loaded = false;
   new MutationObserver(() => {
-    if (!document.querySelector("#terrain-retry").hidden) report.textContent = "FAIL " + status.textContent;
+    if (!q.has("life") && !document.querySelector("#terrain-retry").hidden) report.textContent = "FAIL " + status.textContent;
     if (document.querySelector("#terrain-controls").hidden) return;
+    if (q.has("life") || q.has("perf")) {
+      if (!loaded) {
+        loaded = true;
+        const test = q.has("life") ? import("./terrain-life.js").then(m => m.check()) : window.measureTerrain();
+        test.then(result => {
+          report.textContent = "PASS " + result;
+          console.info(report.textContent);
+        }).catch(error => { report.textContent = "FAIL " + error; });
+      }
+      return;
+    }
     if (free) {
       report.textContent = "PASS " + status.textContent;
       return;

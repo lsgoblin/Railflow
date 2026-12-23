@@ -28,7 +28,7 @@ self.onmessage = async ({ data }) => {
       transfer.push(surface.patch.texture, surface.patch.heights.buffer);
     }
     controller.signal.throwIfAborted();
-    const metrics = trace ? performance.getEntriesByType("measure").map(m => [m.name,m.duration]) : [];
+    const metrics = trace ? performance.getEntriesByType("measure").map(m => [m.name,m.duration,m.detail]) : [];
     performance.clearMeasures();
     self.postMessage({ id, revision, surface, metrics, sent: performance.timeOrigin + performance.now() }, transfer);
   } catch (error) {

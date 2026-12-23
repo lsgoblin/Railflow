@@ -301,7 +301,7 @@ export function terrainSource(base) {
         total -= cache.get(oldest).byteLength;
         cache.delete(oldest);
       }
-      if (globalThis.terrainTrace) performance.measure("cacheBytes", {start: 0, duration: total});
+      if (globalThis.terrainTrace) performance.measure("cacheBytes", {start: 0, duration: 0, detail: total});
       tiles.set(key, data);
     }
     let fallback = false;

@@ -109,3 +109,12 @@ java -Xmx768m -cp .local/cache/native TerrainNation build
 每个源文件只读取全分辨率块所在字节范围，校验 HTTP 206、Content-Range 和长度。缓存写在 .local/cache/native，创建该目录下的 pause 文件可在区域间暂停，已排队下载可能继续。等进程退出后移走 pause 文件并重新执行 build。已下载的完整范围会复用，部分文件从 .part 末尾续传，.tail 是临时后缀。若解压报错请核对日志中的源文件，隔离损坏的缓存后重试。任务遇到低磁盘空间会退出。不要同时重建京张试点索引。
 
 运行文件 native-经度格-纬度格.bin 采用 0.2° 西南角整数格号和 gzip。各片解压后 6796800 字节，高程为两块连续的 720 行低、高字节平面，北纬 50° 起每行 480 列，其余 720 列。地表 2400 × 2400，固定从字节偏移 1036800 开始。每个 1° 区域完成后原子替换 native.json，已有页面在下次近场加载时按一分钟间隔刷新。索引只列可用片，视野未完全覆盖时回退。使用 ?terrainPilot=off 关闭精细近场。[定点自由浏览](tests/terrain-native-view.html?lng=123.5&lat=50)可指定经纬度，追加 &base 对照原层。[高纬及跨界检查](tests/terrain-native-check.html)需要东经 123°、北纬 49° 和 50° 以及东经 121°、北纬 31° 的区域。
+
+### 地形性能复测
+
+同源启动前端、铁路接口和地形目录后打开[京张性能测试](tests/terrain-jz.html?perf)。页面自动往返拖动各 600 CSS 像素，再播放 5.5 秒，结果写入控制台和 output。追加 &speed=0.5 或 &speed=2 切换倍速。固定窗口、DPR 和渲染器，分开测量新浏览器配置和同页缓存。仅测试页启用采样。
+
+- first 从导航到首个 WebGL clear。response 从合成输入到下一次提交开始。settle 从最后输入到上传后的首次绘制。均以毫秒计，不含屏幕显示延迟。
+- play 和 frames 的数组依次为间隔数、中位数、P95、最大值和超过 100 ms 的次数。往返 frames 含停手等待补图的空闲间隔。playStart 单列播放起点等待。bytes 按 RGB 纹理与高度数组统计上传量，不含 mipmap 或驱动开销。
+- timings 中 fetch 到响应头，unpack 含流式读取与解压。hit、miss 看首项计数，cacheBytes 看第四项峰值。heap 是页面 JS 堆采样，不含 Worker 和显存。
+- [生命周期检查](tests/terrain-jz.html?life)覆盖连续滚轮、复位、上下文丢失重试、模拟后台恢复和十次关闭再进入。Chromium 测试进程可选 --js-flags=--expose-gc 配合 --enable-precise-memory-info 观察回收后页面堆。
