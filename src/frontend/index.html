@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=terrain1">
+  <link rel="stylesheet" href="./atlas.css?v=route23">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -82,10 +82,12 @@
 
       <div class="panel-body" id="panel-body">
         <div id="journey-card"></div>
-        <div id="save-status" role="status" class="field-hint"></div>
+        <div class="route-actions">
+          <div id="save-status" role="status" class="field-hint"></div>
+          <button id="edit-mode" class="button button-secondary" hidden></button>
+        </div>
         <details id="saved-details" hidden></details>
         <div id="route-panel" role="tabpanel" aria-labelledby="route-tab">
-          <button id="edit-mode" class="button button-secondary" hidden></button>
           <div id="route-editor">
             <div class="replay-constraints">
               <label class="field"><span class="field-label">出发日期</span><input class="date-input" id="departure-date" type="date" required></label>

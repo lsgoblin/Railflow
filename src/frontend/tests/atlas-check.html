@@ -6,7 +6,7 @@
 <output>运行中</output>
 <script type="module">
 const frame = document.querySelector("iframe");
-const width = innerWidth >= 1400 ? 1440 : 1280;
+const width = location.search.includes("wide") || innerWidth >= 1400 ? 1440 : 1280;
 const height = width === 1440 ? 900 : 720;
 frame.style.width = width + "px";
 frame.style.height = height + "px";
@@ -48,12 +48,24 @@ try {
   await wait(() => ui(preview), "京津候选");
   const original = ui(".ticket").textContent;
   check(!original.includes("NaN") && ui("#route-editor").hidden, "结果摘要");
+  const stations = [...frame.contentDocument.querySelectorAll(".replay-train > .station-row span")];
+  check(stations.length >= 2 && ui(".ticket-times span:first-child").textContent === stations[0].textContent &&
+    ui(".ticket-times span:nth-child(2)").textContent === stations.at(-1).textContent &&
+    ui(".ticket-date").textContent.includes("北京时间") && !ui("#query-status").textContent, "站名时刻与匹配信息去重");
+  const info = ui(".train-details");
+  check(!info.open && info.textContent.includes("始发日"), "车次来源默认折叠");
+  info.querySelector("summary").click();
+  await wait(() => info.open && (info.querySelector("[data-geometry]") ||
+    ui(".replay-train > [data-geometry]")?.textContent.includes("推算") ||
+    ui(".replay-train > [data-geometry]")?.textContent.includes("未核验")), "展开查看轨迹来源");
+  info.open = false;
   ui("#edit-mode").click();
   check(!ui("#route-editor").hidden && ui("#itinerary").children.length === 2, "条件保留");
   ui("#edit-mode").click();
   ui(".route-choices").open = true;
   ui(preview).click();
   ui("#ai-tab").click();
+  check(!ui("#edit-mode").getClientRects().length, "AI 页不展示路线编辑按钮");
   check(ui(".ticket").textContent.includes("预览中") && ui("#save-trip").disabled, "跨页预览");
   ui("#route-tab").click();
   ui("#edit-mode").click();

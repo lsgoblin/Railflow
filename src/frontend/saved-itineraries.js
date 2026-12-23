@@ -85,7 +85,7 @@ export function mountItineraries({ api, account, current, selection, restore, tr
     else if (reason) {
       status.append(reason);
       if (canRecalculate) status.append(action("重新计算", recalculate));
-    } else if (dirty) status.append(writing && busy.revision === trip.revision ? "正在保存…" : "当前修改未保存");
+    } else if (dirty) status.append(writing && busy.revision === trip.revision ? "正在保存…" : "未保存");
     details.hidden = !saved;
     details.replaceChildren();
     if (saved) {

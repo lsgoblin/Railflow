@@ -215,7 +215,8 @@ export function createAttractions({ api, getRoute, popup, redraw, fit, goRoute, 
       toggle.setAttribute("aria-controls", id);
       slot.replaceChildren(row(el("strong"), toggle), body);
     }
-    slot.querySelector("strong").textContent = title(s) + " · 已选 " + s.selected.size;
+    slot.querySelector("strong").replaceChildren(title(s),
+      el("span", { class: s.selected.size ? "" : "visually-hidden", text: " · 已选 " + s.selected.size }));
     const focused = body.contains(document.activeElement) ? document.activeElement : null;
     const card = focused?.closest(".stay-item");
     const index = card ? [...card.querySelectorAll("button")].indexOf(focused) : -1;

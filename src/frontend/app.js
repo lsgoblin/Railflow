@@ -734,7 +734,7 @@ async function recalculate() {
     rememberSegments(item.plan, previous?.datasetVersion === plan.datasetVersion ? previous : undefined);
   }
   trip.matched = key;
-  status.textContent = plan.emptyReason ? "部分行程未匹配。" : "行程已匹配，以下时间为北京时间。";
+  status.textContent = plan.emptyReason ? "部分行程未匹配。" : "";
   renderRoute();
   await loadPlanGeometry(plan, request);
 }
@@ -846,7 +846,13 @@ function renderGeometryStatuses() {
   const shapes = routePreview?.geometry ?? geometry;
   for (const label of visibleResults().querySelectorAll("[data-geometry]")) {
     const shape = shapes.get(label.dataset.geometry);
-    label.textContent = !shape ? "正在读取铁路轨迹…" : shape.status === "READY" && shape.points?.length > 1
+    const ready = shape?.status === "READY" && shape.points?.length > 1;
+    const details = label.closest(".replay-train").querySelector(".train-details");
+    const inferred = ["GTFS_PROXY", "GTFS_OSM_PROXY", "GTFS_OSM_SECTION", "HISTORICAL_PROXY",
+      "INFERRED_UNVERIFIED"].includes(shape?.sourceType);
+    if (ready && !inferred) details.append(label);
+    else details.before(label);
+    label.textContent = !shape ? "正在读取铁路轨迹…" : ready
       ? trackLabel(shape)
       : shape.status === "ERROR" ? `轨迹加载失败（${errorText(shape.error)}）`
         : `铁路轨迹缺失${geometryReasons[shape.reason] ? `（${geometryReasons[shape.reason]}）` : ""}`;
@@ -1372,7 +1378,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   comparisonGroup = undefined;
   geometry = candidate.geometry;
   selectedTrain = undefined;
-  status.textContent = "行程已匹配，以下时间为北京时间。";
+  status.textContent = "";
   routeVersion++;
   clearAiPlanActions();
   renderNodes();
@@ -1597,17 +1603,15 @@ function renderResults() {
   const preview = routePreview;
   const shownPlan = preview?.candidate.plan ?? plan;
   const selected = group?.candidates.find(c => c.plan === shownPlan);
-  if (selected?.metrics) {
+  if (selected?.metrics && trips.get(visibleTrip).rank === "GDC") {
     const m = selected.metrics;
-    const prefix = trips.get(visibleTrip).rank === "GDC"
-      ? " · G/D/C 前缀 " + m.matched + "/" + m.trains + (m.matched < m.trains ? "，未全部匹配，保留可行车次" : "") : "";
     container.append(el("p", { class: "replay-connection",
-      text: "本次比较范围 " + group.candidates.length + " 条候选" + prefix }));
+      text: "G/D/C 前缀 " + m.matched + "/" + m.trains + (m.matched < m.trains ? " · 部分匹配" : "") }));
   }
   if (group?.candidates.length > 1) {
     const choices = el("details", { class: "route-choices", attrs: { open: Boolean(preview || group.comparing || group.open) },
       on: { toggle: () => { if (choices.isConnected && !preview && !group.comparing) group.open = choices.open; } } },
-      el("summary", { text: preview ? "预览方案" : "切换或比较方案" }));
+      el("summary", { text: preview ? "预览方案" : `切换或比较方案（${group.candidates.length}）` }));
     results.append(choices);
     choices.append(renderRouteComparison(group, {
       previewId: preview?.candidate.candidateId,
@@ -1634,8 +1638,9 @@ function renderResults() {
   }
   for (let index = 0; index < displayNodes.length - 1; index++) {
     const leg = shownPlan.legs[index];
+    const direct = displayNodes.length === 2 && leg?.trains.length === 1 && !shownPlan.emptyReason;
     const section = el("section", { class: "replay-leg" },
-      el("h2", { text: `${displayNodes[index].city.name} → ${displayNodes[index + 1].city.name}` }));
+      el("h2", { class: direct ? "visually-hidden" : "", text: `${displayNodes[index].city.name} → ${displayNodes[index + 1].city.name}` }));
     container.append(section);
     if (!leg) {
       const message = index !== shownPlan.failedLegIndex ? "等待前段匹配"
@@ -1668,14 +1673,15 @@ function renderResults() {
           text: text + " · 余量 " + margin + " 秒 · " + start + " → " + end }));
       }
       section.append(el("div", { class: "replay-train", dataset: { trainKey: key }, attrs: { id: `${preview?.nodes ? "preview-" : ""}train-${key}`, tabindex: "-1" } },
-        el("strong", { text: trip.trainName }),
+        el("strong", { class: direct ? "visually-hidden" : "", text: trip.trainName }),
         ...(trip.calendarSource?.startsWith("SIMULATED_") ? [el("span", { class: "calendar-simulation",
           text: trip.calendarSource === "SIMULATED_B" ? "模拟推算 · 近期规律" : "模拟推算" })] : []),
         timeline(train, shownPlan.datasetVersion, shownPlan.legs[0].trains[0].departureDateTime, api,
           stopId => selectStation(key, stopId), renderMap),
         el("p", { class: "field-hint", dataset: { geometry: key } }),
-        el("details", { class: "field-hint" },
-          el("summary", { text: `${shownPlan.dateOffsetDays ? "参考服务日" : "始发日"} ${train.referenceServiceDate}` }),
+        el("details", { class: "field-hint train-details" },
+          el("summary", { text: "车次详情" }),
+          el("p", { text: `${shownPlan.dateOffsetDays ? "参考服务日" : "始发日"} ${train.referenceServiceDate}` }),
           el("p", { text: `原始发车 ${trip.from.departureTime ?? "未知"}，原始到达 ${trip.to.arrivalTime ?? "未知"}。历史票价未知。` }))));
     });
   }

@@ -18,17 +18,18 @@ export function journeyCard({ nodes, plan, date, preview }) {
   card.append(el("div", { class: "ticket-row" }, el("strong", { text: heading }),
     el("small", { text: (preview ? "预览中" : ready ? "已应用" : "") + (trains.some(t => t.trip.calendarSource?.startsWith("SIMULATED_"))
       ? " · 含模拟推算" : plan?.dateOffsetDays ? " · 历史回放" : "") })));
-  card.append(el("div", { class: "ticket-route", text: ready
-    ? first.trip.from.stopName + "  →  " + last.trip.to.stopName
-    : nodes.map(n => n.city.name).join(" → ") || "搜索城市或车站，或在地图上选点" }));
+  if (!ready) card.append(el("div", { class: "ticket-route",
+    text: nodes.map(n => n.city.name).join(" → ") || "搜索城市或车站，或在地图上选点" }));
   let arrival = "";
   if (ready) {
     const start = first.departureDateTime, end = last.arrivalDateTime;
     const minutes = Math.round((Date.parse(end) - Date.parse(start)) / 60000);
-    card.append(el("div", { class: "ticket-row ticket-times" },
-      el("b", { text: time(start) }), el("small", { text: Math.floor(minutes / 60) + " 小时 " + minutes % 60 + " 分" }),
-      el("b", { text: time(end) })));
-    arrival = offset(end, start) || "当日到达";
+    const duration = [Math.floor(minutes / 60) && Math.floor(minutes / 60) + " 小时",
+      minutes % 60 && minutes % 60 + " 分"].filter(Boolean).join(" ");
+    card.append(el("div", { class: "ticket-times" },
+      el("span", { text: first.trip.from.stopName }), el("span", { text: last.trip.to.stopName }),
+      el("b", { text: time(start) }), el("small", { text: duration || "0 分" }), el("b", { text: time(end) })));
+    arrival = "北京时间" + offset(end, start);
     date = start.slice(0, 10);
   }
   if (date) card.append(el("div", { class: "ticket-row ticket-date" }, "出发 " + date, el("span", { text: arrival })));
