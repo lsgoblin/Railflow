@@ -160,7 +160,8 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     output.append(row);
     text(row,"strong",train.trainCode + " · " + train.from + " → " + train.to);
     text(row,"div",time(train.departureAt) + " — " + time(train.arrivalAt));
-    for (const seat of train.seats) text(row,"div",seatLabel(seat));
+    for (const seat of train.seats) text(row,"div",seatLabel(seat)).dataset.expiredLabel =
+      seat.seatType + " 余票已过期 · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
     text(row,"small","网上购买标记 · " + (train.canWebBuy == null ? "未知" : train.canWebBuy ? "是" : "否"));
     text(row,"small",[stamp(train.tickets),stamp(train.price) || "报价未知"].join(" · "));
     const detail = document.createElement("div");
@@ -243,11 +244,14 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     if (id) {
       action(output,"查看路线",preview);
       const use = action(output,applied===index ? "已采用" : "采用方案",async () => {
-        if (current!==key() || expired()) return expire();
+        if (signal.aborted) return;
+        if (current!==key()) { clear(); redraw(); return; }
+        if (expired()) return expire();
         applied = index;
         onAdopt(id,result,body);
         display(index);
       });
+      use.dataset.liveAdopt = "";
       use.disabled = applied===index;
     }
     for (const leg of result.legs) {
@@ -270,14 +274,21 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       if (trial) output.append(trial);
     }
     redraw();
+    if (expired()) expire();
     if (id) void preview();
   }
   let until, expanded;
   function expired() { return until <= now(); }
   function expire() {
-    clear();
-    output.textContent = "余票已过期，请刷新。" + (lastTime || "");
-    redraw();
+    // Ticket freshness does not invalidate station matches or track requests.
+    if (!received || output.querySelector("[data-live-expired]")) return;
+    const notice = document.createElement("p");
+    notice.dataset.liveExpired = "";
+    notice.textContent = "余票已过期，路线仅供参考。请刷新后再采用。" + lastTime;
+    output.prepend(notice);
+    const use = output.querySelector("[data-live-adopt]");
+    if (use) use.disabled = true;
+    for (const seat of output.querySelectorAll("[data-expired-label]")) seat.textContent = seat.dataset.expiredLabel;
   }
   function accept(batch, adoptIndex = null) {
     clear();
@@ -291,15 +302,14 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     const dates = batch.candidates.flatMap(item=>item.plan.trains.map(t=>Date.parse(t.tickets.queriedAt)));
     until = dates.length ? Math.min(...dates)+30000 : Infinity;
     lastTime = dates.length ? " 上次查票 " + stamp(batch.candidates[0].plan.trains[0].tickets) : "";
-    if (expired()) return expire();
-    if (dates.length) expiry = setTimeout(expire,Math.max(0,until-now()));
-    if (adoptIndex!=null) {
+    if (dates.length && !expired()) expiry = setTimeout(expire,Math.max(0,until-now()));
+    if (adoptIndex!=null && !expired()) {
       const item = batch.candidates[adoptIndex];
-      if (!item?.id) return expire();
+      if (!item?.id) { clear(); redraw(); return; }
       applied = adoptIndex;
       onAdopt(item.id,item.plan,input());
     }
-    display(adoptIndex ?? 0);
+    display(applied ?? 0);
   }
   async function refresh() {
     const previous = current===key() ? lastTime : "";

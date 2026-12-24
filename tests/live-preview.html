@@ -8,7 +8,11 @@ const result = document.querySelector('#result');
 const check = (ok,msg) => { if (!ok) throw Error(msg); };
 const tick = () => new Promise(resolve=>setTimeout(resolve,0));
 const choice = i => document.querySelectorAll('.live-choices button')[i].click();
-const train = trainCode => ({trainCode,from:'上海',to:'苏州',seats:[],tickets:{queriedAt:new Date().toISOString()},
+let now=Date.now(), version=1, expire;
+const timer=window.setTimeout;
+window.setTimeout=(fn,ms)=>ms===30000 ? (expire=fn,0) : timer(fn,ms);
+const train = trainCode => ({trainCode,from:'上海',to:'苏州',fromCode:'SHH',toCode:'SZH',
+  seats:[{seatType:'二等座',availability:'COUNT',count:7}],tickets:{queriedAt:new Date(now).toISOString()},
   departureAt:'2026-12-25T08:00:00+08:00',arrivalAt:'2026-12-25T09:00:00+08:00'});
 const candidates = [['A'],['B'],['C','D']].map(codes=>({id:codes[0],plan:{status:'MATCHED',limitations:[],
   trains:codes.map(train),legs:[{index:0,trains:codes.map(train),connections:[]}]}}));
@@ -23,7 +27,8 @@ window.fetch = async (url,{body,signal}) => {
   if(code==='D' && calls.filter(x=>x==='D').length===1) throw Error('offline');
   return response({stops:[],geometry:{status:'READY',source:code,points:[[1,2],[3,4]]}});
 };
-const live=mountLive(()=>({datasetVersion:'v',nodes:[{},{}]}),()=>1,()=>{},Date.now,()=>adopted++,()=>{},()=>['上海','苏州'],()=>fits++);
+const live=mountLive(()=>({datasetVersion:'v',nodes:[{},{}]}),()=>version,()=>{},()=>now,()=>adopted++,()=>{},()=>['上海','苏州'],()=>fits++);
+const adopt=()=>document.querySelector('[data-live-adopt]');
 const lines=()=>live.view().lines.map(l=>l.source).join('');
 try {
   await live.refresh(); await tick();
@@ -36,6 +41,26 @@ try {
   check(lines()==='CD' && calls.join('')==='ABCDD','只重试失败段');
   choice(0); await tick();
   check(lines()==='A' && calls.length===5 && !adopted,'复用与不自动采用');
+  const points=live.view().lines[0].points;
+  now+=30000; expire();
+  check(live.view().lines[0].points===points && live.view().train.fromCode==='SHH' && live.view().train.toCode==='SZH','过期保留线路和站点');
+  check(adopt().disabled && !document.body.innerText.includes('7 张') && document.querySelector('[data-live-expired]'),'过期禁用并隐藏库存');
+  choice(1); await adopt().onclick(); release(); await tick();
+  check(lines()==='B' && adopt().disabled && !adopted,'过期切换不可采用');
+  for(const {plan} of candidates) for(const t of [...plan.trains,...plan.legs[0].trains]) t.tickets.queriedAt=new Date(now).toISOString();
+  await live.refresh(); await tick();
+  check(!adopt().disabled && !document.querySelector('[data-live-expired]'),'刷新恢复');
+  choice(1); now+=30000; expire(); release(); await tick();
+  check(!oldSignal.aborted && lines()==='B' && adopt().disabled,'到期不中断在途轨迹');
+  for(const {plan} of candidates) for(const t of [...plan.trains,...plan.legs[0].trains]) t.tickets.queriedAt=new Date(now).toISOString();
+  await live.refresh(); await tick();
+  await adopt().onclick(); await tick();
+  now+=30000; expire();
+  check(adopted===1 && !live.previewing() && lines()==='A' && adopt().textContent==='已采用','保留已采用');
+  version++; live.check();
+  check(!lines() && !live.view().train,'改变条件清理');
+  live.accept({datasetVersion:'v',candidates},0); await tick();
+  check(adopted===1 && adopt().disabled && lines()==='A','已过期响应不自动采用');
   result.textContent='PASS';
 } catch(e) {result.textContent='FAIL '+e.stack;} finally {live.clear();}
 </script>
