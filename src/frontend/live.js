@@ -97,6 +97,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
   let current, controller, expiry, selected, received, active, applied, tracks, lastTime;
   const key = () => JSON.stringify([version(),input()]);
   const lines = new Map(), pending = new Map(), checked = new Set(), rows = new Map();
+  const verified = new Map();
 
   function clear() {
     clearTimeout(expiry);
@@ -105,6 +106,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     checked.clear();
     tracks?.abort();
     current = selected = received = active = applied = undefined;
+    verified.clear();
     lines.clear();
     pending.clear();
     rows.clear();
@@ -123,26 +125,31 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     b.onclick = fn;
     return b;
   }
-  async function track(train,detail,signal) {
-    if (signal.aborted) return;
-    const token = Symbol();
-    pending.set(train,token);
-    lines.delete(train);
-    redraw();
+  function track(train,detail,signal) {
+    if (signal.aborted || lines.has(train)) return;
+    if (!pending.has(train)) {
+      pending.set(train,loadTrack(train,detail,signal).finally(() => {
+        if (!signal.aborted) pending.delete(train);
+      }));
+    }
+    return pending.get(train);
+  }
+  async function loadTrack(train,detail,signal) {
     detail.textContent = "正在核对经停站…";
     try {
-      const data = await post("track",train,signal);
-      if (signal.aborted || pending.get(train)!==token) return;
+      const data = verified.get(train) ?? await post("track",train,signal);
+      if (signal.aborted) return;
       detail.replaceChildren();
       for (const s of data.stops) text(detail,"div",s.name + " · " + s.arrival + " / " + s.departure);
       text(detail,"small",stamp(data.source));
       if (data.geometry?.status === "READY") {
+        verified.set(train,data);
         lines.set(train,data.geometry);
         text(detail,"small",data.geometry.source);
       } else text(detail,"small","无可靠轨迹 · " + (data.reason ?? "请重试"));
       redraw();
     } catch {
-      if (!signal.aborted && pending.get(train)===token) detail.textContent = "经停查询失败，请重试";
+      if (!signal.aborted) detail.textContent = "经停查询失败，请重试";
     }
   }
 
@@ -225,15 +232,16 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       text(output,"div",body.seatType ? body.seatType + " · " + cost : "选择席别后可汇总公布价");
     }
     const details = new Map();
+    const signal = tracks.signal;
+    async function preview() {
+      for (const [t,detail] of details) {
+        if (signal.aborted) return;
+        await track(t,detail,signal);
+      }
+      if (!signal.aborted && lines.size) fitRoute();
+    }
     if (id) {
-      action(output,"查看路线",async () => {
-        const signal = tracks.signal;
-        for (const [t,detail] of details) {
-          if (signal.aborted) break;
-          await track(t,detail,signal);
-        }
-        if (!signal.aborted && lines.size) fitRoute();
-      });
+      action(output,"查看路线",preview);
       const use = action(output,applied===index ? "已采用" : "采用方案",async () => {
         if (current!==key() || expired()) return expire();
         applied = index;
@@ -262,15 +270,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       if (trial) output.append(trial);
     }
     redraw();
-    if (applied===index) {
-      const signal = tracks.signal;
-      void (async () => {
-        for (const [t,detail] of details) {
-          if (signal.aborted) break;
-          await track(t,detail,signal);
-        }
-      })();
-    }
+    if (id) void preview();
   }
   let until, expanded;
   function expired() { return until <= now(); }

@@ -1,4 +1,4 @@
-import { mountLive, describeLive } from "./live.js?v=live6";
+import { mountLive, describeLive } from "./live.js?v=live7";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import { mountTerrain } from "./terrain.js?v=national1";
