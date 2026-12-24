@@ -1701,6 +1701,7 @@ const live = mountLive(liveInput, () => [visibleTrip, routeVersion], renderMap,
   () => serverTime ? serverTime + performance.now() - contextLoadedAt : Date.now());
 
 function currentRoutes() {
+  if (live.view()) return live.view();
   const active = routePreview?.candidate.plan ?? plan;
   const shapes = routePreview?.geometry ?? geometry;
   const focus = routePreview ? routePreview.selectedTrain : selectedTrain;
@@ -1730,7 +1731,8 @@ function renderMap() {
   if (routePreview) canvas.dataset.previewCandidateId = routePreview.candidate.candidateId ?? routePreview.candidate.planVersion;
   else delete canvas.dataset.previewCandidateId;
   if (!map) return;
-  const shownPlan = routePreview?.candidate.plan ?? plan;
+  const dynamic = live.view();
+  const shownPlan = dynamic ? null : routePreview?.candidate.plan ?? plan;
   const markers = [];
   const { lines } = currentRoutes();
   displayNodes.forEach((node, index) => {
@@ -1738,7 +1740,8 @@ function renderMap() {
     const last = index === displayNodes.length - 1;
     const arrival = shownPlan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
     const departure = shownPlan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
-    const station = first ? departure : last ? arrival : null;
+    const code = first ? dynamic?.train?.fromCode : last ? dynamic?.train?.toCode : null;
+    const station = stationIndex.get(code) ?? (first ? departure : last ? arrival : null);
     markers.push({
       kind: first ? "start" : last ? "end" : "waypoint",
       coord: coordinate(station ?? node.city),
@@ -1765,7 +1768,7 @@ function renderMap() {
       }
     });
   }
-  for (const row of visibleResults().querySelectorAll(".station-row")) {
+  for (const row of dynamic ? [] : visibleResults().querySelectorAll(".station-row")) {
     const stopId = row.dataset.stop;
     const key = row.closest(".replay-train").dataset.trainKey;
     const active = stationFocus && stationFocus.plan === shownPlan && stationFocus.key === key && stationFocus.stopId === stopId;

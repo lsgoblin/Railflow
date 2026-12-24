@@ -20,18 +20,18 @@ async function post(path, body, signal) {
 
 export function mountLive(input, version, redraw, now) {
   const output = $("#live-output");
-  let current, controller, expiry;
+  let current, controller, expiry, selected, shape;
   const key = () => JSON.stringify([version(),input()]);
   function clear() {
     clearTimeout(expiry);
     controller?.abort();
-    current = undefined;
+    current = selected = shape = undefined;
     output.replaceChildren();
   }
   function check() { if (current && current !== key()) clear(); }
   for (const el of document.querySelectorAll("#live-seat,#live-stock,#departure-date,#transfer-minutes,#rail-start,#rail-end"))
     el.addEventListener("input", () => { clear(); redraw(); });
-  $("#live-rail").addEventListener("toggle", e => { if (!e.target.open) { clear(); redraw(); } });
+  $("#live-rail").addEventListener("toggle", e => { if (!e.target.open) clear(); redraw(); });
 
   function show(train, signal) {
     const row = document.createElement("article");
@@ -44,6 +44,32 @@ export function mountLive(input, version, redraw, now) {
     }
     text(row,"small","网上购买标记 · " + (train.canWebBuy == null ? "未知" : train.canWebBuy ? "是" : "否"));
     text(row,"small",[stamp(train.tickets), stamp(train.price) || "报价未知"].join(" · "));
+    const button = text(row,"button","经停与线路");
+    button.type = "button";
+    button.className = "panel-tab";
+    const detail = text(row,"div","");
+    button.onclick = async () => {
+      selected?.detail.replaceChildren();
+      const selection = { train, detail };
+      selected = selection;
+      shape = undefined;
+      redraw();
+      detail.textContent = "核对经停站…";
+      try {
+        const data = await post("track",train,signal);
+        if (signal.aborted || selection !== selected) return;
+        detail.replaceChildren();
+        for (const s of data.stops) text(detail,"div",s.name + " · " + s.arrival + " / " + s.departure);
+        text(detail,"small",stamp(data.source));
+        if (data.geometry?.status === "READY") {
+          shape = data.geometry;
+          text(detail,"small",shape.source);
+        } else text(detail,"small","无可靠轨迹 · " + (data.reason ?? "请重试"));
+        redraw();
+      } catch {
+        if (!signal.aborted && selected === selection) detail.textContent = "经停查询失败，请重试";
+      }
+    };
   }
   $("#live-refresh").onclick = async () => {
     clear();
@@ -75,5 +101,10 @@ export function mountLive(input, version, redraw, now) {
       if (!signal.aborted) output.textContent = "查询失败，请重试。" + error.message;
     }
   };
-  return { clear, check };
+  return { clear, check, view() {
+    if (!$("#live-rail").open) return null;
+    const lines = shape ? [{ key: "live", candidateId: "live", role: "selected",
+      points: shape.points, source: shape.source }] : [];
+    return { lines, missing: shape ? 0 : 1, plan: null, train: selected?.train };
+  } };
 }
