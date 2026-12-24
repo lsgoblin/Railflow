@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=route23">
+  <link rel="stylesheet" href="./atlas.css?v=live1">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -116,6 +116,13 @@
             </details>
             <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
           </div>
+        <details id="live-rail">
+          <summary>动态查车与公布价</summary>
+          <label>席别 <select class="date-input" id="live-seat"><option value="">不限</option><option>二等座</option><option>一等座</option><option>商务座</option><option>硬座</option><option>硬卧</option><option>软卧</option><option>无座</option></select></label>
+          <label><input type="checkbox" id="live-stock"> 仅看有票</label>
+          <button class="panel-tab" type="button" id="live-refresh">查询 / 刷新</button>
+          <div id="live-output" aria-live="polite"></div>
+        </details>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
         <div id="replay-results"></div>
         <div id="ai-preview-results" hidden></div>
@@ -200,6 +207,6 @@
   </dialog>
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=national1"></script>
+  <script type="module" src="./app.js?v=live1"></script>
 </body>
 </html>

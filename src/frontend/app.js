@@ -1,3 +1,4 @@
+import { mountLive } from "./live.js";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import { mountTerrain } from "./terrain.js?v=national1";
@@ -927,6 +928,7 @@ function editAiNode(node, field) {
 
 function invalidateAi(changes, { patchQuery = false } = {}) {
   routeVersion++;
+  live.clear();
   attractions.render();
   pendingTripRequest = undefined;
   if (targetTrip !== visibleTrip) changes = undefined;
@@ -1380,6 +1382,7 @@ function applyAiDraft(candidate, { draft, request, receipt }) {
   selectedTrain = undefined;
   status.textContent = "";
   routeVersion++;
+  live.clear();
   clearAiPlanActions();
   renderNodes();
   renderRoute();
@@ -1689,6 +1692,14 @@ function renderResults() {
   renderGeometryStatuses();
 }
 
+function liveInput() {
+  return { ...planBody(nodes, departure.value, null, transfer.value ? Number(transfer.value) : (context?.defaultMinimumTransferMinutes ?? 30)),
+    travelDate: departure.value, earliest: $("#rail-start").value || null, latest: $("#rail-end").value || null,
+    seatType: $("#live-seat").value || null, availableOnly: $("#live-stock").checked };
+}
+const live = mountLive(liveInput, () => [visibleTrip, routeVersion], renderMap,
+  () => serverTime ? serverTime + performance.now() - contextLoadedAt : Date.now());
+
 function currentRoutes() {
   const active = routePreview?.candidate.plan ?? plan;
   const shapes = routePreview?.geometry ?? geometry;
@@ -1708,6 +1719,7 @@ function currentRoutes() {
 }
 
 function renderMap() {
+  live.check();
   refreshTerrain();
   const displayNodes = routePreview?.nodes ?? nodes;
   const canvas = $("#map-canvas");

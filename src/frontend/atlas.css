@@ -216,3 +216,12 @@
 .rail-preferences summary { color: var(--color-primary); cursor: pointer; font-weight: 600; }
 .rail-preferences small { display: block; margin-top: var(--space-2); }
 .rail-preferences select { width: 100%; }
+
+#live-rail { margin: 10px 0; padding: 10px 0; border-block: 1px solid #c6d6dc; font-size: 14px; line-height: 1.65; }
+#live-rail summary { cursor: pointer; font-weight: 600; }
+#live-rail select { width: auto; }
+#live-output { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#live-output article { padding: 9px 0; border-top: 1px solid #c6d6dc; }
+#live-output strong { display: block; color: #15596b; }
+#live-output small { display: block; color: #526571; }
+#route-panel:has(#live-rail[open]) :is(#query-status,#replay-results,#calendar-note) { display: none; }
