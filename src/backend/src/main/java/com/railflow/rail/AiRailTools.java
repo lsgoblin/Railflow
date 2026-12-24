@@ -275,6 +275,29 @@ public class AiRailTools {
         }
     }
 
+    public record LiveReceipt(Request request, LiveOptions.Batch batch) {}
+
+    public static LiveReceipt live(LiveOptions options, jakarta.servlet.http.HttpSession session, Request primary,
+                                   Alternative fallback, String seatType, boolean availableOnly, String rank) {
+        LiveDirect.check(primary!=null && primary.nodes()!=null && primary.nodes().size()>=2
+                && primary.nodes().stream().allMatch(Objects::nonNull));
+        LiveDirect.check(options.currentVersion().equals(primary.datasetVersion()));
+        Params.requireIsoDate(primary.departureDate(),"departureDate");
+        Params.requireIsoDate(primary.referenceDate(),"referenceDate");
+        var request = fallback==null ? primary : alternative(primary,fallback);
+        var window = request.firstDepartureWindow();
+        try {
+            var nodes = request.nodes().stream().map(n -> new LiveDirect.Node(n.cityId(),n.arrivalStopId(),
+                    n.departureStopId(),n.stayDays()==null ? null : n.stayDays().intValueExact())).toList();
+            var input = new LiveDirect.Request(request.departureDate(),nodes,seatType,availableOnly,
+                    request.minimumTransferMinutes().intValueExact(),window==null ? null : window.earliest(),
+                    window==null ? null : window.latest());
+            return new LiveReceipt(request,options.options(input,rank==null ? "" : rank,session));
+        } catch (ArithmeticException e) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        }
+    }
+
     private static Request alternative(Request primary, Alternative alternative) {
         var nodes = new ArrayList<>(primary.nodes());
         if (alternative.origin() != null) {

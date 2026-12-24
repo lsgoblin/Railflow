@@ -12,9 +12,9 @@ export function requestAiRailTurn(api, turn, request) {
     });
     signal.addEventListener("abort", notifyCancellation, { once: true });
     try {
-      return requireAiResponse(await api.aiRailTurn({
-        requestId, itineraryVersion, ...request, ...budget,
-      }, signal));
+      const { live, ...dispatch } = request;
+      const body = { requestId, itineraryVersion, ...dispatch, ...budget };
+      return requireAiResponse(await api.aiRailTurn(live ? { turn:body, ...live } : body, signal));
     } finally {
       signal.removeEventListener("abort", notifyCancellation);
     }

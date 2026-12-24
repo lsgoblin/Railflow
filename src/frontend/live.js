@@ -240,7 +240,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     output.textContent = "余票已过期，请刷新。" + (lastTime || "");
     redraw();
   }
-  function accept(batch) {
+  function accept(batch, adoptIndex = null) {
     clear();
     current = key();
     received = batch;
@@ -249,7 +249,13 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     lastTime = dates.length ? " 上次查票 " + stamp(batch.candidates[0].plan.trains[0].tickets) : "";
     if (expired()) return expire();
     if (dates.length) expiry = setTimeout(expire,Math.max(0,until-now()));
-    display(0);
+    if (adoptIndex!=null) {
+      const item = batch.candidates[adoptIndex];
+      if (!item?.id) return expire();
+      applied = adoptIndex;
+      onAdopt(item.id,item.plan,input());
+    }
+    display(adoptIndex ?? 0);
   }
   async function refresh() {
     const previous = current===key() ? lastTime : "";
@@ -271,8 +277,10 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     }
   }
   $("#live-refresh").onclick = refresh;
-  return { clear, check, refresh, accept, view() {
-    if (!$("#live-rail").open) return null;
+  return { clear, check, refresh, accept,
+    previewing: () => received!=null && active!==applied,
+    view() {
+    if (!$("#live-rail").open || $("#live-rail").hidden) return null;
     const trains = received?.candidates[active]?.plan.trains ?? [];
     const shapes = trains.filter(t=>lines.has(t)).map((t,i)=>({key:"live"+i,candidateId:"live"+i,
       role:t===selected ? "selected" : "current",points:lines.get(t).points,source:lines.get(t).source}));

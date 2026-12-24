@@ -28,7 +28,9 @@ public class Itineraries {
     public enum Operation { SAVE, RENAME, DELETE }
 
     public record Selection(CityPlanner.Request conditions, CityPlanner.Plan plan, String preference,
-                            String suggestedRegion, String explanation, String intent) {}
+                            String suggestedRegion, String explanation, String intent,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                            UUID liveSelection) {}
     public record Command(UUID clientRequestId, Operation operation, UUID id, Long baseVersion,
                           String name, Selection selection) {}
     public record Result(String id, long version, String updatedAt, boolean deleted) {}
@@ -85,7 +87,7 @@ public class Itineraries {
 
     // Reserving the unique owner/request pair serializes retries, including concurrent first saves.
     @Transactional
-    public Result write(long owner, Command command) {
+    public Result write(long owner, Command command, jakarta.servlet.http.HttpSession session) {
         if (command == null || command.clientRequestId() == null || command.operation() == null) throw invalid();
         String key = command.clientRequestId().toString();
         String hash = fingerprint(command);
@@ -107,7 +109,13 @@ public class Itineraries {
         }
 
         switch (command.operation()) {
-            case SAVE -> save(owner, id, base, command.selection());
+            case SAVE -> {
+                if (command.selection()!=null && command.selection().liveSelection()!=null) {
+                    var snapshot = com.railflow.rail.LiveOptions.selected(session,command.selection().liveSelection());
+                    if (snapshot==null) throw new ApiException(ErrorCode.VALIDATION_FAILED,"方案已失效，请重新查询并采用");
+                    saveLive(owner,id,base,snapshot);
+                } else save(owner, id, base, command.selection());
+            }
             case RENAME -> changed(store.rename(owner, id, base, checkedName(command.name())));
             case DELETE -> changed(store.delete(owner, id, base));
         }
@@ -116,6 +124,25 @@ public class Itineraries {
                 : new Result(id, current.version(), current.updatedAt().toString(), false);
         store.finish(owner, key, json.valueToTree(result).toString());
         return result;
+    }
+
+    private void saveLive(long owner, String id, Long base, ObjectNode snapshot) {
+        var conditions = snapshot.path("conditions");
+        var dataset = datasets.resolve(conditions.path("datasetVersion").asText());
+        var directory = cities.load(dataset.row());
+        var ordered = new java.util.ArrayList<CityCatalog.City>();
+        for (var node : conditions.path("nodes")) {
+            var city = directory.cities().get(node.path("cityId").asText());
+            if (city==null) throw invalid();
+            ordered.add(city.city());
+        }
+        snapshot.set("cities",json.valueToTree(ordered));
+        snapshot.set("dataset",json.valueToTree(datasets.toDto(dataset)));
+        snapshot.put("intent","动态铁路行程");
+        String route = ordered.get(0).name() + " → " + ordered.get(ordered.size()-1).name();
+        String date = conditions.path("departureDate").asText();
+        if (base==null) store.create(owner,id,route,date,snapshot.toString());
+        else changed(store.save(owner,id,base,route,date,snapshot.toString()));
     }
 
     private void save(long owner, String id, Long base, Selection selection) {

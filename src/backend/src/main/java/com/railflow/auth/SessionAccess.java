@@ -32,8 +32,13 @@ public final class SessionAccess {
     }
 
     static void signIn(HttpServletRequest request, Account account) {
+        // Rotate the session on login. Only anonymous, server-verified route references may follow it.
+        var old = request.getSession(false);
+        var choices = old!=null && account(old)==null ? old.getAttribute("com.railflow.rail.LiveOptions") : null;
         signOut(request);
-        request.getSession().setAttribute(ACCOUNT, account);
+        var session = request.getSession();
+        session.setAttribute(ACCOUNT, account);
+        if (choices!=null) session.setAttribute("com.railflow.rail.LiveOptions",choices);
     }
 
     static void signOut(HttpServletRequest request) {

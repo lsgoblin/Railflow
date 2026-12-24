@@ -5,6 +5,8 @@ import com.railflow.auth.SessionAccess;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.rail.AiRailTools.Alternative;
+import com.railflow.rail.LiveOptions;
+import com.railflow.rail.AiRailTools;
 import com.railflow.rail.AiRailTools.Boundary;
 import com.railflow.rail.AiRailTools.ContinueWhen;
 import com.railflow.rail.AiRailTools.Operation;
@@ -37,6 +39,9 @@ class AiRailTurnController {
     private final AiRailTurnService.Recommender recommender;
     private final Clock clock;
     private final ConcurrentHashMap<TurnKey, Control> turns = new ConcurrentHashMap<>();
+
+    @Autowired
+    private LiveOptions liveOptions;
 
     @Autowired
     AiRailTurnController(AiRailTurnService service, AiIntentService model) {
@@ -86,6 +91,54 @@ class AiRailTurnController {
         var result = service.execute(scope,
                 () -> "route_changed".equals(control.reason().get()) ? -1 : scope.itineraryVersion(), budget, advisor, recommender);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    record LiveInput(Input turn, String seatType, boolean availableOnly, String rank) {}
+    record Dispatch(String tool, Request planRequest, String outcome) {}
+    record LiveResult(String requestId, long itineraryVersion, int targetTrip, Operation operation, Boundary boundary,
+                      int dispatchedCalls, AiRailTools.LiveReceipt receipt, String reason, List<Dispatch> calls) {}
+
+    @PostMapping(PATH + "/live")
+    ResponseEntity<LiveResult> dynamic(@RequestBody LiveInput body, HttpServletRequest connection) {
+        AiController.requireLocal(connection);
+        var input = body.turn();
+        if (input==null || input.targetTrip()==null || input.targetTrip()<1 || input.itineraryVersion()==null
+                || input.itineraryVersion()<0 || input.remainingCalls()==null || input.remainingCalls()<0
+                || input.deadlineEpochMs()==null || input.operation()==null || input.primary()==null
+                || !(switch (input.operation()) {
+                    case QUERY, COMPARE -> input.boundary()==Boundary.QUERY_ONLY;
+                    case MODIFY, CREATE -> input.boundary()==Boundary.ITINERARY_CHANGE;
+                    default -> false;
+                })) throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        var key = new TurnKey(SessionAccess.requestOwner(connection),requestId(input.requestId()));
+        var now = clock.instant();
+        discardExpired(now);
+        var control = new Control(now.plusSeconds(AiRailTurnBudget.MAX_DURATION_SECONDS));
+        if (turns.putIfAbsent(key,control)!=null) throw new ApiException(ErrorCode.AI_BUSY);
+        var budget = new AiRailTurnBudget(clock,input.remainingCalls(),Instant.ofEpochMilli(input.deadlineEpochMs()),
+                () -> control.reason().get()!=null);
+        var calls = new java.util.ArrayList<Dispatch>();
+        int count = 0;
+        AiRailTools.LiveReceipt receipt = null;
+        String reason = null;
+        try {
+            var alternatives = input.continueWhen()==ContinueWhen.NO_MATCH && input.alternatives()!=null
+                    ? input.alternatives() : List.<Alternative>of();
+            for (int i=0;i<=alternatives.size();i++) {
+                budget.assertCanDispatch(count);
+                count++;
+                receipt = AiRailTools.live(liveOptions,connection.getSession(),input.primary(),
+                        i==0 ? null : alternatives.get(i-1),body.seatType(),body.availableOnly(),body.rank());
+                calls.add(new Dispatch("RAIL_PLAN",receipt.request(),receipt.batch().status()));
+                budget.checkActive();
+                if (!"NO_MATCH".equals(receipt.batch().status())) break;
+            }
+        } catch (AiRailTurnBudget.Stopped stopped) {
+            reason = stopped.getMessage();
+            receipt = null;
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new LiveResult(input.requestId(),
+                input.itineraryVersion(),input.targetTrip(),input.operation(),input.boundary(),count,receipt,reason,calls));
     }
 
     @DeleteMapping(PATH + "/{requestId}")

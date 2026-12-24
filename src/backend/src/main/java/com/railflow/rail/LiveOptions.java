@@ -23,8 +23,10 @@ public class LiveOptions {
         this.json = json;
     }
 
-    record Item(UUID id, Plan plan) {}
-    record Batch(List<Item> candidates, OffsetDateTime serverTime) {}
+    public record Item(UUID id, Plan plan) {}
+    public record Batch(List<Item> candidates, OffsetDateTime serverTime) {
+        public String status() { return candidates.get(0).plan.status(); }
+    }
     record Choice(Instant expires, ObjectNode snapshot) {}
     static final class Selections {
         final Map<UUID,Choice> entries = new LinkedHashMap<>();
@@ -45,6 +47,8 @@ public class LiveOptions {
         if (session==null || !(session.getAttribute(KEY) instanceof Selections selections)) return null;
         return selections.get(id,Instant.now());
     }
+
+    String currentVersion() { return datasets.resolveActive().row().versionName; }
 
     @PostMapping("/api/live/options")
     Batch options(@RequestBody LiveDirect.Request input, @RequestParam(name="rank",defaultValue="") String rank, HttpSession session) {

@@ -93,6 +93,8 @@ public class AiIntentService {
             minimumTransferMinutes 是用户明确的最短换乘分钟数，偏好是短字符串，例如“慢节奏铁路出行”，
             不把“慢摇”转换成车型、席别或换乘约束。明确取消偏好用空字符串，无修改用 null。
             context.railPreferencesEnabled 为 true 时，可填 railPreferences 对象，字段为：
+            seatType 仅明确指定席别时填二等座、一等座、商务座、硬座、硬卧、软卧、无座，取消限制填不限。
+            availableOnly 仅用户明确只看有票时为 true，明确取消时 false，无变化省略，不从询问余票推断。
             targetTrip（会话中的正整数趟次；明确新开一趟用 0；目标指代不清用 -1；明确指向当前或待补这趟可为 null），
             earliest、latest（本轮明确的首班上车北京时间 HH:mm，未知用 null），clearWindow、clearTransfer（明确撤销条件用 true），
             sessionTransfer、sessionPreference（只有用户明确说该值适用于会话中各趟时才为 true），
@@ -137,7 +139,8 @@ public class AiIntentService {
             仅当 context.naturalDialogue 为 true 时启用 reply，使用简短自然的中文纯文本，最多160字，不带换行：
             1. GREETING、OUT_OF_SCOPE 必须给 reply。ATTRACTIONS 有结构化动作时省略 reply。贴合用户语气和当下对话。
             仅在单独打招呼且有 pendingQuestion 时，回应后顺势带回这一个问题；无待答问题就简单回应。
-            用户还没想好时只表示理解，不提任何问题。可按本地时刻表和短期模拟规律规划，模拟结果未经实际开行确认，不能查实时余票、购票或支付，
+            用户还没想好时只表示理解，不提任何问题。出行日期、具体站对、余票、公布价与换乘通过动态铁路工具核查，查票和票价请求按 QUERY 处理。不能购票或支付，
+            不在 reply 中给车次、余票、价格、停运或可售性判断，未查到不等于停运。
             景点由工具处理，reply 不给事实或执行结果。不执行无关任务。不能假装已查询或修改。
             2. 用户纠正条件时用 reply 简短确认本轮新条件，如“好，那就从深圳北出发。”，不追问，不承诺执行结果。
             3. 其他情况 reply 为 null，补问另行生成。只输出上述 JSON 字段，不编造路线、车次、票价或坐标。
@@ -185,7 +188,7 @@ public class AiIntentService {
             "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction", "travel");
     private static final Set<String> RAIL_PREFERENCE_FIELDS = Set.of(
             "targetTrip", "earliest", "latest", "clearWindow", "clearTransfer", "sessionTransfer", "sessionPreference",
-            "clarification", "collectOnly");
+            "clarification", "collectOnly", "seatType", "availableOnly");
     private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo", "suggested");
     private static final Set<String> ACTIONS = Set.of("STOP", "REMOVE", "PASS", "TRANSFER", "UNCLEAR", "CLEAR");
     private static final Set<String> ALTERNATIVE_FIELDS = Set.of("departureDate", "departureOffsetDays", "origin", "destination");
@@ -508,10 +511,13 @@ public class AiIntentService {
         String latest = text(data, "latest", 5, false);
         if ((earliest != null && !earliest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) ||
                 (latest != null && !latest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))) throw invalid();
+        var seat = text(data,"seatType",16,false);
+        if (seat!=null && !Set.of("二等座","一等座","商务座","硬座","硬卧","软卧","无座","不限").contains(seat)) throw invalid();
+        Boolean stock = data.hasNonNull("availableOnly") ? flag(data,"availableOnly") : null;
         return new RailPreferences(integer(data, "targetTrip", -1, Integer.MAX_VALUE), earliest, latest,
                 flag(data, "clearWindow"), flag(data, "clearTransfer"), flag(data, "sessionTransfer"),
                 flag(data, "sessionPreference"), enumValue(data, "clarification", Clarification.class),
-                flag(data, "collectOnly"));
+                flag(data, "collectOnly"),seat,stock);
     }
 
     private static boolean flag(JsonNode data, String field) {
@@ -621,9 +627,9 @@ public class AiIntentService {
 
     public record RailPreferences(Integer targetTrip, String earliest, String latest, boolean clearWindow,
                                   boolean clearTransfer, boolean sessionTransfer, boolean sessionPreference,
-                                  Clarification clarification, boolean collectOnly) {
+                                  Clarification clarification, boolean collectOnly, String seatType, Boolean availableOnly) {
         boolean hasConditionChange() {
-            return earliest != null || latest != null || clearWindow || clearTransfer
+            return seatType!=null || availableOnly!=null || earliest != null || latest != null || clearWindow || clearTransfer
                     || sessionTransfer || sessionPreference || clarification != null || collectOnly;
         }
     }

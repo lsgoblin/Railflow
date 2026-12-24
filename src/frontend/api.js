@@ -470,7 +470,7 @@ export function createApi({ live = false } = {}) {
     replayCandidates: (body, signal, rank) => request("/api/replay/plans?candidates=true" + (rank ? `&rank=${encodeURIComponent(rank)}` : ""), { method: "POST", body, signal, timeoutMs: 30000 }),
     aiIntent: (body, signal) => request("/api/ai/intent", { method: "POST", body, signal, timeoutMs: 24000 }),
     aiQuestion: (body, signal) => request("/api/ai/question", { method: "POST", body, signal, timeoutMs: 24000 }),
-    aiRailTurn: (body, signal) => request("/api/ai/rail-turn", { method: "POST", body, signal, timeoutMs: null }),
+    aiRailTurn: (body, signal) => request(body.turn ? "/api/ai/rail-turn/live" : "/api/ai/rail-turn", { method: "POST", body, signal, timeoutMs: null }),
     cancelAiRailTurn: (id, reason) => request(
       "/api/ai/rail-turn/" + encodeURIComponent(id) + "?" + new URLSearchParams({ reason }), { method: "DELETE" }),
     // 后置功能保留的旧入口（页面不再挂载）
