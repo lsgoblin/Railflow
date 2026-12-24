@@ -1,4 +1,4 @@
-import { stationNotice } from "./live-board.js?v=live4";
+import { stationNotice } from "./live-board.js?v=live5";
 import { orderTrial } from "./rail-order.js";
 
 function trialOption(plan, body, datasetVersion) {
@@ -28,10 +28,25 @@ const text = (parent, tag, value) => {
   parent.append(child);
   return child;
 };
-const stamp = s => s ? s.source + " " + s.queriedAt.slice(5,19).replace("T"," ") : "";
+const stamp = s => [s.source,s.queriedAt.replace("T"," ")].filter(Boolean).join(" ");
 const time = s => s.slice(5,16).replace("T"," ");
-const states = { PENDING_DATE: "该日尚不可查", NO_MATCH: "暂未查到符合条件的车次，不能据此判断停运",
-  CONNECTION_FAILED: "未找到满足条件的衔接", UPSTREAM_ERROR: "上游查询失败，请重试" };
+function journeyTime({departureAt,arrivalAt}) {
+  const days = (Date.parse(arrivalAt.slice(0,10))-Date.parse(departureAt.slice(0,10)))/86400000;
+  const minutes = Math.round((Date.parse(arrivalAt)-Date.parse(departureAt))/60000);
+  const duration = minutes >= 60 ? Math.floor(minutes/60) + "小时" : "";
+  return time(departureAt) + " — " + arrivalAt.slice(11,16) + (days ? " +" + days + "天" : "") +
+    " · " + duration + (minutes%60 ? minutes%60 + "分" : "");
+}
+function statusText(result) {
+  if (result.reason === "SELECT_STATION") return "请指定可核实的车站";
+  if (result.reason === "EXPIRED") return "余票已过期，请重新查询";
+  switch (result.status) {
+    case "PENDING_DATE": return "该日尚不可查";
+    case "NO_MATCH": return "暂未查到符合条件的车次，不能据此判断停运";
+    case "CONNECTION_FAILED": return "未找到满足条件的衔接";
+    default: return "查询失败，请重试";
+  }
+}
 
 async function post(path, body, signal) {
   const response = await fetch("/api/live/" + path, { method: "POST", signal,
@@ -47,12 +62,11 @@ export function queryLive(body, signal) {
 
 export function describeLive(result, seatType) {
   const lines = result.trains.map(t => {
-    const seats = t.seats.filter(s => !seatType || s.seatType === seatType).map(seatLabel);
-    return [t.trainCode, t.from, time(t.departureAt), "→", t.to, time(t.arrivalAt),
-      seats.join("、"), stamp(t.tickets), stamp(t.price)].filter(Boolean).join(" ");
+    const seats = seatLabels(t.seats.filter(s => !seatType || s.seatType === seatType));
+    return [t.trainCode, t.from, "→", t.to, journeyTime(t),
+      seats.join("、")].filter(Boolean).join(" ");
   });
-  if (result.status !== "MATCHED") lines.push([result.nextDate,states[result.status],result.reason].filter(Boolean).join(" "));
-  if (result.trains.length) lines.push("北京时间，公布价仅供参考。仅比较本次核实的候选。");
+  if (result.status !== "MATCHED") lines.push([result.nextDate,statusText(result)].filter(Boolean).join(" "));
   return lines.join("\n");
 }
 
@@ -87,21 +101,37 @@ function comparison(choices,checked,baseline) {
   return group;
 }
 
-function seatLabel(seat) {
-  const state = { AVAILABLE:"有", NONE:"无", UNKNOWN:"未知", COUNT:seat.count + " 张" }[seat.availability];
-  return seat.seatType + " " + state + " · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
+function seatLabels(seats, expired = false) {
+  const hasPrice = seats.some(s => s.publishedPrice);
+  const labels = seats.map(seat => {
+    const state = { AVAILABLE:"有票", NONE:"无票", UNKNOWN:"余票未知", COUNT:seat.count + " 张" }[seat.availability];
+    const price = seat.publishedPrice ? "公布价 ¥" + seat.publishedPrice : hasPrice ? "价格未知" : "";
+    return [seat.seatType, expired ? "" : state, price].filter(Boolean).join(" · ");
+  });
+  if (!hasPrice) labels.push("价格未知");
+  return labels;
 }
 
 export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames, fitRoute) {
   const output = $("#live-output");
-  let current, controller, expiry, selected, received, active, applied, tracks, lastTime;
+  const refreshButton = $("#live-refresh");
+  const sources = document.createElement("div");
+  $("#history-source summary")?.after(sources);
+  let current, controller, expiry, selected, received, active, applied, tracks;
   const key = () => JSON.stringify([version(),input()]);
   const lines = new Map(), pending = new Map(), checked = new Set(), rows = new Map();
   const verified = new Map();
 
+  function setLoading(loading) {
+    refreshButton.disabled = loading;
+    refreshButton.setAttribute("aria-busy",String(loading));
+    refreshButton.textContent = loading ? "查询中…" : "查询车次";
+  }
   function clear() {
     clearTimeout(expiry);
     controller?.abort();
+    controller = undefined;
+    setLoading(false);
     expanded = false;
     checked.clear();
     tracks?.abort();
@@ -111,12 +141,12 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     pending.clear();
     rows.clear();
     output.replaceChildren();
+    sources.replaceChildren();
   }
   function check() { if (current && current !== key()) clear(); }
   for (const el of document.querySelectorAll("#live-seat,#live-stock")) {
     el.addEventListener("change", () => { clear(); onEdit(); });
   }
-  $("#live-rail").addEventListener("toggle", e => { if (!e.target.open) clear(); redraw(); });
 
   function action(parent,label,fn) {
     const b = text(parent,"button",label);
@@ -134,22 +164,28 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     }
     return pending.get(train);
   }
-  async function loadTrack(train,detail,signal) {
-    detail.textContent = "正在核对经停站…";
+  async function loadTrack(train,{stops,status,source},signal) {
+    status.textContent = "正在核对经停站…";
+    source.replaceChildren();
+    stops.replaceChildren();
     try {
       const data = verified.get(train) ?? await post("track",train,signal);
       if (signal.aborted) return;
-      detail.replaceChildren();
-      for (const s of data.stops) text(detail,"div",s.name + " · " + s.arrival + " / " + s.departure);
-      text(detail,"small",stamp(data.source));
-      if (data.geometry?.status === "READY") {
+      for (const s of data.stops) text(stops,"div",s.name + " · " + s.arrival + " / " + s.departure);
+      if (data.source) text(source,"div","经停 · " + stamp(data.source));
+      const shape = data.geometry;
+      if (shape?.source) text(source,"div",["轨迹",shape.datasetVersion,shape.source].filter(Boolean).join(" · "));
+      if (shape?.status === "READY" && shape.points?.length > 1) {
         verified.set(train,data);
-        lines.set(train,data.geometry);
-        text(detail,"small",data.geometry.source);
-      } else text(detail,"small","无可靠轨迹 · " + (data.reason ?? "请重试"));
+        lines.set(train,shape);
+        const inferred = ["GTFS_PROXY","GTFS_OSM_PROXY","GTFS_OSM_SECTION","HISTORICAL_PROXY","INFERRED_UNVERIFIED"];
+        status.textContent = inferred.includes(shape.sourceType) ? "轨迹含推算，未核验" :
+          shape.sourceType === "HISTORICAL_MATCH" ? "历史匹配轨迹" :
+          shape.accuracy === "APPROXIMATE" ? "轨迹近似截取" : "";
+      } else status.textContent = data.stops.length ? "无可靠轨迹" : "经停与线路暂不可用，请重试";
       redraw();
     } catch {
-      if (!signal.aborted) detail.textContent = "经停查询失败，请重试";
+      if (!signal.aborted) status.textContent = "经停与线路查询失败，请重试";
     }
   }
 
@@ -159,19 +195,26 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     rows.set(train,row);
     output.append(row);
     text(row,"strong",train.trainCode + " · " + train.from + " → " + train.to);
-    text(row,"div",time(train.departureAt) + " — " + time(train.arrivalAt));
-    for (const seat of train.seats) text(row,"div",seatLabel(seat)).dataset.expiredLabel =
-      seat.seatType + " 余票已过期 · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
-    text(row,"small","网上购买标记 · " + (train.canWebBuy == null ? "未知" : train.canWebBuy ? "是" : "否"));
-    text(row,"small",[stamp(train.tickets),stamp(train.price) || "报价未知"].join(" · "));
-    const detail = document.createElement("div");
-    action(row,"经停与线路",() => {
+    text(row,"div",journeyTime(train));
+    const expiredLabels = seatLabels(train.seats,true);
+    seatLabels(train.seats).forEach((label,i) => text(row,"div",label).dataset.expiredLabel = expiredLabels[i]);
+    const section = text(sources,"section","");
+    text(section,"strong",[train.trainCode,train.from + " → " + train.to,time(train.departureAt)].join(" · "));
+    text(section,"div","余票 · " + stamp(train.tickets));
+    if (train.price) text(section,"div","公布价 · " + stamp(train.price));
+    const status = text(row,"small","");
+    const toggle = action(row,"经停与线路",() => {
+      detail.stops.hidden = !detail.stops.hidden;
+      toggle.setAttribute("aria-expanded",String(!detail.stops.hidden));
+      if (detail.stops.hidden) return;
       selected = train;
       redraw();
-      track(train,detail,tracks.signal);
+      if (!detail.stops.childElementCount) track(train,detail,tracks.signal);
     });
-    row.append(stationNotice(train.fromCode, tracks.signal));
-    row.append(detail);
+    toggle.setAttribute("aria-expanded","false");
+    const detail = {status,stops:text(row,"div",""),source:text(section,"div","")};
+    detail.stops.hidden = true;
+    row.append(stationNotice(train.fromCode, tracks.signal, text(section,"div","")));
     return detail;
   }
 
@@ -187,8 +230,9 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     const body = input();
     const choices = received.candidates;
     const { id, plan: result } = choices[index];
-    text(output,"small","北京时间 · 公布价仅供参考，非出票价");
-    if (result.bookingDates?.length) text(output,"small","可查日期 " + bookingWindow(result.bookingDates));
+    sources.replaceChildren();
+    text(sources,"div","北京时间 · 公布价仅供参考，非出票价");
+    if (result.bookingDates?.length) text(result.status === "PENDING_DATE" ? output : sources,"small","可查日期 " + bookingWindow(result.bookingDates));
     if (choices.length > 1) {
       const compare = action(output,"比较所选方案",() => {
         if (checked.size<2) return;
@@ -205,9 +249,12 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       for (let i=0; i<(expanded ? choices.length : Math.min(choices.length,3)); i++) {
         const p = choices[i].plan;
         const t = p.trains[0];
+        const arrival = p.trains.at(-1).arrivalAt;
+        const sameDay = t.departureAt.slice(0,10) === arrival.slice(0,10);
         const label = [i+1 + " · " + p.trains.map(t=>t.trainCode).join(" / "),
-          time(t.departureAt).slice(-5) + " → " + time(p.trains.at(-1).arrivalAt),
-          p.transfers + " 换乘", body.seatType ? metrics(p,p)["公布价"] : ""].filter(Boolean).join("  ");
+          time(t.departureAt).slice(-5) + " → " + (sameDay ? arrival.slice(11,16) : time(arrival)),
+          p.transfers ? p.transfers + " 换乘" : p.legs.length > 1 ? p.legs.length + " 段" : "直达",
+          body.seatType ? metrics(p,p)["公布价"] : ""].filter(Boolean).join("  ");
         const box = document.createElement("input");
         box.type = "checkbox";
         box.checked = checked.has(i);
@@ -218,19 +265,20 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
           compare.disabled = checked.size<2;
         };
         list.append(box);
-        action(list,label + " · " + metrics(p,p)["总耗时"],()=>display(i)).setAttribute("aria-pressed",String(index===i));
+        action(list,label + " · " + metrics(p,p)["总耗时"],()=>{
+          display(i);
+          output.querySelector('[aria-pressed="true"]').focus();
+        }).setAttribute("aria-pressed",String(index===i));
       }
       if (!expanded && choices.length>3) action(output,"更多方案",()=>{ expanded=true; display(index); });
       text(output,"small","查看第 " + (index+1) + " 项，共 " + choices.length + " 项" +
         (applied==null ? "" : " · 已采用第 " + (applied+1) + " 项"));
     }
-    if (!id) text(output,"p",result.reason==="SELECT_STATION" ? "请指定可核实的车站" :
-      states[result.status] + " " + (result.reason ?? ""));
+    if (!id) text(output,"p",statusText(result));
     if (result.nextDate) text(output,"p","待续查日期 · " + result.nextDate);
-    if (result.trains.length) {
-      const cost = result.total ? "公布价合计 ¥" + result.total :
-        result.knownSubtotal ? "已知小计 ¥" + result.knownSubtotal + " · 总价未知" : "价格未知";
-      text(output,"div",body.seatType ? body.seatType + " · " + cost : "选择席别后可汇总公布价");
+    if (result.trains.length > 1 && body.seatType && (result.total || result.knownSubtotal)) {
+      const cost = result.total ? "公布价合计 ¥" + result.total : "已知小计 ¥" + result.knownSubtotal + " · 总价未知";
+      text(output,"div",body.seatType + " · " + cost);
     }
     const details = new Map();
     const signal = tracks.signal;
@@ -263,7 +311,12 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
         details.set(train,show(train));
       });
     }
-    text(output,"small",result.limitations.join(" · "));
+    // Plan sources cover the whole search, not necessarily the displayed segment.
+    const shared = (result.sources ?? []).filter(s => !/\/(tickets|price)$/.test(s.source));
+    if (shared.length) {
+      text(sources,"strong","本次查询");
+      for (const s of shared) text(sources,"div",stamp(s));
+    }
     if (id) {
       const trial = orderTrial(trialOption(result,body,received.datasetVersion),cityNames(),body,async (swapped,signal)=>{
         try {
@@ -284,7 +337,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     if (!received || output.querySelector("[data-live-expired]")) return;
     const notice = document.createElement("p");
     notice.dataset.liveExpired = "";
-    notice.textContent = "余票已过期，路线仅供参考。请刷新后再采用。" + lastTime;
+    notice.textContent = "余票已过期，请重新查询。";
     output.prepend(notice);
     const use = output.querySelector("[data-live-adopt]");
     if (use) use.disabled = true;
@@ -301,7 +354,6 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     received = batch;
     const dates = batch.candidates.flatMap(item=>item.plan.trains.map(t=>Date.parse(t.tickets.queriedAt)));
     until = dates.length ? Math.min(...dates)+30000 : Infinity;
-    lastTime = dates.length ? " 上次查票 " + stamp(batch.candidates[0].plan.trains[0].tickets) : "";
     if (dates.length && !expired()) expiry = setTimeout(expire,Math.max(0,until-now()));
     if (adoptIndex!=null && !expired()) {
       const item = batch.candidates[adoptIndex];
@@ -312,7 +364,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     display(applied ?? 0);
   }
   async function refresh() {
-    const previous = current===key() ? lastTime : "";
+    if (controller && current===key()) return;
     clear();
     const body = input();
     if (!$("#departure-date").value || !$("#transfer-minutes").validity.valid || $("#itinerary").querySelector("input:invalid")) {
@@ -323,6 +375,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     if (body.nodes.length < 2) { output.textContent = "请至少添加两个城市"; redraw(); return; }
     current = key();
     controller = new AbortController();
+    setLoading(true);
     const { signal } = controller;
     output.textContent = "正在核对车站与车次…";
     redraw();
@@ -330,12 +383,16 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       const result = await queryLive(body,signal);
       if (signal.aborted || key()!==current) return;
       accept(result);
-      if (previous && result.candidates[0].plan.status==="UPSTREAM_ERROR") text(output,"small",previous + " · 已失效");
-    } catch (error) {
-      if (!signal.aborted) output.textContent = "查询失败，请重试。" + error.message + previous;
+    } catch {
+      if (!signal.aborted) output.textContent = "查询失败，请重试。";
+    } finally {
+      if (controller?.signal===signal) {
+        controller = undefined;
+        setLoading(false);
+      }
     }
   }
-  $("#live-refresh").onclick = refresh;
+  refreshButton.onclick = refresh;
   // JSON duplicates trains in the summary and legs. Track, focus and draw
   // using the same ordered leg entries that created the detail rows.
   const displayedTrains = () => [...rows.keys()];
@@ -346,7 +403,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     },
     previewing: () => received!=null && active!==applied,
     view() {
-    if (!$("#live-rail").open || $("#live-rail").hidden) return null;
+    if ($("#live-rail").hidden) return null;
     const trains = displayedTrains();
     const shapes = trains.filter(t=>lines.has(t)).map((t,i)=>({key:"live"+i,candidateId:"live"+i,
       role:t===selected ? "selected" : "current",points:lines.get(t).points,source:lines.get(t).source}));

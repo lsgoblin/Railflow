@@ -5,7 +5,7 @@ function append(parent, tag, message) {
   return el;
 }
 
-export function stationNotice(code, parentSignal) {
+export function stationNotice(code, parentSignal, source) {
   const board = document.createElement("details");
   board.className = "station-notice";
   append(board,"summary","出发站当前公告");
@@ -23,14 +23,14 @@ export function stationNotice(code, parentSignal) {
   function clear() {
     controller?.abort();
     data = undefined;
+    source.replaceChildren();
     output.replaceChildren();
   }
   function render() {
     output.replaceChildren();
     if (!data) return;
-    const label = data.source.queriedAt.slice(0,19).replace("T"," ");
-    append(output,"small",data.station + " · " + data.source.source + " · 北京时间 " + label +
-      " 查询。上游可能缓存 30 分钟，检票和正晚点以车站公告为准。");
+    source.textContent = data.station + "公告 · " + data.source.source + " " + data.source.queriedAt.replace("T"," ");
+    append(output,"small",data.station + " · 可能缓存 30 分钟，检票和正晚点以车站公告为准。");
     if (data.omitted) append(output,"small",data.omitted + " 条记录无法核实，已略过。");
     const rows = data.entries.filter(r=>r.trainCode.includes(filter.value.trim().toUpperCase()));
     if (!rows.length) append(output,"p","暂未查到符合条件的车次。");
