@@ -270,7 +270,7 @@ Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapp
 
 Web 从根目录 .env 或进程读取 APIZERO_API_KEY 和 APIZERO_TRAIN_URL=https://v1.apizero.cn/api/train。先运行 schema 安装 V6。共用同一 MySQL 库的实例共享北京时间自然日调用上限 APIZERO_DAILY_LIMIT（默认 20）和 APIZERO_QPS（默认 5）。各实例请配置相同预算，按实际套餐扣除其他调用预留量。失败及重试均占本地预算，实际扣费以平台为准。日志按子功能记录 call、延迟、hit、joined 与错误分类。
 
-在路线编辑器选择城市、车站和日期，展开「动态查车与公布价」，选定席别后点击「查询 / 刷新」。两城先查直达，无匹配再查换乘。多城逐段规划，按核实的换乘候选比较，未选席别仅展示分席别价格。点击「经停与线路」加载选中区间轨迹。历史回放接口仍独立使用。
+在路线编辑器选择城市、车站和日期，条件齐全后自动查车。选定席别或切换仅看有票后自动重查，也可点「查询 / 刷新」。两城先查直达，无匹配再查换乘。多城逐段规划，按核实的换乘候选比较，未选席别仅展示分席别价格。点击「经停与线路」加载选中区间轨迹。历史回放接口仍独立使用。
 
 - POST /api/live/direct 与 /api/live/plans 使用 travelDate 和有序 nodes，每项含 cityId，可指定 arrivalStopId、departureStopId，中间城市可填 stayDays。可选 seatType、availableOnly、minimumTransferMinutes、earliest、latest。例子如下。
 
@@ -279,3 +279,7 @@ Web 从根目录 .env 或进程读取 APIZERO_API_KEY 和 APIZERO_TRAIN_URL=http
 ```
 
 - 示例用于 plans，测试时改为可查日期。direct 仅接收两个节点。POST /api/live/track 接收返回的一条 train。PENDING_DATE 表示窗口外，UPSTREAM_ERROR 时根据 reason 区分 QUOTA、TIMEOUT 等，失败前缀仍可展示。站对和候选覆盖有限。相同编号的拆票区间在无法确认始发日时不拼接，优先使用可核实的直达记录。查询不生成订单或扣款。
+
+新行程使用 POST /api/live/options，输入沿用 plans，可用 rank 查询参数选择 TIME、WAIT 或 GDC 排序。候选按服务端实际数据版本返回，默认展示前三项，可展开更多，勾选两到三项比较。仅在查询时核实的候选内比较。票态 30 秒过期，刷新失败保留条件，不自动改用历史时刻。历史快照仍从我的行程读取，重查后确认保存才更新原记录。
+
+AI 通过回环 POST /api/ai/rail-turn/live 调用相同候选服务，turn 沿用回合结构，外层可传 seatType、availableOnly、rank。查询与比较只预览。取消仍按原请求 ID 处理。保存沿用 /api/itineraries 的会话、账号头、版本和幂等校验。selection.liveSelection 取已采用候选的 id，仅在该会话保存 30 分钟，重启后需重新查询。服务端只保存行程条件、目录信息和区间引用，不写入当前余票或价格。

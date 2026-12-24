@@ -224,7 +224,9 @@
 #live-output article { padding: 9px 0; border-top: 1px solid #c6d6dc; }
 #live-output strong { display: block; color: #15596b; }
 #live-output small { display: block; color: #526571; }
-#route-panel:has(#live-rail[open]) :is(#query-status,#replay-results,#calendar-note) { display: none; }
+#live-output .live-choices[hidden] { display: none; }
+#live-output article:focus { outline: 2px solid #247562; outline-offset: -2px; }
+#live-selection { color: #114d42; line-height: 1.6; white-space: pre-line; font-size: 13px; }
 #live-output .live-choices { display: grid; gap: 4px; margin: 8px 0; }
 #live-output .button { margin: 4px 4px 4px 0; white-space: normal; height: auto; min-height: 32px; }
 #live-output .live-choices .button { margin: 0; text-align: left; justify-content: flex-start; padding: 7px 10px; line-height: 1.55; font-variant-numeric: tabular-nums; }

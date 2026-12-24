@@ -24,7 +24,7 @@ public class LiveOptions {
     }
 
     public record Item(UUID id, Plan plan) {}
-    public record Batch(List<Item> candidates, OffsetDateTime serverTime) {
+    public record Batch(List<Item> candidates, OffsetDateTime serverTime, String datasetVersion) {
         public String status() { return candidates.get(0).plan.status(); }
     }
     record Choice(Instant expires, ObjectNode snapshot) {}
@@ -63,7 +63,7 @@ public class LiveOptions {
         }
         var items = plans.stream().map(plan -> new Item("MATCHED".equals(plan.status())
                 ? selections.add(snapshot(input,plan,version),Instant.now()) : null,plan)).toList();
-        return new Batch(items,OffsetDateTime.now(LiveRail.ZONE));
+        return new Batch(items,OffsetDateTime.now(LiveRail.ZONE),version);
     }
 
     static void sort(List<Plan> plans, String rank) {

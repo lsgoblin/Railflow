@@ -41,7 +41,7 @@ class LivePlanner {
     }
     record Plan(String status, LocalDate nextDate, String reason, List<Leg> legs, List<Train> trains,
                 int transfers, String knownSubtotal, String total, int missingPrices,
-                List<String> limitations, List<LiveRail.Stamp> sources) {}
+                List<String> limitations, List<LiveRail.Stamp> sources, List<LocalDate> bookingDates) {}
 
     @PostMapping("/api/live/plans")
     Plan plan(@RequestBody Request request) {
@@ -64,7 +64,7 @@ class LivePlanner {
             }
         }
         List<Plan> results = new ArrayList<>();
-        results.add(summarize(best,request.seatType(),search.limits,search.sources));
+        results.add(summarize(best,request.seatType(),search.limits,search.sources,search.dates));
         if (!compare || !best.complete()) return results;
         // Reuse verified options from this search. A replacement must preserve the next boarding day.
         for (var leg : best.legs) {
@@ -74,7 +74,7 @@ class LivePlanner {
                 legs.addAll(suffix.legs);
                 if (results.stream().anyMatch(p -> p.legs.equals(legs)) || legs.stream().flatMap(l -> l.trains.stream())
                         .anyMatch(t -> !t.tickets().queriedAt().plusSeconds(30).isAfter(now))) continue;
-                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources));
+                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources,search.dates));
                 if (results.size()==4) return results;
             }
             if (leg.trains.size()!=1) continue;
@@ -84,7 +84,7 @@ class LivePlanner {
                 if (leg.index+1<best.legs.size() && !other.arrivalAt().toLocalDate().equals(chosen.arrivalAt().toLocalDate())) continue;
                 var legs = new ArrayList<>(best.legs);
                 legs.set(leg.index,new Leg(leg.index,leg.travelDate,List.of(other),List.of(),true));
-                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources));
+                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources,search.dates));
                 if (best.legs.size()>1 && results.size()==4) return results;
             }
         }
@@ -92,6 +92,11 @@ class LivePlanner {
     }
 
     static Plan summarize(Path path, String seat, Set<String> limits, Set<LiveRail.Stamp> sources) {
+        return summarize(path,seat,limits,sources,List.of());
+    }
+
+    static Plan summarize(Path path, String seat, Set<String> limits, Set<LiveRail.Stamp> sources,
+                          List<LocalDate> dates) {
         var trains = path.legs.stream().flatMap(l -> l.trains.stream()).toList();
         BigDecimal sum = BigDecimal.ZERO;
         int missing = 0;
@@ -103,7 +108,7 @@ class LivePlanner {
         }
         String subtotal = missing==trains.size() ? null : sum.setScale(2).toPlainString();
         return new Plan(path.status,path.nextDate,path.reason,path.legs,trains,path.changes(),subtotal,
-                path.complete() && missing==0 ? subtotal : null,missing,List.copyOf(limits),List.copyOf(sources));
+                path.complete() && missing==0 ? subtotal : null,missing,List.copyOf(limits),List.copyOf(sources),List.copyOf(dates));
     }
 
     static LocalDate onwards(Train train, Integer days) {
@@ -130,6 +135,7 @@ class LivePlanner {
         final CityCatalog.Snapshot directory;
         final Map<String,Map<String,Integer>> links;
         boolean compare;
+        List<LocalDate> dates = List.of();
         final Map<Step,List<Path>> transfers = new HashMap<>();
         final Map<Step,List<Train>> directOptions = new HashMap<>();
         final Map<Step,Path> memo = new HashMap<>();
@@ -149,6 +155,7 @@ class LivePlanner {
                 return new Result("UPSTREAM_ERROR",day,List.of(),"SEARCH_TIMEOUT",List.of(),List.of());
             var result = direct.search(directory,new Request(day.toString(),List.of(a,b),input.seatType(),
                     input.availableOnly(),input.minimumTransferMinutes(),input.earliest(),input.latest()),day,first);
+            if (dates.isEmpty()) dates = result.bookingDates();
             sources.addAll(result.sources());
             if (result.reason()!=null) limits.add(result.reason());
             return result;

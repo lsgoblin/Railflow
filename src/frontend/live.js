@@ -1,3 +1,25 @@
+import { orderTrial } from "./rail-order.js";
+
+function trialOption(plan, body, datasetVersion) {
+  if (plan?.status!=="MATCHED") return null;
+  const travelSeconds = plan.legs.reduce((seconds,leg)=>seconds+
+    (Date.parse(leg.trains.at(-1).arrivalAt)-Date.parse(leg.trains[0].departureAt))/1000,0);
+  const elapsed = (Date.parse(plan.trains.at(-1).arrivalAt)-Date.parse(plan.trains[0].departureAt))/1000;
+  return { plan:{...plan,live:true,nodes:body.nodes,datasetVersion},
+    metrics:{travelSeconds,staySeconds:elapsed-travelSeconds} };
+}
+
+function bookingWindow(dates) {
+  const days = [...new Set(dates)].sort();
+  const spans = [];
+  for (const day of days) {
+    const previous = spans.at(-1);
+    if (previous && Date.parse(day)-Date.parse(previous.end)===86400000) previous.end=day;
+    else spans.push({start:day,end:day});
+  }
+  return spans.map(({start,end})=>start===end ? start : start+" 至 "+end).join("、");
+}
+
 const $ = selector => document.querySelector(selector);
 const text = (parent, tag, value) => {
   const child = document.createElement(tag);
@@ -69,11 +91,11 @@ function seatLabel(seat) {
   return seat.seatType + " " + state + " · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
 }
 
-export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
+export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames) {
   const output = $("#live-output");
   let current, controller, expiry, selected, received, active, applied, tracks, lastTime;
   const key = () => JSON.stringify([version(),input()]);
-  const lines = new Map(), pending = new Map(), checked = new Set();
+  const lines = new Map(), pending = new Map(), checked = new Set(), rows = new Map();
 
   function clear() {
     clearTimeout(expiry);
@@ -84,6 +106,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     current = selected = received = active = applied = undefined;
     lines.clear();
     pending.clear();
+    rows.clear();
     output.replaceChildren();
   }
   function check() { if (current && current !== key()) clear(); }
@@ -124,6 +147,8 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
 
   function show(train) {
     const row = document.createElement("article");
+    row.tabIndex=-1;
+    rows.set(train,row);
     output.append(row);
     text(row,"strong",train.trainCode + " · " + train.from + " → " + train.to);
     text(row,"div",time(train.departureAt) + " — " + time(train.arrivalAt));
@@ -145,6 +170,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     tracks = new AbortController();
     lines.clear();
     pending.clear();
+    rows.clear();
     selected = undefined;
     active = index;
     output.replaceChildren();
@@ -152,6 +178,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     const choices = received.candidates;
     const { id, plan: result } = choices[index];
     text(output,"small","北京时间 · 公布价仅供参考，非出票价");
+    if (result.bookingDates?.length) text(output,"small","可查日期 " + bookingWindow(result.bookingDates));
     if (choices.length > 1) {
       const compare = action(output,"比较所选方案",() => {
         if (checked.size<2) return;
@@ -170,7 +197,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
         const t = p.trains[0];
         const label = [i+1 + " · " + p.trains.map(t=>t.trainCode).join(" / "),
           time(t.departureAt).slice(-5) + " → " + time(p.trains.at(-1).arrivalAt),
-          p.transfers + " 换乘", metrics(p,p)["公布价"]].filter(Boolean).join("  ");
+          p.transfers + " 换乘", body.seatType ? metrics(p,p)["公布价"] : ""].filter(Boolean).join("  ");
         const box = document.createElement("input");
         box.type = "checkbox";
         box.checked = checked.has(i);
@@ -222,6 +249,15 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
       });
     }
     text(output,"small",result.limitations.join(" · "));
+    if (id) {
+      const trial = orderTrial(trialOption(result,body,received.datasetVersion),cityNames(),body,async (swapped,signal)=>{
+        try {
+          const batch = await queryLive(swapped,signal);
+          return {ok:true,data:{candidates:[trialOption(batch.candidates[0].plan,swapped,batch.datasetVersion)]}};
+        } catch { return {ok:false}; }
+      });
+      if (trial) output.append(trial);
+    }
     redraw();
     if (applied===index) {
       const signal = tracks.signal;
@@ -243,6 +279,11 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
   function accept(batch, adoptIndex = null) {
     clear();
     current = key();
+    if (input().datasetVersion!==batch.datasetVersion) {
+      output.textContent="铁路目录已变化，请刷新页面后重新查询。";
+      redraw();
+      return;
+    }
     received = batch;
     const dates = batch.candidates.flatMap(item=>item.plan.trains.map(t=>Date.parse(t.tickets.queriedAt)));
     until = dates.length ? Math.min(...dates)+30000 : Infinity;
@@ -261,6 +302,11 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
     const previous = current===key() ? lastTime : "";
     clear();
     const body = input();
+    if (!$("#departure-date").value || !$("#transfer-minutes").validity.valid || $("#itinerary").querySelector("input:invalid")) {
+      output.textContent="请检查出发日期、换乘间隔和停留天数。";
+      redraw();
+      return;
+    }
     if (body.nodes.length < 2) { output.textContent = "请至少添加两个城市"; redraw(); return; }
     current = key();
     controller = new AbortController();
@@ -278,6 +324,10 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit) {
   }
   $("#live-refresh").onclick = refresh;
   return { clear, check, refresh, accept,
+    focus(key) {
+      const train = received?.candidates[active]?.plan.trains.filter(t=>lines.has(t))[Number(key.slice(4))];
+      if (train) { selected=train; rows.get(train)?.focus(); redraw(); }
+    },
     previewing: () => received!=null && active!==applied,
     view() {
     if (!$("#live-rail").open || $("#live-rail").hidden) return null;

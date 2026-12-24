@@ -3,8 +3,8 @@ import { secondsLabel } from "./route-comparison.js";
 
 function summary(candidate, names) {
   const { plan, metrics } = candidate;
-  const transfers = plan.legs.reduce((total, leg) => total + leg.transfers, 0);
-  const simulated = plan.legs.some(l => l.trains.some(t => t.trip.calendarSource?.startsWith("SIMULATED_")));
+  const transfers = plan.live ? plan.transfers : plan.legs.reduce((total, leg) => total + leg.transfers, 0);
+  const simulated = !plan.live && plan.legs.some(l => l.trains.some(t => t.trip.calendarSource?.startsWith("SIMULATED_")));
   return names.map((name, i) => name + (plan.nodes[i].stayDays ? "（" + plan.nodes[i].stayDays + "天）" : ""))
     .join(" → ") + " · 交通 " + secondsLabel(metrics.travelSeconds) + " · 换乘 " + transfers +
     " 次 · 停留 " + secondsLabel(metrics.staySeconds) + (simulated ? " · 含模拟推算" : "");
