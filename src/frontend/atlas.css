@@ -225,3 +225,11 @@
 #live-output strong { display: block; color: #15596b; }
 #live-output small { display: block; color: #526571; }
 #route-panel:has(#live-rail[open]) :is(#query-status,#replay-results,#calendar-note) { display: none; }
+#live-output .live-choices { display: grid; gap: 4px; margin: 8px 0; }
+#live-output .button { margin: 4px 4px 4px 0; white-space: normal; height: auto; min-height: 32px; }
+#live-output .live-choices .button { margin: 0; text-align: left; justify-content: flex-start; padding: 7px 10px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+#live-output .live-choices [aria-pressed="true"] { background: #e0f3ec; color: #114d42; border-color: #338574; box-shadow: inset 3px 0 #247562; }
+#live-output .live-choices { grid-template-columns: 20px 1fr; align-items: center; }
+.live-metric { display: grid; grid-template-columns: repeat(var(--cols),minmax(0,1fr)); gap: 6px; border-bottom: 1px solid #d6e3e2; padding: 5px 0; }
+.live-metric b { grid-column: 1/-1; font-size: 12px; }
+@media(max-width: 767px) { .live-metric { grid-template-columns: 1fr; } }

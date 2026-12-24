@@ -1694,11 +1694,17 @@ function renderResults() {
 
 function liveInput() {
   return { ...planBody(nodes, departure.value, null, transfer.value ? Number(transfer.value) : (context?.defaultMinimumTransferMinutes ?? 30)),
-    travelDate: departure.value, earliest: $("#rail-start").value || null, latest: $("#rail-end").value || null,
+    rank: railRank.value, travelDate: departure.value, earliest: $("#rail-start").value || null, latest: $("#rail-end").value || null,
     seatType: $("#live-seat").value || null, availableOnly: $("#live-stock").checked };
 }
 const live = mountLive(liveInput, () => [visibleTrip, routeVersion], renderMap,
-  () => serverTime ? serverTime + performance.now() - contextLoadedAt : Date.now());
+  () => serverTime ? serverTime + performance.now() - contextLoadedAt : Date.now(),
+  (id,result,body) => {
+    const trip = trips.get(visibleTrip);
+    trip.liveChoice = { id, body, segments: result.trains.map(({trainCode,from,to,departureAt,arrivalAt}) =>
+      ({trainCode,from,to,departureAt,arrivalAt})) };
+    edited();
+  }, () => { invalidateComparison(); invalidateAi(); live.refresh(); });
 
 function currentRoutes() {
   if (live.view()) return live.view();
@@ -1758,7 +1764,7 @@ function renderMap() {
     }
   });
   if (dynamic?.train) {
-    for (const code of [dynamic.train.fromCode,dynamic.train.toCode]) {
+    for (const code of new Set(dynamic.trains.flatMap(t => [t.fromCode,t.toCode]))) {
       const station = stationIndex.get(code);
       if (station && !markers.some(m => m.stopId === code))
         markers.push({ kind: "station", coord: coordinate(station), name: station.stopName, stopId: code });

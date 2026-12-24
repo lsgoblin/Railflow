@@ -45,10 +45,15 @@ class LivePlanner {
 
     @PostMapping("/api/live/plans")
     Plan plan(@RequestBody Request request) {
+        return choices(request,false).get(0);
+    }
+
+    List<Plan> choices(Request request, boolean compare) {
         var dataset = direct.datasets.resolveActive();
         var directory = direct.catalog.load(dataset.row());
         var day = request.validate(directory);
         var search = new Search(request,directory,CrossStationTransfers.load(dataset,directory));
+        search.compare = compare;
         var best = search.solve(0,day);
         var now = OffsetDateTime.now(LiveRail.ZONE);
         for (var leg : best.legs) {
@@ -58,7 +63,32 @@ class LivePlanner {
                 break;
             }
         }
-        return summarize(best,request.seatType(),search.limits,search.sources);
+        List<Plan> results = new ArrayList<>();
+        results.add(summarize(best,request.seatType(),search.limits,search.sources));
+        if (!compare || !best.complete()) return results;
+        // Reuse verified options from this search. A replacement must preserve the next boarding day.
+        for (var leg : best.legs) {
+            var step = new Step(leg.index,leg.travelDate);
+            for (var suffix : search.transfers.getOrDefault(step,List.of())) {
+                var legs = new ArrayList<>(best.legs.subList(0,leg.index));
+                legs.addAll(suffix.legs);
+                if (results.stream().anyMatch(p -> p.legs.equals(legs)) || legs.stream().flatMap(l -> l.trains.stream())
+                        .anyMatch(t -> !t.tickets().queriedAt().plusSeconds(30).isAfter(now))) continue;
+                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources));
+                if (results.size()==4) return results;
+            }
+            if (leg.trains.size()!=1) continue;
+            var chosen = leg.trains.get(0);
+            for (var other : search.directOptions.getOrDefault(new Step(leg.index,leg.travelDate),List.of())) {
+                if (other.equals(chosen) || !other.tickets().queriedAt().plusSeconds(30).isAfter(now)) continue;
+                if (leg.index+1<best.legs.size() && !other.arrivalAt().toLocalDate().equals(chosen.arrivalAt().toLocalDate())) continue;
+                var legs = new ArrayList<>(best.legs);
+                legs.set(leg.index,new Leg(leg.index,leg.travelDate,List.of(other),List.of(),true));
+                results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources));
+                if (best.legs.size()>1 && results.size()==4) return results;
+            }
+        }
+        return results;
     }
 
     static Plan summarize(Path path, String seat, Set<String> limits, Set<LiveRail.Stamp> sources) {
@@ -99,6 +129,9 @@ class LivePlanner {
         final Request input;
         final CityCatalog.Snapshot directory;
         final Map<String,Map<String,Integer>> links;
+        boolean compare;
+        final Map<Step,List<Path>> transfers = new HashMap<>();
+        final Map<Step,List<Train>> directOptions = new HashMap<>();
         final Map<Step,Path> memo = new HashMap<>();
         final Set<String> limits = new LinkedHashSet<>();
         final Set<LiveRail.Stamp> sources = new LinkedHashSet<>();
@@ -127,6 +160,7 @@ class LivePlanner {
             var a = input.nodes().get(index);
             var b = input.nodes().get(index+1);
             var directResult = query(a,b,day,index==0);
+            directOptions.put(step,directResult.trains());
             Path best = new Path(List.of(),directResult.status(),day,directResult.reason());
             if (!directResult.trains().isEmpty()) {
                 best = new Path(List.of(),"NO_MATCH",day,null);
@@ -176,7 +210,11 @@ class LivePlanner {
                     if (!segments.isArray() || segments.size()<2) { limits.add("UNVERIFIED_TRANSFER"); continue; }
                     var path = checkProposal(index,day,a,b,proposal,segments);
                     if (path.beats(best) || best.legs.isEmpty() && "NO_MATCH".equals(best.status)) best = path;
-                    if (best.complete() && best.changes()==1) break;
+                    if (compare && path.complete()) {
+                        var verified = transfers.computeIfAbsent(new Step(index,day),k -> new ArrayList<>());
+                        if (!verified.contains(path)) verified.add(path);
+                        if (verified.size()>=4 && best.changes()==1) break;
+                    } else if (!compare && best.complete() && best.changes()==1) break;
                 }
             } catch (LiveRail.Failure e) {
                 limits.add(e.getMessage());
