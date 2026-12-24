@@ -92,7 +92,7 @@ function seatLabel(seat) {
   return seat.seatType + " " + state + " · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
 }
 
-export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames) {
+export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames, fitRoute) {
   const output = $("#live-output");
   let current, controller, expiry, selected, received, active, applied, tracks, lastTime;
   const key = () => JSON.stringify([version(),input()]);
@@ -232,6 +232,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
           if (signal.aborted) break;
           await track(t,detail,signal);
         }
+        if (!signal.aborted && lines.size) fitRoute();
       });
       const use = action(output,applied===index ? "已采用" : "采用方案",async () => {
         if (current!==key() || expired()) return expire();
@@ -325,15 +326,18 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     }
   }
   $("#live-refresh").onclick = refresh;
+  // JSON duplicates trains in the summary and legs. Track, focus and draw
+  // using the same ordered leg entries that created the detail rows.
+  const displayedTrains = () => [...rows.keys()];
   return { clear, check, refresh, accept,
     focus(key) {
-      const train = received?.candidates[active]?.plan.trains.filter(t=>lines.has(t))[Number(key.slice(4))];
+      const train = displayedTrains().filter(t=>lines.has(t))[Number(key.slice(4))];
       if (train) { selected=train; rows.get(train)?.focus(); redraw(); }
     },
     previewing: () => received!=null && active!==applied,
     view() {
     if (!$("#live-rail").open || $("#live-rail").hidden) return null;
-    const trains = received?.candidates[active]?.plan.trains ?? [];
+    const trains = displayedTrains();
     const shapes = trains.filter(t=>lines.has(t)).map((t,i)=>({key:"live"+i,candidateId:"live"+i,
       role:t===selected ? "selected" : "current",points:lines.get(t).points,source:lines.get(t).source}));
     return { lines:shapes, missing:trains.length-shapes.length, plan:null, train:selected ?? trains[0], trains };

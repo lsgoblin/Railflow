@@ -1,4 +1,4 @@
-import { mountLive, describeLive } from "./live.js?v=live4";
+import { mountLive, describeLive } from "./live.js?v=live6";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import { mountTerrain } from "./terrain.js?v=national1";
@@ -1429,7 +1429,7 @@ const live = mountLive(liveInput, () => [visibleTrip, routeVersion], () => { ren
   }, () => {
     Object.assign(trips.get(visibleTrip),{seatType:$("#live-seat").value,availableOnly:$("#live-stock").checked});
     invalidateComparison(); invalidateAi(); recalculate();
-  }, () => nodes.map(n => n.city.name));
+  }, () => nodes.map(n => n.city.name), () => map?.fit(mapPadding()));
 
 function currentRoutes() {
   if (live.view()) return live.view();
