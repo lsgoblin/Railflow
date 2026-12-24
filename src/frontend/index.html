@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=live2">
+  <link rel="stylesheet" href="./atlas.css?v=live3">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -116,6 +116,16 @@
             </details>
             <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
           </div>
+        <details id="live-board">
+          <summary>车站大屏</summary>
+          <small>查看车站当前公告，与行程日期无关。</small>
+          <div class="board-search">
+            <input class="date-input" id="board-station" aria-label="车站名称或站码" placeholder="站名或站码，如北京南">
+            <button id="board-query" class="panel-tab" type="button">查询大屏</button>
+          </div>
+          <input class="date-input" id="board-filter" type="search" aria-label="筛选车次" placeholder="按车次筛选">
+          <div id="board-output" role="status"></div>
+        </details>
         <details id="live-rail" open>
           <summary>动态查车与公布价</summary>
           <label>席别 <select class="date-input" id="live-seat"><option value="">不限</option><option>二等座</option><option>一等座</option><option>商务座</option><option>硬座</option><option>硬卧</option><option>软卧</option><option>无座</option></select></label>
@@ -208,6 +218,6 @@
   </dialog>
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=live2"></script>
+  <script type="module" src="./app.js?v=live3"></script>
 </body>
 </html>

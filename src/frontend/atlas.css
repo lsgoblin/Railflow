@@ -235,3 +235,11 @@
 .live-metric { display: grid; grid-template-columns: repeat(var(--cols),minmax(0,1fr)); gap: 6px; border-bottom: 1px solid #d6e3e2; padding: 5px 0; }
 .live-metric b { grid-column: 1/-1; font-size: 12px; }
 @media(max-width: 767px) { .live-metric { grid-template-columns: 1fr; } }
+#live-board { margin-top: 12px; font-size: 14px; line-height: 1.65; }
+#live-board summary { cursor: pointer; font-weight: 600; }
+.board-search { display: flex; gap: 8px; margin-block: 8px; }
+.board-search input { flex: 1; min-width: 0; }
+#board-filter { width: 100%; }
+#board-output { max-height: 35vh; overflow: auto; overflow-wrap: anywhere; }
+#board-output small { display: block; margin: 6px 0; }
+#board-output article { padding: 8px 0; border-top: 1px solid #c6d6dc; font-variant-numeric: tabular-nums; }

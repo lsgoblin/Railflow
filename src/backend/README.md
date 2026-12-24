@@ -283,3 +283,5 @@ Web 从根目录 .env 或进程读取 APIZERO_API_KEY 和 APIZERO_TRAIN_URL=http
 新行程使用 POST /api/live/options，输入沿用 plans，可用 rank 查询参数选择 TIME、WAIT 或 GDC 排序。候选按服务端实际数据版本返回，默认展示前三项，可展开更多，勾选两到三项比较。仅在查询时核实的候选内比较。票态 30 秒过期，刷新失败保留条件，不自动改用历史时刻。历史快照仍从我的行程读取，重查后确认保存才更新原记录。
 
 AI 通过回环 POST /api/ai/rail-turn/live 调用相同候选服务，turn 沿用回合结构，外层可传 seatType、availableOnly、rank。查询与比较只预览。取消仍按原请求 ID 处理。保存沿用 /api/itineraries 的会话、账号头、版本和幂等校验。selection.liveSelection 取已采用候选的 id，仅在该会话保存 30 分钟，重启后需重新查询。服务端只保存行程条件、目录信息和区间引用，不写入当前余票或价格。
+
+车站大屏支持完整站名或站码，也可从车次打开出发站。GET /api/live/board?station=JJG 经本地目录和上游核对车站后查询 station-info，使用统一预算。显示北京时间、查询来源和上游返回的检票信息。上游可能缓存 30 分钟，以现场公告为准。筛选仅在当前结果内进行，行程日期不参与查询。
