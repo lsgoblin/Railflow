@@ -265,3 +265,7 @@ Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapp
 | 27 | 收敛两项“同名但不兼容”残留：① 状态 CHECK 不只比对约束名，改读 `information_schema.check_constraints.check_clause`，归一化字符集前缀/转义引号/反引号/大小写/空白后比较 `IN` 允许值集合（集合相等，顺序无关），非 `IN` 表达式按归一化文本比较；② 所有字符列校验 `character_set_name`（标识列另要求 `utf8mb4_bin`，`sha256` 为 `ascii`），不再只查标识列排序规则；同时同步运行说明的单测数（33→43） | 单测 14 项（新增同名窄集合、缺一个允许值、非 `IN` 表达式不符、非标识列 latin1、字符集归一化）；test 库隔离 `fix27_` 前缀表实测：正常结构 `SCHEMA_READY`/exit 0，窄集合与 `stop_name` latin1 均 `SCHEMA_NOT_READY`/exit 4 且 `schema_version` 0 行；dev/test 真实库 `SCHEMA_READY`、active 指针 1/5 不变 |
 | 08 | CHECK `IN` 字面值改为大小写敏感比较：`checkClauseSatisfies` 不再把允许值/实际值 `toLowerCase`；`inListValues` 用归一化形式判断结构、从原始 `check_clause` 提取字面值并保留大小写；仅归一化关键字/空白/引号/字符集前缀/外层括号 | 新增 `lowercaseCheckValuesAreRejected`；`mvn -o test` 44/44；test 库隔离 `fix27_` 全小写允许值 exit 4 `SCHEMA_NOT_READY`、0 行，原窄集合/latin1/正常结构不回归 |
 | 11/19-01/02 | `web` profile 同源挂载 `src/frontend`（`WebStaticConfig`，`/` 转发 `index.html`，默认 `src/frontend`，可用 `--railflow.frontend.dir` 覆盖）；普通 Web 启动仍不建表/不导入 | `/`、`/index.html`、`/app.js` 200 且 `text/javascript`；页面与 `/api/mvp/**` 同源；schema/import 不挂载静态文件 |
+
+### 动态铁路
+
+Web 从根目录 .env 或进程读取 APIZERO_API_KEY 和 APIZERO_TRAIN_URL=https://v1.apizero.cn/api/train。先运行 schema 安装 V6。共用同一 MySQL 库的实例共享北京时间自然日调用上限 APIZERO_DAILY_LIMIT（默认 20）和 APIZERO_QPS（默认 5）。各实例请配置相同预算，按实际套餐扣除其他调用预留量。失败及重试均占本地预算，实际扣费以平台为准。日志按子功能记录 call、延迟、hit、joined 与错误分类。
