@@ -74,21 +74,41 @@ export function mountLive(input, version, redraw, now) {
   $("#live-refresh").onclick = async () => {
     clear();
     const body = input();
-    if (body.nodes.length !== 2) { output.textContent = "请添加两个城市"; return; }
+    if (body.nodes.length < 2) { output.textContent = "请至少添加两个城市"; redraw(); return; }
     current = key();
     controller = new AbortController();
     const { signal } = controller;
     output.textContent = "正在核对车站与车次…";
     redraw();
     try {
-      const result = await post("direct",body,signal);
+      let result = await post(body.nodes.length === 2 ? "direct" : "plans",body,signal);
+      if (result.status === "NO_MATCH" && body.nodes.length === 2 && !signal.aborted)
+        result = await post("plans",body,signal);
       if (signal.aborted || key() !== current) return;
       output.replaceChildren();
       text(output,"small","北京时间 · 公布价仅供参考，非出票价");
       if (result.bookingDates?.length) text(output,"small","可查至 " + result.bookingDates.at(-1));
       if (result.status !== "MATCHED") text(output,"p",result.reason === "SELECT_STATION" ?
         "车站无法唯一核实，请指定其他车站" : (states[result.status] + " " + (result.reason ?? "")));
-      for (const train of result.trains) show(train,signal);
+      if (result.legs) {
+        if (result.nextDate) text(output,"p","待续查日期 · " + result.nextDate);
+        if (result.trains.length) {
+          text(output,"strong","已核实区间 · 换乘 " + result.transfers + " 次");
+          const cost = result.total ? "公布价合计 ¥" + result.total :
+            result.knownSubtotal ? "已知小计 ¥" + result.knownSubtotal + " · 总价未知" : "价格未知";
+          text(output,"div",body.seatType ? body.seatType + " · " + cost : "选择席别后可汇总公布价");
+        }
+        for (const leg of result.legs) {
+          if (leg.index) text(output,"p","停留 " + (body.nodes[leg.index].stayDays ?? 1) + " 天 · " + leg.travelDate + " 续程");
+          leg.trains.forEach((train,i) => {
+            const connection = leg.connections[i-1];
+            if (i) text(output,"p","换乘间隔 " + connection.waitSeconds / 60 + " 分钟" +
+              (connection.crossSeconds ? " · 跨站接驳至少 " + Math.ceil(connection.crossSeconds/60) + " 分钟" : " · 同站"));
+            show(train,signal);
+          });
+        }
+        text(output,"small",result.limitations.join(" · "));
+      } else for (const train of result.trains) show(train,signal);
       if (result.trains.length) {
         const until = Math.min(...result.trains.map(t => Date.parse(t.tickets.queriedAt))) + 30000;
         expiry = setTimeout(() => {

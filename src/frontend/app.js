@@ -1740,8 +1740,10 @@ function renderMap() {
     const last = index === displayNodes.length - 1;
     const arrival = shownPlan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
     const departure = shownPlan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
-    const code = first ? dynamic?.train?.fromCode : last ? dynamic?.train?.toCode : null;
-    const station = stationIndex.get(code) ?? (first ? departure : last ? arrival : null);
+    const endpoints = [dynamic?.train?.fromCode, dynamic?.train?.toCode];
+    const point = endpoints.map(code => stationIndex.get(code)).find(s =>
+      s && catalogStations.some(entry => entry.cityId === node.city.cityId && entry.station.stopId === s.stopId));
+    const station = point ?? (first ? departure : last ? arrival : null);
     markers.push({
       kind: first ? "start" : last ? "end" : "waypoint",
       coord: coordinate(station ?? node.city),
@@ -1755,6 +1757,13 @@ function renderMap() {
       }
     }
   });
+  if (dynamic?.train) {
+    for (const code of [dynamic.train.fromCode,dynamic.train.toCode]) {
+      const station = stationIndex.get(code);
+      if (station && !markers.some(m => m.stopId === code))
+        markers.push({ kind: "station", coord: coordinate(station), name: station.stopName, stopId: code });
+    }
+  }
   for (const leg of shownPlan?.legs ?? []) {
     leg.trains.forEach((train, index) => {
       const key = trainKey(leg, index);
