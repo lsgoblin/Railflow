@@ -2,6 +2,8 @@ package com.railflow.rail;
 
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.mapper.TripMapper;
+import com.railflow.rail.model.StopTimeRow;
+import com.railflow.rail.model.TripRow;
 import java.time.*;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
@@ -59,6 +61,13 @@ class LiveTrack {
                 if (!reply.rows("stops").get(i).path("is_enabled").asBoolean(false))
                     return new Detail(segment,source,null,"UNVERIFIED_ORDER");
             }
+            // A train can change its public code en route. A known trip must verify
+            // its own stops; never substitute a namesake when that verification fails.
+            var exact = trips.findTrip(dataset.id,train.trainNo());
+            if (exact!=null) {
+                var line = verifiedTrip(dataset.id,dataset.versionName,train,exact,names,a,b);
+                return new Detail(segment,source,line,line==null ? "NO_VERIFIED_ROUTE" : line.reason());
+            }
             var candidates = trips.findSegmentPairs(dataset.id,train.fromCode(),train.toCode()).stream()
                     .filter(p -> train.trainCode().equals(TripService.trainName(p.tripShortName,p.routeShortName,p.tripId)))
                     .toList();
@@ -75,6 +84,17 @@ class LiveTrack {
         } catch (LiveRail.Failure e) {
             return new Detail(stops,source,null,e.getMessage());
         }
+    }
+
+    MvpDtos.SegmentGeometry verifiedTrip(long datasetId, String version, Train train, TripRow trip,
+                                         List<String> names, int a, int b) {
+        if (!train.trainNo().equals(trip.tripId)) return null;
+        List<StopTimeRow> local = trips.findStopTimes(datasetId,trip.tripId);
+        if (!sameRoute(names,local.stream().map(s -> s.stopName).toList(),a,b)
+                || !train.fromCode().equals(local.get(a).stopId)
+                || !train.toCode().equals(local.get(b).stopId)
+                || local.get(a).stopSequence >= local.get(b).stopSequence) return null;
+        return geometry.clipTrip(datasetId,version,trip.tripId,trip,local,a,b,null);
     }
 
     static boolean sameRoute(List<String> live, List<String> local, int a, int b) {
