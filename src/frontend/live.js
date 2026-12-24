@@ -1,3 +1,4 @@
+import { stationNotice } from "./live-board.js?v=live4";
 import { orderTrial } from "./rail-order.js";
 
 function trialOption(plan, body, datasetVersion) {
@@ -91,7 +92,7 @@ function seatLabel(seat) {
   return seat.seatType + " " + state + " · " + (seat.publishedPrice ? "¥" + seat.publishedPrice : "价格未知");
 }
 
-export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames, openBoard) {
+export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityNames) {
   const output = $("#live-output");
   let current, controller, expiry, selected, received, active, applied, tracks, lastTime;
   const key = () => JSON.stringify([version(),input()]);
@@ -161,7 +162,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       redraw();
       track(train,detail,tracks.signal);
     });
-    action(row,"出发站大屏",() => openBoard(train.fromCode));
+    row.append(stationNotice(train.fromCode, tracks.signal));
     row.append(detail);
     return detail;
   }

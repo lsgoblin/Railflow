@@ -1,5 +1,4 @@
-import { mountLive, describeLive } from "./live.js?v=live3";
-import { mountBoard } from "./live-board.js";
+import { mountLive, describeLive } from "./live.js?v=live4";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js";
 import { mountTerrain } from "./terrain.js?v=national1";
@@ -1415,7 +1414,6 @@ function liveInput() {
     rank: railRank.value, travelDate: departure.value, earliest: $("#rail-start").value || null, latest: $("#rail-end").value || null,
     seatType: $("#live-seat").value || null, availableOnly: $("#live-stock").checked };
 }
-const openBoard = mountBoard(stationIndex);
 const liveNow = () => serverTime ? serverTime + performance.now() - contextLoadedAt : Date.now();
 const live = mountLive(liveInput, () => [visibleTrip, routeVersion], () => { renderMap(); savedUi?.render(); },
   liveNow,
@@ -1431,7 +1429,7 @@ const live = mountLive(liveInput, () => [visibleTrip, routeVersion], () => { ren
   }, () => {
     Object.assign(trips.get(visibleTrip),{seatType:$("#live-seat").value,availableOnly:$("#live-stock").checked});
     invalidateComparison(); invalidateAi(); recalculate();
-  }, () => nodes.map(n => n.city.name), openBoard);
+  }, () => nodes.map(n => n.city.name));
 
 function currentRoutes() {
   if (live.view()) return live.view();

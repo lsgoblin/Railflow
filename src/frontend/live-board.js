@@ -1,4 +1,3 @@
-const $ = selector => document.querySelector(selector);
 function append(parent, tag, message) {
   const el = document.createElement(tag);
   el.textContent = message;
@@ -6,11 +5,19 @@ function append(parent, tag, message) {
   return el;
 }
 
-export function mountBoard(stations) {
-  const board = $("#live-board");
-  const station = $("#board-station");
-  const filter = $("#board-filter");
-  const output = $("#board-output");
+export function stationNotice(code, parentSignal) {
+  const board = document.createElement("details");
+  board.className = "station-notice";
+  append(board,"summary","出发站当前公告");
+  append(board,"small","仅显示当前公告，与行程日期无关。");
+  const filter = append(board,"input","");
+  filter.type = "search";
+  filter.className = "date-input";
+  filter.placeholder = "按车次筛选";
+  filter.setAttribute("aria-label","筛选公告车次");
+  const output = append(board,"div","");
+  output.className = "station-notice-output";
+  output.setAttribute("role","status");
   let controller, data;
 
   function clear() {
@@ -37,21 +44,11 @@ export function mountBoard(stations) {
   }
   async function refresh() {
     clear();
-    const term = station.value.trim().toUpperCase();
-    if (!stations.size) {
-      output.textContent = "站点目录尚未加载，请稍后重试。";
-      return;
-    }
-    const matches = [...stations.values()].filter(s=>s.stopId===term || s.stopName===term);
-    if (matches.length!==1) {
-      output.textContent = "请输入完整站名或站码，例如北京南或 VNP。";
-      return;
-    }
     controller = new AbortController();
     const {signal} = controller;
     output.textContent = "正在查询车站公告…";
     try {
-      const response = await fetch("/api/live/board?station=" + encodeURIComponent(matches[0].stopId),
+      const response = await fetch("/api/live/board?station=" + encodeURIComponent(code),
         {signal,cache:"no-store"});
       const result = await response.json();
       if (signal.aborted) return;
@@ -65,16 +62,11 @@ export function mountBoard(stations) {
       if (!signal.aborted) output.textContent = "查询失败，请重试。";
     }
   }
-  $("#board-query").onclick = refresh;
-  station.oninput = () => { clear(); filter.value=""; };
-  station.onkeydown = e => { if (e.key==="Enter") { e.preventDefault(); refresh(); } };
-  filter.oninput = render;
-  board.ontoggle = () => { if (!board.open) clear(); };
-  return code => {
-    board.open=true;
-    station.value=code;
-    filter.value="";
-    board.scrollIntoView({block:"nearest"});
-    refresh();
+  filter.oninput = () => { if (data) render(); };
+  parentSignal.addEventListener("abort", clear, {once:true});
+  board.ontoggle = () => {
+    if (board.open && !parentSignal.aborted) refresh();
+    else clear();
   };
+  return board;
 }
