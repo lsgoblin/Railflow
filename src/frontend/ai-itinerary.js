@@ -1,5 +1,5 @@
 /* Merge one validated intent into a draft. The live map changes only after replay succeeds. */
-export function mergeManualStops(draft, previous, current) {
+export function mergeManualStops(draft, previous, current, currentStops = current.slice(1, -1)) {
   const previousIds = new Set(previous.map(({ id }) => id));
   const currentIds = new Set(current.map(({ id }) => id));
   const replacedCities = new Set([
@@ -7,7 +7,6 @@ export function mergeManualStops(draft, previous, current) {
     ...current.filter(({ id }) => !previousIds.has(id)),
   ].map(({ city }) => city.cityId));
   const existing = new Map(draft.stops.filter(({ id }) => id != null).map((node) => [node.id, node]));
-  const currentStops = current.slice(1, -1);
   const visibleIds = new Set(currentStops.map(({ id }) => id));
   const visible = currentStops.map((node) => existing.get(node.id) ?? node).values();
   const stops = [];

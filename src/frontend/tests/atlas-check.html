@@ -41,7 +41,10 @@ async function fit() {
 }
 try {
   await wait(() => ui("#location-search")?.disabled === false, "初始化");
-  check(ui(".ticket").textContent.includes("开始规划"), "空白");
+  check(!ui(".ticket") && !ui("#save-status").textContent && ui("#save-trip").disabled, "空白行程与保存保护");
+  check(!ui("#quick-days") && ui("#rail-options").hidden && box("#live-refresh").height > 0, "日期与查询");
+  check(box("#route-origin").right < box("#route-destination").left &&
+    box("#route-origin").top === box("#route-destination").top, "横向站点");
   await city("北京市");
   await city("天津市");
   const preview = 'button[data-comparison-focus^="use-"]';

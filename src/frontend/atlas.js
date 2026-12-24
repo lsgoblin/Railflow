@@ -12,14 +12,14 @@ export function journeyCard({ nodes, plan, date, preview }) {
   const first = trains[0], last = trains.at(-1);
   const ready = first && !plan.emptyReason && plan.legs.length === nodes.length - 1;
   const card = el("section", { class: "ticket" });
-  const heading = !ready ? (nodes.length ? "行程规划" : "开始规划行程")
+  const heading = !ready ? "行程规划"
     : trains.length === 1 ? first.trip.trainName + " · 直达"
     : (plan.legs.length > 1 ? trains.length + " 段 · " : "") + "换乘 " + (trains.length - plan.legs.length) + " 次";
   card.append(el("div", { class: "ticket-row" }, el("strong", { text: heading }),
     el("small", { text: (preview ? "预览中" : ready ? "已应用" : "") + (trains.some(t => t.trip.calendarSource?.startsWith("SIMULATED_"))
       ? " · 含模拟推算" : plan?.dateOffsetDays ? " · 历史回放" : "") })));
   if (!ready) card.append(el("div", { class: "ticket-route",
-    text: nodes.map(n => n.city.name).join(" → ") || "搜索城市或车站，或在地图上选点" }));
+    text: nodes.map(n => n.city.name).join(" → ") }));
   let arrival = "";
   if (ready) {
     const start = first.departureDateTime, end = last.arrivalDateTime;

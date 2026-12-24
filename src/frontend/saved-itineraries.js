@@ -67,7 +67,7 @@ export function mountItineraries({ api, account, current, selection, restore, tr
   }
 
   function render() {
-    const { trip, reason, dirty, canRecalculate } = current();
+    const { trip, reason, dirty, quiet, canRecalculate } = current();
     const saved = trip.saved;
     const writing = busy?.command?.operation === "SAVE" && busy.trip === trip;
     const retry = Boolean(unknown);
@@ -83,7 +83,7 @@ export function mountItineraries({ api, account, current, selection, restore, tr
     if (retry) status.append("上次操作的结果待核对。", action("核对结果", resolveUnknown));
     else if (trip.failure) status.append(trip.failure);
     else if (reason) {
-      status.append(reason);
+      if (!quiet) status.append(reason);
       if (canRecalculate) status.append(action("重新计算", recalculate));
     } else if (dirty) status.append(writing && busy.revision === trip.revision ? "正在保存…" : "未保存");
     details.hidden = !saved;

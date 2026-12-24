@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=live4">
+  <link rel="stylesheet" href="./atlas.css?v=route25">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -41,7 +41,6 @@
       <div class="field replay-search">
         <input id="location-search" aria-label="搜索城市、铁路站或地点" class="date-input" type="search" placeholder="输入城市、站名、站码或地点名" autocomplete="off" aria-controls="location-results place-results" disabled>
         <div class="search-popover">
-          <p class="field-hint">点地图上可选的城市或铁路站，也可直接搜索。</p>
           <div id="city-directory-status" role="status"></div>
           <button class="button button-secondary" id="place-search" type="button" aria-controls="place-results" hidden>搜索高德地点</button>
           <div class="replay-search-results" id="location-results"></div>
@@ -89,17 +88,31 @@
         <details id="saved-details" hidden></details>
         <div id="route-panel" role="tabpanel" aria-labelledby="route-tab">
           <div id="route-editor">
-            <div class="replay-constraints">
-              <label class="field"><span class="field-label">出发日期</span><input class="date-input" id="departure-date" type="date" required></label>
-              <div id="quick-days" role="group" aria-label="快捷出发日期">
-                <button type="button" disabled>今天</button>
-                <button type="button" disabled>明天</button>
-                <button type="button" disabled>后天</button>
-              </div>
-              <label class="field"><span class="field-label">最短换乘（分钟，选填）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
+            <div class="route-stations">
+              <button type="button" id="route-origin">出发地<strong>选择城市</strong></button>
+              <button type="button" id="route-swap" aria-label="交换起终点" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18l-4-4M21 16H3l4 4"/></svg>
+              </button>
+              <button type="button" id="route-destination">目的地<strong>选择城市</strong></button>
+              <button type="button" id="route-via"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>添加途经地</button>
             </div>
-            <details class="rail-preferences">
-              <summary>首车时段与选车偏好</summary>
+            <details id="node-details" hidden>
+              <summary>指定车站与停留</summary>
+              <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
+            </details>
+            <label class="route-date">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h1M7 17h1m4 0h1"/></svg>
+              <strong id="route-day">出发日期</strong><span id="route-weekday"></span>
+              <input id="departure-date" aria-label="出发日期" type="date" required>
+            </label>
+            <div class="route-options">
+              <label><input type="checkbox" id="live-stock">仅看有票</label>
+              <button type="button" id="preference-toggle" aria-expanded="false" aria-controls="rail-options">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h4m4 0h12M2 18h12m4 0h4"/><circle cx="8" cy="6" r="2.3"/><circle cx="16" cy="18" r="2.3"/></svg>出行偏好
+              </button>
+            </div>
+            <div class="rail-preferences" id="rail-options" hidden>
+              <label class="field"><span class="field-label">最短换乘（分钟）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
               <div class="replay-constraints">
                 <label class="field"><span class="field-label">首车不早于</span><input class="date-input" type="time" id="rail-start"></label>
                 <label class="field"><span class="field-label">首车不晚于</span><input class="date-input" type="time" id="rail-end"></label>
@@ -112,18 +125,14 @@
                   <option value="GDC">G / D / C 前缀占比高</option>
                 </select>
               </label>
-              <small>北京时间，含边界。仅对本次核实的候选排序。</small>
-            </details>
-            <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
+              <label class="field"><span class="field-label">席别</span><select class="date-input" id="live-seat"><option value="">不限</option><option>二等座</option><option>一等座</option><option>商务座</option><option>硬座</option><option>硬卧</option><option>软卧</option><option>无座</option></select></label>
+            </div>
+            <button class="button button-primary" type="button" id="live-refresh">查询车次</button>
           </div>
-        <details id="live-rail" open>
-          <summary>动态查车与公布价</summary>
-          <label>席别 <select class="date-input" id="live-seat"><option value="">不限</option><option>二等座</option><option>一等座</option><option>商务座</option><option>硬座</option><option>硬卧</option><option>软卧</option><option>无座</option></select></label>
-          <label><input type="checkbox" id="live-stock"> 仅看有票</label>
-          <button class="panel-tab" type="button" id="live-refresh">查询 / 刷新</button>
+        <section id="live-rail">
           <div id="live-selection"></div>
           <div id="live-output" aria-live="polite"></div>
-        </details>
+        </section>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
         <div id="replay-results"></div>
 
@@ -208,6 +217,6 @@
   </dialog>
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=live8"></script>
+  <script type="module" src="./app.js?v=route25"></script>
 </body>
 </html>

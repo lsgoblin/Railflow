@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>横向路线编辑回归</title>
+<output>运行中</output><iframe title="路线" width="375" height="812"></iframe>
+<script type="module">
+const frame = document.querySelector('iframe');
+const ui = s => frame.contentDocument.querySelector(s);
+const base = new URL('../', location.href);
+const calls = [];
+const cities = ['上海','苏州','无锡'].map((name,i) => ({cityId:String(i), name, administration:name, longitude:121-i, latitude:31}));
+const stations = cities.map(({cityId,name,longitude,latitude}) => ({cityId,station:{stopId:'S'+cityId,stopName:name+'站',longitude,latitude}}));
+window.fixture = async (url, init) => {
+  const { pathname:p, searchParams:q } = new URL(url,base);
+  if (p.endsWith('/context')) return Response.json({dataset:{version:'fixture'},today:'2026-12-25',defaultMinimumTransferMinutes:30});
+  if (p.endsWith('/cities')) return Response.json({items:cities});
+  if (p.endsWith('/stations')) return Response.json({items:stations});
+  if (p.includes('/cities/')) return Response.json({item:{stations:[stations[p.at(-1)]]}});
+  if (p.endsWith('/locations')) {
+    const city = cities.find(c=>c.name === q.get('q'));
+    return Response.json({items:[{type:'CITY',city},{type:'STATION',city,station:stations[city.cityId]}]});
+  }
+  if (p === '/api/live/options') {
+    calls.push(JSON.parse(init.body));
+    return Response.json({error:{code:'PRIVATE',message:'PRIVATE'}},{status:503});
+  }
+  return Response.json({error:{code:'AUTH_REQUIRED'}},{status:401});
+};
+function check(value, label) { if (!value) throw Error(label); }
+async function wait(fn,label) {
+  for (let i=0;i<200;i++) {
+    if (fn()) return;
+    await new Promise(r=>setTimeout(r,25));
+  }
+  throw Error(label);
+}
+function change(field,value) {
+  field.value=value;
+  for (const type of ['input','change']) field.dispatchEvent(new Event(type,{bubbles:true}));
+}
+async function pick(role,name,kind='city') {
+  const control = ui('#route-'+role);
+  control.click();
+  check(frame.contentDocument.activeElement===ui('#location-search'),'焦点进入搜索');
+  change(ui('#location-search'),name);
+  const selector = '#location-'+kind+'-matches button';
+  await wait(()=>ui(selector),name);
+  ui(selector).click();
+  check(frame.contentDocument.activeElement===control,'焦点返回选站');
+}
+try {
+  const html = await (await fetch(base+'index.html')).text();
+  const mapStub = `import * as map from "${base}map.js"; export * from "${base}map.js";
+    export function initMapController(options) {
+      window.mapActions=options.callbacks;
+      return map.initMapController({...options,forceMode:'offline'});
+    }`;
+  frame.srcdoc=html.replace('<head>',`<head><base href="${base}"><script type="importmap">{"imports":{"./config.js":"data:text/javascript,export%20default%20%7B%7D","./map.js?v=terrain1":"data:text/javascript,${encodeURIComponent(mapStub)}"}}<\/script><script>fetch=parent.fixture;<\/script>`);
+  await wait(()=>ui('#location-search')?.disabled===false,'初始化');
+  check(ui('#route-weekday').textContent==='周五' && !ui('#quick-days') && !ui('.ticket'),'单一服务端日期');
+  check(!ui('#save-status').textContent && ui('#save-trip').disabled,'保存保护');
+  await pick('destination','苏州','station');
+  await pick('via','无锡');
+  ui('#live-refresh').click();
+  check(!calls.length,'未选起点不发请求');
+  await pick('origin','上海','station');
+  check(calls.length===1 && calls[0].nodes.map(n=>n.cityId).join()==='0,2,1','起终点与途经顺序');
+  ui('#route-swap').click();
+  const [a,b,c]=calls.at(-1).nodes;
+  check(a.departureStopId==='S1' && b.cityId==='2' && c.arrivalStopId==='S0','交换保留锁站与途经地');
+  ui('#node-details').open=true;
+  change(ui('[data-control=stay]'),'2');
+  check(calls.at(-1).nodes[1].stayDays===2,'停留天数');
+  ui('#itinerary li:nth-child(2) [data-control=trash]').click();
+  check(calls.at(-1).nodes.length===2,'删除途经');
+  ui('#preference-toggle').click();
+  change(ui('#live-seat'),'二等座');
+  ui('#preference-toggle').click();
+  ui('#live-stock').click();
+  change(ui('#departure-date'),'2026-12-26');
+  check(ui('#rail-options').hidden && calls.at(-1).availableOnly && calls.at(-1).seatType==='二等座' && ui('#route-weekday').textContent==='周六','日期与偏好');
+  await wait(()=>ui('#live-output').textContent.includes('查询失败'),'失败反馈');
+  check(!ui('#live-output').textContent.includes('PRIVATE') && !ui('#live-refresh').disabled,'失败恢复与脱敏');
+  const openStations = () => {
+    ui('#route-via').click();
+    frame.contentWindow.mapActions.onStationClick([stations[2],stations[1]],true);
+  };
+  openStations();
+  ui('#modal-root [aria-label="关闭"]').click();
+  check(!ui('#route-via').hasAttribute('aria-pressed') && calls.at(-1).nodes.length===2,'取消聚合选站');
+  openStations();
+  ui('#modal-root .replay-matches button').click();
+  check(calls.at(-1).nodes.map(n=>n.cityId).join()==='1,2,0','聚合车站插入途经地');
+  document.querySelector('output').textContent='PASS';
+} catch(e) { document.querySelector('output').textContent='FAIL '+e.stack; }
+</script>

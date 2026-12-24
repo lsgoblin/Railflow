@@ -1,16 +1,16 @@
-import { mountLive, describeLive } from "./live.js?v=live8";
+import { mountLive, describeLive } from "./live.js?v=live9";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
-import { journeyCard, timeline } from "./atlas.js";
+import { journeyCard, timeline } from "./atlas.js?v=route25";
 import { mountTerrain } from "./terrain.js?v=national1";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=stations1";
-import { mountItineraries } from "./saved-itineraries.js";
+import { mountItineraries } from "./saved-itineraries.js?v=route25";
 import { gcj02ToWgs84, initMapController } from "./map.js?v=terrain1";
 import { createAttractions } from "./attractions.js?v=20261220-map";
 import { createPlaceInspector } from "./place-inspector.js";
 import { mountFavorites } from "./favorites.js?v=20261220-map";
 import { closeModal, el, ICONS, openModal } from "./ui.js";
-import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js";
+import { mergeIntent, mergeManualStops, questions } from "./ai-itinerary.js?v=route25";
 import { AiTurnError, createAiTurn, requireAiResponse } from "./ai-turn.js";
 import { matchesRailDispatch } from "./ai-plan-receipt.js";
 import { diagnose } from "./ai-diagnosis.js";
@@ -34,31 +34,28 @@ const placeStatus = $("#place-status");
 const placeResults = $("#place-results");
 const placeDetails = $("#place-details");
 const departure = $("#departure-date");
-const quickDays = [...document.querySelectorAll("#quick-days button")];
+const preferenceToggle = $("#preference-toggle");
+preferenceToggle.onclick = () => {
+  const options = $("#rail-options");
+  options.hidden = !options.hidden;
+  preferenceToggle.setAttribute("aria-expanded", String(!options.hidden));
+};
+departure.onclick = event => { if (event.isTrusted) departure.showPicker?.(); };
 let serverTime, contextLoadedAt;
 // Older servers only accept historical requests. Preserve their reference anchor.
 const naturalDates = () => context?.dateMode === "NATURAL_DATE";
-function currentDay(offset = 0) {
+function currentDay() {
   if (!serverTime) return context?.today ?? context?.defaultReferenceServiceDate ?? "";
-  return new Date(serverTime + performance.now() - contextLoadedAt + (8 + offset * 24) * 3600000)
+  return new Date(serverTime + performance.now() - contextLoadedAt + 8 * 3600000)
     .toISOString().slice(0, 10);
 }
 function updateDays() {
   if (!context) return;
-  quickDays.forEach((button, i) => {
-    const date = currentDay(i);
-    button.disabled = !serverTime;
-    button.setAttribute("aria-pressed", String(date === departure.value && !button.disabled));
-    button.title = date;
-  });
+  const date = departure.valueAsDate;
+  $("#route-day").textContent = date ? `${date.getUTCMonth()+1}月${date.getUTCDate()}日` : "出发日期";
+  $("#route-weekday").textContent = date ? "周" + "日一二三四五六"[date.getUTCDay()] : "";
   $("#calendar-note").textContent = plan ? "历史行程按保存日期展示，重查会使用动态数据。" : "";
 }
-quickDays.forEach((button, i) => button.addEventListener("click", () => {
-  departure.value = currentDay(i);
-  departure.dispatchEvent(new Event("input", { bubbles: true }));
-  departure.dispatchEvent(new Event("change", { bubbles: true }));
-}));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) updateDays(); });
 const railStart = $("#rail-start");
 const railEnd = $("#rail-end");
 const railRank = $("#rail-rank");
@@ -154,7 +151,7 @@ function updateWorkspace() {
   const mode = $("#edit-mode");
   mode.hidden = !plan;
   mode.textContent = editing ? "返回历史结果" : "编辑行程";
-  $("#journey-card").replaceChildren(journeyCard({ nodes, plan, date: departure.value, preview:false }));
+  $("#journey-card").replaceChildren(...(editing ? [] : [journeyCard({ nodes, plan })]));
   updateDays();
   const dataset = trips.get(visibleTrip)?.saved?.dataset;
   const source = dataset && shown?.datasetVersion === dataset.version ? dataset : context?.dataset;
@@ -229,15 +226,20 @@ function focusNode(nodeId, control) {
   showTab("route");
   editingPlan = plan;
   updateWorkspace();
+  $("#node-details").open = true;
   focusCard(document.getElementById(`visit-${nodeId}`), control);
 }
 
 function editNodes(previous, focusId, control) {
+  if (origin() && destination()) for (const node of nodes) {
+    delete node.pendingEnd;
+    delete node.viaOnly;
+  }
   edited();
   const current = currentAiDraft();
-  const patch = aiDraft && targetTrip === visibleTrip ? mergeManualStops(aiDraft, previous, nodes) : {};
-  if (previous[0] !== nodes[0]) patch.origin = current.origin;
-  if ((previous.length > 1 ? previous.at(-1) : null) !== current.destination) {
+  const patch = aiDraft && targetTrip === visibleTrip ? mergeManualStops(aiDraft, previous, nodes, current.stops) : {};
+  if (origin(previous) !== current.origin) patch.origin = current.origin;
+  if (destination(previous) !== current.destination) {
     patch.destination = current.destination;
     patch.suggestion = current.suggestion;
   }
@@ -247,14 +249,73 @@ function editNodes(previous, focusId, control) {
   if (focusId) focusNode(focusId, control);
 }
 
-function addCity(city, station) {
+const originButton = $("#route-origin"), destinationButton = $("#route-destination"), viaButton = $("#route-via");
+const searchHint = search.placeholder;
+let picking;
+function endPick() {
+  picking?.removeAttribute("aria-pressed");
+  picking = undefined;
+  search.placeholder = searchHint;
+}
+for (const [control, label] of [[originButton,"出发地"],[destinationButton,"目的地"],[viaButton,"途经地"]]) {
+  control.onclick = () => {
+    endPick();
+    picking = control;
+    control.setAttribute("aria-pressed", "true");
+    search.placeholder = `${label}：输入城市或车站`;
+    search.value = "";
+    clearSearchResults();
+    search.focus();
+  };
+}
+document.addEventListener("focusin", event => {
+  if (picking && !event.target.closest(".replay-search, #map-canvas")) endPick();
+});
+// Unfilled endpoints are editor state, never placeholder cities in a rail request.
+const origin = (path = nodes) => path[0]?.pendingEnd || path[0]?.viaOnly ? undefined : path[0];
+function destination(path = nodes) {
+  const last = path.at(-1);
+  return last?.pendingEnd || (path.length > 1 && !last.viaOnly) ? last : null;
+}
+function renderEndpoints() {
+  const from = origin(), to = destination();
+  originButton.querySelector("strong").textContent = stations.get(from?.departureStopId)?.stopName ?? from?.city.name ?? "选择城市";
+  destinationButton.querySelector("strong").textContent = stations.get(to?.arrivalStopId)?.stopName ?? to?.city.name ?? "选择城市";
+  $("#route-swap").disabled = !from || !to;
+  $("#node-details").hidden = !nodes.length;
+  const via = nodes.filter(node => node !== from && node !== to);
+  $("#node-details summary").textContent = via.length ? "途经 " + via.map(n => n.city.name).join("、") : "指定车站与停留";
+}
+$("#route-swap").onclick = () => {
+  const previous = [...nodes];
+  const from = origin(), to = destination();
+  from.arrivalStopId = from.departureStopId;
+  to.departureStopId = to.arrivalStopId;
+  nodes[0] = to;
+  nodes[nodes.length-1] = from;
+  editNodes(previous);
+};
+function addCity(city, station, target = picking) {
+  endPick();
   showTab("route");
   const previous = [...nodes];
   const node = { id: nextNodeId++, city, arrivalStopId: station?.stopId, departureStopId: station?.stopId };
-  nodes.push(node);
+  const from = origin(), to = destination();
+  if (target === viaButton) {
+    node.viaOnly = true;
+    nodes.splice(to ? nodes.length - 1 : nodes.length, 0, node);
+  } else if (target === originButton || !target && !from) {
+    nodes.splice(0, from ? 1 : 0, node);
+  } else if (target === destinationButton && to) {
+    nodes[nodes.length-1] = node;
+  } else {
+    if (!from) node.pendingEnd = true;
+    nodes.push(node);
+  }
   if (station) stations.set(station.stopId, station);
   editNodes(previous);
   if (!stationLists.has(city.cityId)) loadStations(city.cityId);
+  target?.focus();
 }
 
 function mapFocusTarget() {
@@ -262,16 +323,16 @@ function mapFocusTarget() {
   return $("#route-panel").hidden ? $("#ai-tab") : search;
 }
 
-function addMapLocation(city, station, keyboard) {
+function addMapLocation(city, station, keyboard, target = picking) {
   const existing = nodes.find((node, index) => node.city.cityId === city.cityId && (!station ||
     (index > 0 && node.arrivalStopId === station.stopId) ||
     ((index === 0 || index < nodes.length - 1) && node.departureStopId === station.stopId)));
-  if (existing) {
+  if (existing && !target) {
     focusNode(existing.id);
     return;
   }
-  addCity(city, station);
-  if (keyboard) mapFocusTarget().focus();
+  addCity(city, station, target);
+  if (keyboard && !target) mapFocusTarget().focus();
 }
 
 function chooseMapStation(matches, keyboard) {
@@ -280,14 +341,16 @@ function chooseMapStation(matches, keyboard) {
     addMapLocation(cities.get(cityId), station, keyboard);
     return;
   }
+  // Opening the station chooser moves focus out of search and ends picking.
+  const target = picking;
   const choices = matches.map(({ cityId, station }) => {
     const city = cities.get(cityId);
     return el("li", {}, button(stationLabel(city, station), () => {
       closeModal({ restoreFocus: false });
-      addMapLocation(city, station, true);
+      addMapLocation(city, station, true, target);
     }));
   });
-  openModal({ title: "选择铁路站", previousFocus: mapFocusTarget(), initialFocus: choices[0].firstElementChild,
+  openModal({ title: "选择铁路站", previousFocus: target ?? mapFocusTarget(), initialFocus: choices[0].firstElementChild,
     body: el("ul", { class: "replay-matches" }, choices) });
 }
 
@@ -331,6 +394,7 @@ function stationSelect(node, field, title, options) {
     attrs: { "aria-label": `${node.city.name}${title}`, disabled: !options, "data-control": field },
     on: { change: ({ target }) => {
       node[field] = target.value || undefined;
+      renderEndpoints();
       editAiNode(node, field);
       recalculate();
     } },
@@ -344,13 +408,15 @@ function stationSelect(node, field, title, options) {
 }
 
 function renderNodes() {
+  renderEndpoints();
   const focus = document.activeElement?.closest(".replay-node");
   const control = document.activeElement?.dataset.control;
   itinerary.replaceChildren(...nodes.map((node, index) => {
     const first = index === 0;
     const last = index === nodes.length - 1;
-    const role = first ? "起点" : last ? "终点" : "停留";
+    const role = node === origin() ? "起点" : node === destination() ? "终点" : "停留";
     const entry = stationLists.get(node.city.cityId);
+    const incomplete = !origin() || !destination();
     const move = (offset, action) => {
       const previous = [...nodes];
       const neighbor = nodes[index + offset];
@@ -367,8 +433,8 @@ function renderNodes() {
       el("div", { class: "replay-node-head" },
         el("div", {}, el("strong", { text: node.city.name }), el("span", { class: "replay-role", text: role })),
         el("div", { class: "replay-node-actions" },
-          actionButton("arrowUp", "上移", () => move(-1, "arrowUp"), first),
-          actionButton("arrowDown", "下移", () => move(1, "arrowDown"), last),
+          actionButton("arrowUp", "上移", () => move(-1, "arrowUp"), first || incomplete && (!node.viaOnly || !nodes[index-1].viaOnly)),
+          actionButton("arrowDown", "下移", () => move(1, "arrowDown"), last || incomplete && (!node.viaOnly || !nodes[index+1].viaOnly)),
           actionButton("trash", "移除", () => {
             const previous = [...nodes];
             nodes.splice(index, 1);
@@ -376,9 +442,9 @@ function renderNodes() {
             if (!nodes.length) search.focus();
           }))),
       el("div", { class: "replay-node-stations" },
-        !first && stationSelect(node, "arrivalStopId", "到站", entry?.items),
-        (!last || first) && stationSelect(node, "departureStopId", "发站", entry?.items)));
-    if (!first && !last) {
+        role !== "起点" && stationSelect(node, "arrivalStopId", "到站", entry?.items),
+        role !== "终点" && stationSelect(node, "departureStopId", "发站", entry?.items)));
+    if (role === "停留") {
       const stay = el("input", {
         class: "date-input", attrs: { type: "number", min: 1, max: 2147483647, step: 1, required: true,
           value: node.stayDays ?? 1, "aria-label": `${node.city.name}停留天数`, "data-control": "stay" },
@@ -418,7 +484,7 @@ function queueSearch() {
   clearSearchResults();
   const term = search.value.trim();
   if (term) {
-    placeSearch.hidden = false;
+    placeSearch.hidden = Boolean(picking);
     searchTimer = setTimeout(() => findLocations(term, 0), 180);
   }
 }
@@ -476,8 +542,9 @@ async function findLocations(term, offset, association) {
         }
         search.value = "";
         clearSearchResults();
+        const globalSearch = !picking;
         addCity(city, stop);
-        search.focus();
+        if (globalSearch) search.focus();
       }, association ? { "aria-pressed": "false" } : {});
       match.classList.add("replay-match");
       firstNewMatch ??= match;
@@ -646,8 +713,7 @@ function recalculate() {
   geometry = new Map();
   status.textContent = "";
   renderRoute();
-  if (!context || nodes.length<2) return;
-  $("#live-rail").open=true;
+  if (!context || !origin() || !destination()) return;
   return live.refresh();
 }
 
@@ -743,9 +809,9 @@ function editAiNode(node, field) {
   const update = (candidate) => ({ ...candidate, [field]: node[field] });
   let changes;
   if (aiDraft) {
-    if (node === nodes[0]) {
+    if (node === origin()) {
       changes = { origin: update(aiDraft.origin?.id === node.id ? aiDraft.origin : node) };
-    } else if (node === nodes.at(-1)) {
+    } else if (node === destination()) {
       changes = { destination: update(aiDraft.destination?.id === node.id ? aiDraft.destination : node),
         suggestion: currentAiDraft().suggestion };
     } else {
@@ -826,17 +892,18 @@ function currentAiDraft(newItinerary = false, number = visibleTrip) {
   const path = newItinerary ? [] : route?.nodes ?? [];
   const ordered = travel?.roundTrip && path.length >= 3 && path[0].city.cityId === path.at(-1).city.cityId
     ? path.slice(0, -1) : path;
-  const chosenDate = !newItinerary && (route?.departureEdited || ordered.length > 1) ? route.departureDate : null;
-  const destination = ordered.length > 1 ? ordered.at(-1) : null;
+  const chosenDate = !newItinerary && (route?.departureEdited || origin(ordered) && destination(ordered)) ? route.departureDate : null;
+  const end = destination(ordered);
   return {
     travel, lastStop: newItinerary ? undefined : trip.lastStop,
-    origin: ordered[0], destination, stops: ordered.slice(1, -1), targetTrip: number,
+    origin: origin(ordered), destination: end,
+    stops: ordered.filter((node,i) => node.viaOnly || i > 0 && i < ordered.length - 1), targetTrip: number,
     pendingStops: [], unresolved: {},
     departureDate: chosenDate, referenceDate: naturalDates() ? chosenDate : route?.referenceDate ?? context?.defaultReferenceServiceDate,
     tripTransfer: trip.transfer, window: trip.window, tripPreference: trip.preference,
     minimumTransferMinutes: applicableTransfer(trip.transfer),
     preference: trip.preference ?? sessionPreference,
-    suggestion: destination === route?.appliedSuggestion?.node ? route?.appliedSuggestion : null,
+    suggestion: end === route?.appliedSuggestion?.node ? route?.appliedSuggestion : null,
   };
 }
 
@@ -1220,7 +1287,6 @@ function settleAiRailResult(turn,draft,result) {
     clearAiPlanActions();
     renderNodes();
     renderRoute();
-    $("#live-rail").open=true;
     live.accept(batch,0);
     loadMissingStations();
     renderAiSummary();
@@ -1410,7 +1476,7 @@ function renderResults() {
 }
 
 function liveInput() {
-  return { ...planBody(nodes, departure.value, null, transfer.value ? Number(transfer.value) : (context?.defaultMinimumTransferMinutes ?? 30)),
+  return { ...planBody(origin() && destination() ? nodes : [], departure.value, null, transfer.value ? Number(transfer.value) : (context?.defaultMinimumTransferMinutes ?? 30)),
     rank: railRank.value, travelDate: departure.value, earliest: $("#rail-start").value || null, latest: $("#rail-end").value || null,
     seatType: $("#live-seat").value || null, availableOnly: $("#live-stock").checked };
 }
@@ -1463,8 +1529,8 @@ function renderMap() {
   const markers = [];
   const { lines } = currentRoutes();
   displayNodes.forEach((node, index) => {
-    const first = index === 0;
-    const last = index === displayNodes.length - 1;
+    const first = node === origin();
+    const last = node === destination();
     const arrival = shownPlan?.legs[index - 1]?.trains.at(-1)?.toStation ?? stations.get(node.arrivalStopId);
     const departure = shownPlan?.legs[index]?.trains[0]?.fromStation ?? stations.get(node.departureStopId);
     const endpoints = [dynamic?.train?.fromCode, dynamic?.train?.toCode];
@@ -1681,9 +1747,11 @@ search.addEventListener("compositionend", () => {
 });
 placeSearch.addEventListener("click", findPlaces);
 function dismissSearch() {
+  const previous = picking;
+  endPick();
   search.value = "";
   clearSearchResults();
-  search.focus();
+  (previous ?? search).focus();
 }
 $(".replay-search").addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || composingSearch || selectedPlace?.composing) return;
@@ -1865,7 +1933,7 @@ function persistenceState() {
   else if (!plan || plan.emptyReason || plan.legs.length !== nodes.length - 1) reason = "请采用完整行程后保存。";
   else if (legacy) reason = "已恢复旧版行程，可按出发日重新计算。";
   else if (mismatch) reason = "条件已变化，需重新计算后保存。";
-  return { trip, reason, dirty, stale, canRecalculate: Boolean(stale || legacy || mismatch || !context && plan || trip.saved?.liveSegments), source: { dataset: context?.dataset,
+  return { trip, reason, dirty, quiet: !trip.saved && !plan && !stale, stale, canRecalculate: Boolean(stale || legacy || mismatch || !context && plan || trip.saved?.liveSegments), source: { dataset: context?.dataset,
     route: nodes.length > 1 ? `${nodes[0].city.name} → ${nodes.at(-1).city.name}` : "未命名行程" } };
 }
 
