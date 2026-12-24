@@ -415,7 +415,11 @@ function createOfflineAdapter({ container, callbacks }) {
       drawOverlay({ svg, view: { markers: [], lines: [], gaps: [] }, project, width, height, callbacks });
       return;
     }
+    // Async directory updates replace the SVG nodes between focus and Enter.
+    const focused = document.activeElement;
+    const city = svg.contains(focused) && focused.matches('.overlay-city') ? focused.dataset.cityId : null;
     drawOverlay({ svg, view: lastView, project, width, height, callbacks, showDirectory: true, showStations: scale >= 160 });
+    if (city) svg.querySelector(`[data-city-id="${CSS.escape(city)}"]`)?.focus({ preventScroll: true });
   }
 
   function fitToBounds(points, padding = 80) {

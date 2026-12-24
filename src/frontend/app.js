@@ -5,7 +5,7 @@ import { mountTerrain } from "./terrain.js?v=national1";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=stations1";
 import { mountItineraries } from "./saved-itineraries.js?v=route25";
-import { gcj02ToWgs84, initMapController } from "./map.js?v=terrain1";
+import { gcj02ToWgs84, initMapController } from "./map.js?v=route25";
 import { createAttractions } from "./attractions.js?v=20261220-map";
 import { createPlaceInspector } from "./place-inspector.js";
 import { mountFavorites } from "./favorites.js?v=20261220-map";

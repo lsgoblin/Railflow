@@ -158,7 +158,14 @@
       offline.render(view);
       offline.fit(50);
       check(find(".overlay-hit") && find(".map-endpoint-label").getBoundingClientRect().width > 0, "离线绘制失败");
-      report.textContent = "PASS · 平移、惯性、连续缩放、视口标签、拖动与点击、行程清空、销毁与离线绘制";
+      const cityView = { ...view, cities: [{ cityId:'test', name:'目录城市', longitude:107, latitude:34 }] };
+      offline.render(cityView);
+      find('.overlay-city').focus();
+      offline.render(cityView);
+      check(document.activeElement === find('.overlay-city'), '目录重绘丢失城市焦点');
+      offline.render(view);
+      check(!find('.overlay-city') && !container.contains(document.activeElement), '已移除的城市不抢焦点');
+      report.textContent = "PASS · 平移、惯性、连续缩放、视口标签、拖动与点击、行程清空、销毁、离线绘制与焦点";
     }
   } catch (error) {
     report.textContent = "FAIL · " + error.stack;
