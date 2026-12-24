@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>铁路候选与局部重算</title>
+<output>运行中</output><iframe style="width:100%;height:90vh"></iframe>
+<script type="module">
+const output = document.querySelector("output");
+const frame = document.querySelector("iframe");
+const base = new URL("../", location.href);
+const ui = s => frame.contentDocument.querySelector(s);
+const all = s => [...frame.contentDocument.querySelectorAll(s)];
+function check(value, name) { if (!value) throw Error(name); }
+async function until(fn, name) {
+  for (let i = 0; i < 200; i++) {
+    if (fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  throw Error(name + ui("#query-status")?.textContent);
+}
+function change(node, value) {
+  node.value = value;
+  for (const type of ["input", "change"]) node.dispatchEvent(new Event(type, { bubbles: true }));
+}
+const { receipt } = await (await fetch("./ai-plan-http-receipt.json")).json();
+const template = receipt.plan.legs[0].trains[0];
+const cities = ["北京","天津","济南","徐州","南京"].map((name,i) => ({
+  cityId: "c"+i, name, stationCount: 1, stopId: "s"+i, stopName: name+"站", longitude: 116+i, latitude: 39-i,
+}));
+const stations = cities.map(city => ({ cityId: city.cityId, station: city }));
+let last, rank, fail, equal, hold, release;
+function option(nodes, id, hours) {
+  let day = 16;
+  const legs = nodes.slice(1).map((node,i) => {
+    day += nodes[i].stayDays || 0;
+    const date = "2026-11-"+day;
+    const from = cities.find(c => c.cityId === nodes[i].cityId);
+    const to = cities.find(c => c.cityId === node.cityId);
+    return { index:i, fromCityId:from.cityId, toCityId:to.cityId, transfers:0, connections:[], trains:[{
+      ...template, fromStation:from, toStation:to, referenceServiceDate:date,
+      departureDateTime:date+"T10:00:00+08:00", arrivalDateTime:date+"T1"+hours+":00:00+08:00",
+      trip:{...template.trip, trainName:id, tripId:id, from, to},
+    }] };
+  });
+  const travelSeconds = hours * 3600 * legs.length;
+  return { candidateId:id, plan:{ ...receipt.plan,nodes,legs }, metrics:{ travelSeconds, rideSeconds:travelSeconds,
+    waitSeconds:0, staySeconds:(day-16)*86400-(legs.length-1)*hours*3600, trains:legs.length, matched:0, crossCount:0 } };
+}
+window.railFetch = async (url, init) => {
+  const {pathname:p, searchParams:q} = new URL(url, base);
+  const json = data => Response.json(data);
+  if (p === "/api/rail/context") return json({dataset:{version:"fixture",coverageStart:"2026-11-01",coverageEnd:"2026-11-30"},
+    defaultReferenceServiceDate:"2026-11-16",defaultMinimumTransferMinutes:30});
+  if (p === "/api/replay/cities") return json({items:cities});
+  if (p === "/api/replay/stations") return json({items:stations});
+  if (p.startsWith("/api/replay/cities/")) return json({item:{stations:stations.filter(s=>p.endsWith(s.cityId))}});
+  if (p.endsWith("/locations")) return json({items:cities.filter(c=>c.name===q.get("q")).map(city=>({type:"CITY",city}))});
+  if (p.endsWith("/geometry")) return json(receipt.geometries[0].geometry);
+  if (p.endsWith("/plans")) {
+    last = JSON.parse(init.body);
+    rank = q.get("rank");
+    const slow = option(last.nodes,"K1",3), fast = option(last.nodes,"K2",1);
+    if (fail) return json({...slow.plan,legs:slow.plan.legs.slice(0,1),failedLegIndex:1,emptyReason:"DATE_OUTSIDE_COVERAGE"});
+    if (hold) await new Promise(resolve => release = resolve);
+    const candidates = !equal && rank === "TIME" || (!equal && last.nodes[1].cityId==="c3") ? [fast,slow] : [slow,fast];
+    return json({...candidates[0].plan,candidates});
+  }
+  return Response.json({error:{code:"AUTH_REQUIRED"}},{status:401});
+};
+try {
+  const html = await (await fetch(base+"index.html")).text();
+  frame.srcdoc = html.replace("<head>", `<head><base href="${base}">
+    <script type="importmap">{"imports":{"./config.js":"data:text/javascript,export%20default%20%7B%7D"}}<\/script>
+    <script>window.fetch=parent.railFetch;<\/script>`);
+  await until(()=>ui("#location-search")?.disabled===false,"初始化");
+  for (const city of cities) {
+    change(ui("#location-search"),city.name);
+    await until(()=>ui("#location-city-matches button")?.textContent.includes(city.name),city.name);
+    ui("#location-city-matches button").click();
+  }
+  const map = () => ui("#map-canvas").dataset;
+  await until(()=>all(".replay-leg").length===4,"四段");
+  const focus = key => ui('[data-comparison-focus="'+key+'"]').click();
+  focus("check-K1"); focus("check-K2"); focus("open");
+  check(ui(".compare-table").textContent.includes("早到"),"时间差");
+  focus("back"); focus("use-K2");
+  check(map().previewCandidateId==="K2","预览");
+  focus("preview-back"); check(map().candidateId==="K1"&&!map().previewCandidateId,"返回");
+  focus("use-K2"); focus("adopt"); check(map().candidateId==="K2","采用");
+  change(ui("#rail-start"),"10:00");
+  await until(()=>map().candidateId==="K1"&&last.firstDepartureWindow?.earliest==="10:00","时间窗");
+  change(ui("#rail-rank"),"TIME");
+  await until(()=>rank==="TIME"&&map().candidateId==="K2","排序");
+  change(ui("#rail-rank"),"");
+  await until(()=>map().candidateId==="K1","清空");
+  change(ui('[aria-label="济南到站"]'), "s2");
+  await until(()=>map().candidateId==="K1"&&last.nodes[2].arrivalStopId==="s2","锁定站点");
+  change(ui('[data-control="stay"]'),"2");
+  await until(()=>ui("#replay-results").textContent.includes("本段已调整"),"重算");
+  check(all(".replay-leg")[1].textContent.includes("2026-11-18"),"日期");
+  const trial = "#replay-results .rail-preferences";
+  const checks = all(trial+" input");
+  check(checks.length===2 && last.nodes[2].arrivalStopId==="s2","指定站不可交换");
+  checks[0].click(); checks[1].click(); ui(trial+" button").click();
+  await until(()=>ui(trial).textContent.includes("可缩短"),"试算");
+  check(last.nodes[3].stayDays===2 && ui(".replay-leg").textContent.includes("天津") && map().candidateId==="K1","原顺序");
+  equal = true;
+  ui(trial+" button").click();
+  await until(()=>ui(trial).textContent.includes("未缩短"),"无改善");
+  hold = true;
+  ui(trial+" button").click();
+  await until(()=>release,"挂起");
+  checks[0].click();
+  release();
+  await new Promise(resolve=>setTimeout(resolve,50));
+  check(!ui(trial).textContent.includes("未缩短"),"撤销授权");
+  hold = false;
+  fail=true;
+  change(ui('[data-control="stay"]'),"3");
+  await until(()=>ui("#replay-results").textContent.includes("超出可规划"),"断点");
+  check(all(".replay-train").length===1&&!map().candidateId,"前缀");
+  output.textContent="PASS";
+} catch(e) { output.textContent="FAIL "+e.stack; }
+</script>

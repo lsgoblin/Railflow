@@ -297,7 +297,7 @@ class CityPlannerTest {
         var rides = result.paths().get(0).rides();
         assertEquals(new CityPlanner.Connection("X", "Y", true, 1200, 1800, 3000, "transfers.txt"),
                 search.connection(rides.get(0), rides.get(1)));
-        assertEquals("NO_ROUTE", new CityPlanner.Search(schedule, visits, DAY.plusDays(1), 1860,
+        assertEquals("NO_ROUTE", new CityPlanner.Search(schedule, visits, DAY.plusDays(1), 1801,
                 Map.of(), evidence).from(0, DAY).reason());
         assertEquals("NO_ROUTE", new CityPlanner.Search(schedule, visits, DAY.plusDays(1), 1800,
                 Map.of(), Map.of()).from(0, DAY).reason());
@@ -362,6 +362,15 @@ class CityPlannerTest {
                 Map.of("X", List.of("X", "X-ALIAS")), Map.of()).from(0, DAY);
         assertEquals(List.of("first", "second"), trains(result, 0));
         assertEquals("X-ALIAS", result.paths().get(0).rides().get(1).boarding().stop().stopId);
+    }
+
+    @Test
+    void sameStationDefaultMinuteBoundary() {
+        train("in", DAY, "A", 480, "X", 540);
+        train("short", DAY, "X", 569, "B", 600);
+        assertEquals("NO_ROUTE", search(30, DAY, visit(0, "A"), visit(0, "B")).reason());
+        train("exact", DAY, "X", 570, "B", 620);
+        assertEquals(List.of("in", "exact"), trains(search(30, DAY, visit(0, "A"), visit(0, "B")), 0));
     }
 
     private CityPlanner.Attempt search(int transferMinutes, LocalDate date, CityPlanner.Visit... visits) {

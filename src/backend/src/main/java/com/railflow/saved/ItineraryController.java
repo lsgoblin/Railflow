@@ -58,7 +58,7 @@ public class ItineraryController {
     }
 
     @PostMapping
-    Itineraries.Result write(@ModelAttribute("owner") Long owner, @RequestBody Itineraries.Command command) {
-        return itineraries.write(owner, command);
+    Itineraries.Result write(@ModelAttribute("owner") Long owner, @RequestBody Itineraries.Command command, HttpServletRequest request) {
+        return itineraries.write(owner, command, request.getSession(false));
     }
 }

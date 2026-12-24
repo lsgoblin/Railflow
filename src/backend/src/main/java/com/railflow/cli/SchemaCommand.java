@@ -69,7 +69,8 @@ public class SchemaCommand implements ApplicationRunner {
                             new Migration("V1__mvp_schema.sql", SchemaGuard.expectedTables()),
                             accounts,
                             new Migration("V3__saved_itineraries.sql", SchemaGuard.savedTables()),
-                            new Migration("V4__rail_geometry_supplement.sql", SchemaGuard.supplementTables()), favorites);
+                            new Migration("V4__rail_geometry_supplement.sql", SchemaGuard.supplementTables()), favorites,
+                            new Migration("V6__rail_budget.sql", SchemaGuard.budgetTables()));
                     List<String> violations = List.of();
                     for (var migration : migrations) {
                         ScriptUtils.executeSqlScript(connection,
@@ -120,7 +121,7 @@ public class SchemaCommand implements ApplicationRunner {
     private void registerMigration(Connection connection) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
                 "INSERT INTO schema_version (version, applied_at) VALUES "
-                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)), (3, UTC_TIMESTAMP(3)), (4, UTC_TIMESTAMP(3)), (5, UTC_TIMESTAMP(3)) "
+                        + "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3)), (3, UTC_TIMESTAMP(3)), (4, UTC_TIMESTAMP(3)), (5, UTC_TIMESTAMP(3)), (6, UTC_TIMESTAMP(3)) "
                         + "ON DUPLICATE KEY UPDATE version = version")) {
             ps.executeUpdate();
         }

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=terrain1">
+  <link rel="stylesheet" href="./atlas.css?v=live4">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -82,10 +82,12 @@
 
       <div class="panel-body" id="panel-body">
         <div id="journey-card"></div>
-        <div id="save-status" role="status" class="field-hint"></div>
+        <div class="route-actions">
+          <div id="save-status" role="status" class="field-hint"></div>
+          <button id="edit-mode" class="button button-secondary" hidden></button>
+        </div>
         <details id="saved-details" hidden></details>
         <div id="route-panel" role="tabpanel" aria-labelledby="route-tab">
-          <button id="edit-mode" class="button button-secondary" hidden></button>
           <div id="route-editor">
             <div class="replay-constraints">
               <label class="field"><span class="field-label">出发日期</span><input class="date-input" id="departure-date" type="date" required></label>
@@ -96,11 +98,35 @@
               </div>
               <label class="field"><span class="field-label">最短换乘（分钟，选填）</span><input class="date-input" id="transfer-minutes" type="number" min="1" max="2147483647" step="1"></label>
             </div>
+            <details class="rail-preferences">
+              <summary>首车时段与选车偏好</summary>
+              <div class="replay-constraints">
+                <label class="field"><span class="field-label">首车不早于</span><input class="date-input" type="time" id="rail-start"></label>
+                <label class="field"><span class="field-label">首车不晚于</span><input class="date-input" type="time" id="rail-end"></label>
+              </div>
+              <label class="field"><span class="field-label">候选排序（本次行程）</span>
+                <select class="date-input" id="rail-rank">
+                  <option value="">全程换乘最少</option>
+                  <option value="TIME">交通耗时短</option>
+                  <option value="WAIT">换乘等待少</option>
+                  <option value="GDC">G / D / C 前缀占比高</option>
+                </select>
+              </label>
+              <small>北京时间，含边界。仅对本次核实的候选排序。</small>
+            </details>
             <ol class="replay-nodes" id="itinerary" aria-label="按顺序排列的城市"></ol>
           </div>
+        <details id="live-rail" open>
+          <summary>动态查车与公布价</summary>
+          <label>席别 <select class="date-input" id="live-seat"><option value="">不限</option><option>二等座</option><option>一等座</option><option>商务座</option><option>硬座</option><option>硬卧</option><option>软卧</option><option>无座</option></select></label>
+          <label><input type="checkbox" id="live-stock"> 仅看有票</label>
+          <button class="panel-tab" type="button" id="live-refresh">查询 / 刷新</button>
+          <div id="live-selection"></div>
+          <div id="live-output" aria-live="polite"></div>
+        </details>
         <p class="query-status" id="query-status" role="status" aria-live="polite"></p>
         <div id="replay-results"></div>
-        <div id="ai-preview-results" hidden></div>
+
         <p id="calendar-note" class="field-hint" role="status"></p>
         </div>
         <section id="ai-panel" class="ai-panel" role="tabpanel" aria-labelledby="ai-tab" hidden>
@@ -118,7 +144,7 @@
           </form>
         </section>
         <details id="history-source">
-          <summary>时刻表与推算说明 · 非实时</summary>
+          <summary>铁路目录与数据来源</summary>
           <p id="calendar-range"></p>
           <div id="dataset-warnings" hidden></div>
           <div id="dataset-summary"></div>
@@ -130,7 +156,7 @@
       <div class="map-canvas" id="map-canvas"></div>
       <aside id="stay-preview" aria-label="景点详情" hidden></aside>
       <p class="map-notice" id="map-status" role="status" hidden></p>
-      <button type="button" id="map-preview" hidden>预览中 · 退出预览</button>
+
       <div class="map-tools" role="group" aria-label="地图工具">
         <button type="button" class="map-tool icon-button" id="terrain-open" aria-haspopup="dialog" title="普通地图 · 进入 3D 地形" aria-label="当前普通地图，进入 3D 地形">3D</button>
         <button type="button" class="icon-button map-tool" data-map-action="fit" aria-label="查看全程" title="查看全程" data-testid="map-fit">
@@ -182,6 +208,6 @@
   </dialog>
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=national1"></script>
+  <script type="module" src="./app.js?v=live8"></script>
 </body>
 </html>

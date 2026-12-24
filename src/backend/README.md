@@ -265,3 +265,25 @@ Web profile 自动注册 FavoriteController、Favorites 和 MyBatis FavoriteMapp
 | 27 | 收敛两项“同名但不兼容”残留：① 状态 CHECK 不只比对约束名，改读 `information_schema.check_constraints.check_clause`，归一化字符集前缀/转义引号/反引号/大小写/空白后比较 `IN` 允许值集合（集合相等，顺序无关），非 `IN` 表达式按归一化文本比较；② 所有字符列校验 `character_set_name`（标识列另要求 `utf8mb4_bin`，`sha256` 为 `ascii`），不再只查标识列排序规则；同时同步运行说明的单测数（33→43） | 单测 14 项（新增同名窄集合、缺一个允许值、非 `IN` 表达式不符、非标识列 latin1、字符集归一化）；test 库隔离 `fix27_` 前缀表实测：正常结构 `SCHEMA_READY`/exit 0，窄集合与 `stop_name` latin1 均 `SCHEMA_NOT_READY`/exit 4 且 `schema_version` 0 行；dev/test 真实库 `SCHEMA_READY`、active 指针 1/5 不变 |
 | 08 | CHECK `IN` 字面值改为大小写敏感比较：`checkClauseSatisfies` 不再把允许值/实际值 `toLowerCase`；`inListValues` 用归一化形式判断结构、从原始 `check_clause` 提取字面值并保留大小写；仅归一化关键字/空白/引号/字符集前缀/外层括号 | 新增 `lowercaseCheckValuesAreRejected`；`mvn -o test` 44/44；test 库隔离 `fix27_` 全小写允许值 exit 4 `SCHEMA_NOT_READY`、0 行，原窄集合/latin1/正常结构不回归 |
 | 11/19-01/02 | `web` profile 同源挂载 `src/frontend`（`WebStaticConfig`，`/` 转发 `index.html`，默认 `src/frontend`，可用 `--railflow.frontend.dir` 覆盖）；普通 Web 启动仍不建表/不导入 | `/`、`/index.html`、`/app.js` 200 且 `text/javascript`；页面与 `/api/mvp/**` 同源；schema/import 不挂载静态文件 |
+
+### 动态铁路
+
+Web 从根目录 .env 或进程读取 APIZERO_API_KEY 和 APIZERO_TRAIN_URL=https://v1.apizero.cn/api/train。先运行 schema 安装 V6。共用同一 MySQL 库的实例共享北京时间自然日调用上限 APIZERO_DAILY_LIMIT（默认 20）和 APIZERO_QPS（默认 5）。各实例请配置相同预算，按实际套餐扣除其他调用预留量。失败及重试均占本地预算，实际扣费以平台为准。日志按子功能记录 call、延迟、hit、joined 与错误分类。
+
+在路线编辑器选择城市、车站和日期，条件齐全后自动查车。选定席别或切换仅看有票后自动重查，也可点「查询 / 刷新」。两城先查直达，无匹配再查换乘。多城逐段规划，按核实的换乘候选比较，未选席别仅展示分席别价格。点击「经停与线路」加载选中区间轨迹。历史回放接口仍独立使用。
+
+- POST /api/live/direct 与 /api/live/plans 使用 travelDate 和有序 nodes，每项含 cityId，可指定 arrivalStopId、departureStopId，中间城市可填 stayDays。可选 seatType、availableOnly、minimumTransferMinutes、earliest、latest。例子如下。
+
+```json
+{"travelDate":"2026-12-25","seatType":"二等座","nodes":[{"cityId":"110000","departureStopId":"VNP"},{"cityId":"320100","arrivalStopId":"NKH","departureStopId":"NKH","stayDays":1},{"cityId":"310000","arrivalStopId":"AOH"}]}
+```
+
+- 示例用于 plans，测试时改为可查日期。direct 仅接收两个节点。POST /api/live/track 接收返回的一条 train。PENDING_DATE 表示窗口外，UPSTREAM_ERROR 时根据 reason 区分 QUOTA、TIMEOUT 等，失败前缀仍可展示。站对和候选覆盖有限。相同编号的拆票区间在无法确认始发日时不拼接，优先使用可核实的直达记录。查询不生成订单或扣款。
+
+新行程使用 POST /api/live/options，输入沿用 plans，可用 rank 查询参数选择 TIME、WAIT 或 GDC 排序。候选按服务端实际数据版本返回，默认展示前三项，可展开更多，勾选两到三项比较。仅在查询时核实的候选内比较。票态 30 秒过期，刷新失败保留条件，不自动改用历史时刻。历史快照仍从我的行程读取，重查后确认保存才更新原记录。
+
+AI 通过回环 POST /api/ai/rail-turn/live 调用相同候选服务，turn 沿用回合结构，外层可传 seatType、availableOnly、rank。查询与比较只预览。取消仍按原请求 ID 处理。保存沿用 /api/itineraries 的会话、账号头、版本和幂等校验。selection.liveSelection 取已采用候选的 id，仅在该会话保存 30 分钟，重启后需重新查询。服务端只保存行程条件、目录信息和区间引用，不写入当前余票或价格。
+
+在车次详情展开「出发站当前公告」才会按该车次出发站查询。GET /api/live/board?station=JJG 经本地目录和上游核对车站后查询 station-info，使用统一预算。显示北京时间、查询来源和上游返回的检票信息。上游可能缓存 30 分钟，以现场公告为准。筛选仅在当前结果内进行，行程日期不参与查询。
+
+动态轨迹优先按上游 train_no 精确查找本地 trip_id，允许途中变更显示车次号。仍须核对日期、上游乘坐时刻、全程站序、方向和上下车站码。编号存在但核验失败时保留经停信息，不借用同名列车的轨迹。仅在本地查不到该编号时使用原有车次名与站序核验流程。

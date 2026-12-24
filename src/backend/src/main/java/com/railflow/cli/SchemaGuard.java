@@ -210,6 +210,12 @@ public final class SchemaGuard {
                         "(point_count >= 2) and json_valid(geometry_geojson)"))));
     }
 
+    static List<TableSpec> budgetTables() {
+        return List.of(new TableSpec("rail_budget", List.of(col("slot", "int", false),
+                col("budget_day", "date", false), col("calls", "int", false),
+                col("next_call", "datetime(6)", false)), List.of("slot"), List.of(), List.of()));
+    }
+
     static List<TableSpec> favoriteTables() {
         return List.of(new TableSpec("attraction_favorite", List.of(
                 col("user_id", "bigint", false),

@@ -75,6 +75,13 @@ public class GeometryService {
             throw new ApiException(ErrorCode.SEGMENT_ORDER_INVALID);
         }
 
+        return clipTrip(datasetId, version, tripId, trip, stops, boardIndex, alightIndex, referenceDate.toString());
+    }
+
+    MvpDtos.SegmentGeometry clipTrip(long datasetId, String version, String tripId, TripRow trip,
+                                      List<StopTimeRow> stops, int boardIndex, int alightIndex, String date) {
+        String fromStopId = stops.get(boardIndex).stopId, toStopId = stops.get(alightIndex).stopId;
+        int boardSequence = stops.get(boardIndex).stopSequence, alightSequence = stops.get(alightIndex).stopSequence;
         List<ShapePointRow> rows = trip.shapeId == null || trip.shapeId.isBlank()
                 ? List.of() : tripMapper.findShapePoints(datasetId, trip.shapeId);
         TripMapper.Supplement supplement = rows.isEmpty() ? tripMapper.findSupplement(datasetId, tripId) : null;
@@ -107,7 +114,7 @@ public class GeometryService {
                 }
             }
         }
-        return new MvpDtos.SegmentGeometry(version, referenceDate.toString(), tripId, trip.shapeId, fromStopId,
+        return new MvpDtos.SegmentGeometry(version, date, tripId, trip.shapeId, fromStopId,
                 toStopId, boardSequence, alightSequence, "WGS84", result.status(), result.reason(), result.points(),
                 "APPROXIMATE", SegmentGeometryCalculator.METHOD, result.fromDistanceMeters(), result.toDistanceMeters(),
                 source, type);

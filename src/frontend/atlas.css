@@ -80,7 +80,11 @@
 #ai-form .ai-input-row { min-width: 0; }
 #ai-form .button { padding-inline: 10px; }
 #ai-form #ai-cancel { white-space: nowrap; }
-#panel-body > #save-status, #panel-body > #saved-details { flex: 0 1 auto; }
+.route-actions { display: flex; align-items: center; gap: 12px; padding-inline: 2px; }
+.route-actions:has(#save-status:empty):has(#edit-mode[hidden]),
+.panel-body:has(#route-panel[hidden]) .route-actions:has(#save-status:empty),
+.panel-body:has(#route-panel[hidden]) #edit-mode,
+#query-status:empty { display: none; }
 #ai-summary, #save-status, #saved-details, #history-source { font-size: 12px; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; }
 #save-status { margin: 0; }
 #ai-log { min-height: 0; max-height: none; padding: 8px 2px; gap: 16px; }
@@ -131,13 +135,44 @@
 .ticket-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .ticket-row strong { font-size: 17px; }
 .ticket-route { font-weight: 650; font-size: 19px; margin: 8px 0; }
-.ticket-times b { font-size: 24px; letter-spacing: -.8px; }
+.ticket-times {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-times span { font-size: 16px; font-weight: 600; align-self: end; }
+.ticket-times span:nth-child(2) { grid-column: 3; }
+.ticket-times span:nth-child(2), .ticket-times b:last-child { text-align: right; }
+.ticket-times small { text-align: center; font-size: 12px; }
+.ticket-times b { font-size: 26px; line-height: 1.2; letter-spacing: -.6px; }
 .ticket-date { border-top: 1px dashed #ffffff55; margin-top: 9px; padding-top: 7px; font-size: 12px; }
-#edit-mode { padding: 4px 10px; min-height: 32px; color: var(--color-primary); }
-.replay-train { margin: 10px 0 10px 5px; padding-left: 14px; border-left-color: var(--color-primary); }
+#edit-mode { margin-left: auto; flex: none; padding: 4px 10px; min-height: 32px; color: var(--color-primary); }
+.replay-train { margin: 6px 0 6px 6px; padding-left: 20px; border-left: 0; }
+.replay-train > .mid-stops { position: relative; }
+.replay-train > .mid-stops::before,
+.replay-train > .station-row::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -20px;
+  width: 2px;
+  background: var(--color-primary);
+  pointer-events: none;
+}
+.replay-train > .station-row:first-of-type::after { top: calc(50% + 5px); }
+.replay-train > .station-row:last-of-type::after { bottom: calc(50% + 5px); }
+.replay-train > .station-row:last-of-type::before { background: var(--color-route-end); border-color: var(--color-route-end); }
+.mid-stops .station-row::before { z-index: 1; }
+.train-details { margin-top: 6px; }
+.train-details summary, .mid-stops summary { cursor: pointer; padding-block: 5px; font-size: 13px; }
+.replay-leg > .stay-slot { border: 0; padding: 10px 0 0; border-top: 1px solid var(--color-border); }
 .station-row {
   display: grid;
-  grid-template-columns: 92px 1fr;
+  grid-template-columns: minmax(96px, max-content) 1fr;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
   width: 100%;
   padding: 7px 0;
   background: transparent;
@@ -150,7 +185,7 @@
   content: "";
   position: absolute;
   top: 50%;
-  left: -20px;
+  left: -24px;
   margin-top: -5px;
   width: 10px;
   height: 10px;
@@ -162,8 +197,8 @@
 .station-row[aria-pressed="true"] { background: var(--color-primary-soft); }
 .selected-station circle:not([fill="transparent"]) { stroke: var(--color-route-end); stroke-width: 3px; }
 .selected-station circle[fill="transparent"] { stroke: var(--color-primary); stroke-width: 2; stroke-dasharray: 4 4; }
-.route-choices { margin: 10px 0; }
-.route-choices > summary { color: var(--color-primary); font-weight: 600; }
+.route-choices { margin: 0 0 8px; }
+.route-choices > summary { cursor: pointer; padding-block: 6px; color: var(--color-primary); font-weight: 600; }
 #map-preview {
   position: absolute;
   right: 20px;
@@ -176,3 +211,30 @@
 }
 .map-tools { top: auto; bottom: 52px; right: 20px; gap: 6px; }
 .map-tools .map-tool { border-radius: 12px; background: var(--color-surface); box-shadow: var(--atlas-shadow); }
+
+.rail-preferences { margin-block: var(--space-3); }
+.rail-preferences summary { color: var(--color-primary); cursor: pointer; font-weight: 600; }
+.rail-preferences small { display: block; margin-top: var(--space-2); }
+.rail-preferences select { width: 100%; }
+
+#live-rail { margin: 10px 0; padding: 10px 0; border-block: 1px solid #c6d6dc; font-size: 14px; line-height: 1.65; }
+#live-rail summary { cursor: pointer; font-weight: 600; }
+#live-rail select { width: auto; }
+#live-output { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#live-output article { padding: 9px 0; border-top: 1px solid #c6d6dc; }
+#live-output strong { display: block; color: #15596b; }
+#live-output small { display: block; color: #526571; }
+#live-output .live-choices[hidden] { display: none; }
+#live-output article:focus { outline: 2px solid #247562; outline-offset: -2px; }
+#live-selection { color: #114d42; line-height: 1.6; white-space: pre-line; font-size: 13px; }
+#live-output .live-choices { display: grid; gap: 4px; margin: 8px 0; }
+#live-output .button { margin: 4px 4px 4px 0; white-space: normal; height: auto; min-height: 32px; }
+#live-output .live-choices .button { margin: 0; text-align: left; justify-content: flex-start; padding: 7px 10px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+#live-output .live-choices [aria-pressed="true"] { background: #e0f3ec; color: #114d42; border-color: #338574; box-shadow: inset 3px 0 #247562; }
+#live-output .live-choices { grid-template-columns: 20px 1fr; align-items: center; }
+.live-metric { display: grid; grid-template-columns: repeat(var(--cols),minmax(0,1fr)); gap: 6px; border-bottom: 1px solid #d6e3e2; padding: 5px 0; }
+.live-metric b { grid-column: 1/-1; font-size: 12px; }
+@media(max-width: 767px) { .live-metric { grid-template-columns: 1fr; } }
+.station-notice summary { cursor: pointer; }
+.station-notice input { width: 100%; }
+.station-notice-output { max-height: 35vh; overflow: auto; overflow-wrap: anywhere; }

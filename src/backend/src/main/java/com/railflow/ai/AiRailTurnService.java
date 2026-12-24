@@ -34,17 +34,18 @@ final class AiRailTurnService {
 
     record AuthorizedTurn(String requestId, long itineraryVersion, Operation operation, Boundary boundary,
                           Request primary, ContinueWhen continueWhen, List<Alternative> alternatives,
-                          Integer targetTrip, String preference) {
+                          Integer targetTrip, String preference, java.util.UUID candidateId, Integer totalDays) {
         AuthorizedTurn(String requestId, long itineraryVersion, Operation operation, Boundary boundary,
                        Request primary, ContinueWhen continueWhen, List<Alternative> alternatives) {
-            this(requestId, itineraryVersion, operation, boundary, primary, continueWhen, alternatives, null, null);
+            this(requestId, itineraryVersion, operation, boundary, primary, continueWhen, alternatives, null, null, null, null);
         }
     }
 
     record Result(String requestId, int dispatchedCalls, Request request, Receipt receipt,
                   Action action, String reason, List<Call> calls,
                   @JsonInclude(JsonInclude.Include.NON_NULL) Integer targetTrip,
-                  @JsonInclude(JsonInclude.Include.NON_NULL) String recommendation) {}
+                  @JsonInclude(JsonInclude.Include.NON_NULL) String recommendation,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId) {}
 
     @FunctionalInterface
     interface Advisor {
@@ -86,23 +87,38 @@ final class AiRailTurnService {
             turn.authorizeRail(scope.primary(), scope.continueWhen(), scope.alternatives());
             var result = AiRailDecision.run(scope.operation().name(), scope.boundary().name(),
                     scope.continueWhen() == ContinueWhen.NO_MATCH, turn.authorizedRailQueryCount(),
-                    turn::railRequestForDispatch, index -> observe(turn.plan(index,
-                            recommender == null || scope.preference() == null ||
-                                    budget.remainingCalls(turn.calls().size()) < 3 ? null : candidates -> {
-                                int geometryCalls = candidates.stream().mapToInt(candidate -> candidate.legs().stream()
-                                        .mapToInt(leg -> leg.trains().size()).sum()).max().orElseThrow();
-                                if (budget.remainingCalls(turn.calls().size()) <= geometryCalls) return 0;
+                    turn::railRequestForDispatch, index -> observe(turn.plan(index, scope.totalDays(),
+                            candidates -> {
+                                if (scope.candidateId() != null) {
+                                    for (int i = 0; i < turn.options().size(); i++) {
+                                        if (turn.options().get(i).candidateId().equals(scope.candidateId().toString())) {
+                                            recommendation.set(new Recommendation(i, "已按预览核对车次。"));
+                                            return i;
+                                        }
+                                    }
+                                    throw new AiRailTurnBudget.Stopped("route_changed");
+                                }
+                                if (recommender == null || scope.preference() == null) return 0;
+                                int remaining = budget.remainingCalls(turn.calls().size());
+                                var eligible = candidates.stream().filter(candidate -> candidate.legs().stream()
+                                        .mapToInt(leg -> leg.trains().size()).sum() < remaining).toList();
+                                if (eligible.isEmpty()) return 0;
                                 try {
-                                    Recommendation choice = recommender.recommend(scope.preference(), candidates,
+                                    Recommendation choice = recommender.recommend(scope.preference(), eligible,
                                             budget.deadline(), beforeDispatch, checkCurrent);
-                                    recommendation.set(choice);
-                                    return choice.candidate();
+                                    int selected = candidates.indexOf(eligible.get(choice.candidate()));
+                                    recommendation.set(new Recommendation(selected, choice.text()));
+                                    return selected;
                                 } catch (ApiException ex) {
                                     if (!optionalModelFailure(ex)) throw ex;
                                     return 0;
                                 }
                             })), checkCurrent);
             var decision = result.decision();
+            if (scope.totalDays() != null && turn.options().isEmpty()
+                    && (decision.action() == Action.APPLY || decision.action() == Action.PREVIEW)) {
+                decision = new AiRailDecision.Decision(Action.ASK, "duration_exceeded");
+            }
             if (decision.action() == Action.EXPLAIN && advisor != null && budget.remainingCalls(turn.calls().size()) > 0) {
                 try {
                     String advice = advisor.action(result.receipt(), budget.deadline(), beforeDispatch, checkCurrent);
@@ -116,8 +132,14 @@ final class AiRailTurnService {
             Recommendation choice = recommendation.get();
             String proof = choice != null && (decision.action() == Action.APPLY || decision.action() == Action.PREVIEW)
                     ? choice.text() : null;
+            String candidateId = null;
+            if (!turn.options().isEmpty() && (decision.action() == Action.APPLY || decision.action() == Action.PREVIEW)) {
+                int index = choice == null ? 0 : choice.candidate();
+                candidateId = turn.options().get(index).candidateId();
+                proof = RailComparison.describe(turn.options(), index, proof);
+            }
             return new Result(scope.requestId(), budget.dispatchedCalls(calls.size()), result.authorizedRequest(),
-                    result.receipt(), decision.action(), decision.reason(), calls, scope.targetTrip(), proof);
+                    result.receipt(), decision.action(), decision.reason(), calls, scope.targetTrip(), proof, candidateId);
         } catch (AiRailTurnBudget.Stopped stopped) {
             return stopped(scope, budget, turn, stopped.getMessage());
         } catch (ApiException ex) {
@@ -142,6 +164,6 @@ final class AiRailTurnService {
     private static Result stopped(AuthorizedTurn scope, AiRailTurnBudget budget, Turn turn, String reason) {
         List<Call> calls = turn.calls();
         return new Result(scope.requestId(), budget.dispatchedCalls(calls.size()), null, null, Action.END, reason, calls,
-                scope.targetTrip(), null);
+                scope.targetTrip(), null, null);
     }
 }

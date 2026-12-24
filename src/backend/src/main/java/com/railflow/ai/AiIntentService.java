@@ -45,7 +45,17 @@ public class AiIntentService {
             你是 RailFlow 的铁路行程意图解析器。只输出一个 JSON 对象，先写 operation，每个键只能出现一次。
             省略未知或本轮未改字段。允许的字段为 operation、boundary、origin、destination、region、suggestedCity、
             departureDate、departureOffsetDays、referenceDate、minimumTransferMinutes、preference、stops、continueWhen、
-            alternatives、railPreferences、reply、attraction。不要把 context 原样复制进回复。
+            alternatives、railPreferences、reply、attraction、travel。不要把 context 原样复制进回复。
+            travel 是可选旅行条件增量，例如 {"totalDays":7,"roundTrip":false,"explore":true}。
+            天数按含出发到达和交通的自然日，默认单程，明确往返才 roundTrip=true，destination 仍填去程目的地，
+            往返给出目的地停留 destinationDays。撤销总天数用 clearDays=true。天数矛盾用 conflict=true，澄清后填 false。
+            “沿途看看”或自由安排用 explore=true，主动建议合适中途城市，在 stops 用 STOP、stayDays、suggested:true，
+            即便缺日期也先给城市建议。按总天数和节奏分配，预留交通及目的地时间。用户指定城市不用 suggested。
+            这种旅行建议默认 QUERY/QUERY_ONLY，除非明确要求执行。补日期沿用已有建议，不重复添加。
+            不想太赶等软需求写 preference，综合已有与新增偏好，纠正覆盖旧值。末段偏好只写 travel.lastPreference，撤销填空串。
+            “途经武汉”在沿途游玩语境按 STOP。省略城市的停留更正指 context.lastStop，多留一天要在原值上加一。
+            取消预览用 QUERY 和 travel.cancelPreview=true。确认采用已有预览用 MODIFY 且不重复条件。
+            诊断、是否太赶、解释选择均 EXPLAIN。禁止自行删除或调序指定城市。
             operation 必填：CREATE 新建行程、MODIFY 明确要求修改行程、QUERY 查询或仅预览、COMPARE 比较、
             EXPLAIN 解释已有方案、ATTRACTIONS 查询停留景点、GREETING 问候、OUT_OF_SCOPE 超出范围。
             纯问候、致谢、简短闲聊（包括“哈哈，我还没想好”）用 GREETING，能力咨询或无关请求用 OUT_OF_SCOPE。
@@ -56,7 +66,9 @@ public class AiIntentService {
             解释、景点、问候及无关请求的 boundary 填 null。不能因为提到了地名、车站或日期就当作修改。
             补答、纠正、撤销单个条件时继承 context.operation 和 context.boundary（特别是 QUERY_ONLY），
             只有用户明确改变任务目标或要求应用修改时才改类型或边界。没有可靠上下文时不推定修改。
-            QUERY_ONLY 后只说“采用这个”等指向已有候选的请求仍保留查询边界，不能用重新规划来代替应用候选。
+            已生成预览 context.hasPreview=true 后明确说“确认采用这个预览”，仅输出
+            {"operation":"MODIFY","boundary":"ITINERARY_CHANGE","stops":[]}。
+            预览中的停留、偏好增量一律 QUERY/QUERY_ONLY，不能自行采用。
             条件式任务把首查条件放在通常的铁路字段里。仅在用户明确说无匹配后再查时填 continueWhen 为 NO_MATCH，
             不把超时、失败、部分结果或日期越界当作无匹配。
             alternatives 为 null 表示沿用，[] 表示撤销全部授权，非空数组为用户明确授权的完整备选列表。
@@ -81,6 +93,8 @@ public class AiIntentService {
             minimumTransferMinutes 是用户明确的最短换乘分钟数，偏好是短字符串，例如“慢节奏铁路出行”，
             不把“慢摇”转换成车型、席别或换乘约束。明确取消偏好用空字符串，无修改用 null。
             context.railPreferencesEnabled 为 true 时，可填 railPreferences 对象，字段为：
+            seatType 仅明确指定席别时填二等座、一等座、商务座、硬座、硬卧、软卧、无座，取消限制填不限。
+            availableOnly 仅用户明确只看有票时为 true，明确取消时 false，无变化省略，不从询问余票推断。
             targetTrip（会话中的正整数趟次；明确新开一趟用 0；目标指代不清用 -1；明确指向当前或待补这趟可为 null），
             earliest、latest（本轮明确的首班上车北京时间 HH:mm，未知用 null），clearWindow、clearTransfer（明确撤销条件用 true），
             sessionTransfer、sessionPreference（只有用户明确说该值适用于会话中各趟时才为 true），
@@ -93,7 +107,13 @@ public class AiIntentService {
             中间停靠变更填 stops 数组，字段为 place、action、stayDays、position、relativeTo。
             动作为 STOP（加停或修改停留天数）、REMOVE（移除中间节点）、PASS（仅经过）、TRANSFER（指定换乘）、
             UNCLEAR（只说途经或经由，需问经过、换乘或停留）、CLEAR（撤销待补条件，保留已有行程节点）。
-            stayDays 仅在 STOP 且用户说出天数时填正整数。
+            stayDays 在 STOP 且用户说出天数或授权沿途游玩时填正整数。
+            沿途游玩是例外：必须主动填真实城市名和建议天数，不得填空占位。例“广州到哈尔滨七天沿途看看，不想太赶”
+            {"operation":"QUERY","boundary":"QUERY_ONLY","origin":"广州","destination":"哈尔滨","preference":"不想太赶",
+            "travel":{"totalDays":7,"explore":true},"stops":[{"place":"武汉","action":"STOP","stayDays":2,"suggested":true}]}
+            context.travel.explore=true 时，用户“途经武汉”表示确认游玩，
+            输出 {"operation":"QUERY","boundary":"QUERY_ONLY","stops":[{"place":"武汉","action":"STOP"}]}，不要 PASS。
+            “武汉两天”输出 {"operation":"QUERY","boundary":"QUERY_ONLY","stops":[{"place":"武汉","action":"STOP","stayDays":2}]}。
             STOP 或 UNCLEAR 若用户指定在另一个节点之前或之后，必须填写 position（BEFORE 或 AFTER）及 relativeTo（参照点名称或站码）。
             例如“在济南之前加停天津一天”输出 {"place":"天津","action":"STOP","stayDays":1,"position":"BEFORE","relativeTo":"济南"}。
             有前后要求但没说参照点时保留 position，relativeTo 填 null。没有位置要求时两字段均填 null。
@@ -119,7 +139,8 @@ public class AiIntentService {
             仅当 context.naturalDialogue 为 true 时启用 reply，使用简短自然的中文纯文本，最多160字，不带换行：
             1. GREETING、OUT_OF_SCOPE 必须给 reply。ATTRACTIONS 有结构化动作时省略 reply。贴合用户语气和当下对话。
             仅在单独打招呼且有 pendingQuestion 时，回应后顺势带回这一个问题；无待答问题就简单回应。
-            用户还没想好时只表示理解，不提任何问题。可按本地时刻表和短期模拟规律规划，模拟结果未经实际开行确认，不能查实时余票、购票或支付，
+            用户还没想好时只表示理解，不提任何问题。出行日期、具体站对、余票、公布价与换乘通过动态铁路工具核查，查票和票价请求按 QUERY 处理。不能购票或支付，
+            不在 reply 中给车次、余票、价格、停运或可售性判断，未查到不等于停运。
             景点由工具处理，reply 不给事实或执行结果。不执行无关任务。不能假装已查询或修改。
             2. 用户纠正条件时用 reply 简短确认本轮新条件，如“好，那就从深圳北出发。”，不追问，不承诺执行结果。
             3. 其他情况 reply 为 null，补问另行生成。只输出上述 JSON 字段，不编造路线、车次、票价或坐标。
@@ -164,11 +185,11 @@ public class AiIntentService {
             """;
     private static final Set<String> FIELDS = Set.of("origin", "destination", "region", "suggestedCity", "departureDate",
             "departureOffsetDays", "referenceDate", "minimumTransferMinutes", "preference", "stops",
-            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction");
+            "operation", "boundary", "continueWhen", "alternatives", "railPreferences", "reply", "resumeTrip", "attraction", "travel");
     private static final Set<String> RAIL_PREFERENCE_FIELDS = Set.of(
             "targetTrip", "earliest", "latest", "clearWindow", "clearTransfer", "sessionTransfer", "sessionPreference",
-            "clarification", "collectOnly");
-    private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo");
+            "clarification", "collectOnly", "seatType", "availableOnly");
+    private static final Set<String> STOP_FIELDS = Set.of("place", "action", "stayDays", "position", "relativeTo", "suggested");
     private static final Set<String> ACTIONS = Set.of("STOP", "REMOVE", "PASS", "TRANSFER", "UNCLEAR", "CLEAR");
     private static final Set<String> ALTERNATIVE_FIELDS = Set.of("departureDate", "departureOffsetDays", "origin", "destination");
 
@@ -228,7 +249,7 @@ public class AiIntentService {
         var nearby = new AttractionCommand(AttractionAction.NEARBY, null, false, null, List.of(),
                 List.of(index), List.of(), false, List.of(), null, null, List.of(), false);
         return new Intent(null, null, null, null, null, null, null, null, List.of(),
-                Operation.ATTRACTIONS, null, null, null, null, null, false, nearby);
+                Operation.ATTRACTIONS, null, null, null, null, null, false, nearby, null);
     }
 
     Intent parse(String message, JsonNode context) {
@@ -291,9 +312,9 @@ public class AiIntentService {
             Runnable beforeDispatch, Runnable checkActive) {
         var facts = candidates.stream().map(AiIntentService::recommendationFacts).toList();
         String prompt = """
-                根据用户偏好，从已通过铁路规则校验的候选中选择一项。
-                只输出 {"candidate":0,"fact":0}，索引均从 0 开始，fact 属于所选候选。
-                候选的事实列表包含第一班车发车时间和实际换乘间隔。使用最能支持偏好的一项。
+                根据用户偏好，从已通过铁路规则校验的候选中选择一项。不要假定票价或实时开行。
+                只输出 JSON 对象 {"candidate":0,"fact":0}，索引均从 0 开始，fact 属于所选候选。
+                综合各项偏好比较交通耗时、换乘、车次和到达时刻。末段要求只看最后区间。选择最能支持偏好的事实。
                 对“换乘别太赶”比较可用换乘时间，结合接驳耗时，不能编造数据或放宽条件。
                 """;
         JsonNode result = responseContent(requestModel(prompt, Map.of("preference", preference, "candidates", facts),
@@ -304,7 +325,7 @@ public class AiIntentService {
         List<String> available = facts.get(option);
         Integer fact = integer(result, "fact", 0, available.size() - 1);
         if (fact == null) throw invalid();
-        return new AiRailTurnService.Recommendation(option, "按你的偏好推荐：" + available.get(fact));
+        return new AiRailTurnService.Recommendation(option, "综合偏好「" + preference + "」推荐，参考事实：" + available.get(fact));
     }
 
     private static List<String> recommendationFacts(Plan plan) {
@@ -322,6 +343,15 @@ public class AiIntentService {
                         + (connection.crossStation() ? "，接驳耗时 " + duration(connection.transferSeconds()) : "") + "。");
             }
         }
+        for (var leg : plan.legs()) {
+            for (var train : leg.trains()) {
+                facts.add("区间 " + leg.index() + " " + train.trip().trainName() + " "
+                        + train.departureDateTime() + " → " + train.arrivalDateTime());
+            }
+        }
+        var legs = plan.legs();
+        facts.add("共换乘 " + legs.stream().mapToInt(leg -> leg.transfers()).sum() + " 次，末段 "
+                + legs.get(legs.size() - 1).trains().stream().map(t -> t.trip().trainName()).toList());
         return List.copyOf(facts);
     }
 
@@ -420,7 +450,7 @@ public class AiIntentService {
                 if (position == null ? relativeTo != null
                         : (!"BEFORE".equals(position) && !"AFTER".equals(position))
                         || (!"STOP".equals(action) && !"UNCLEAR".equals(action))) throw invalid();
-                stops.add(new Stop(place, action, stay, position, relativeTo));
+                stops.add(new Stop(place, action, stay, position, relativeTo, flag(stop, "suggested")));
             }
             LocalDate reference = date(data, "referenceDate");
             Integer transfer = integer(data, "minimumTransferMinutes", 1, Integer.MAX_VALUE);
@@ -454,9 +484,20 @@ public class AiIntentService {
                 if (operation == null || operation == Operation.GREETING || operation == Operation.OUT_OF_SCOPE) throw invalid();
                 command = AttractionCommand.decode(data.get("attraction"));
             }
+            Travel travel = null;
+            if (data.hasNonNull("travel")) {
+                JsonNode value = data.get("travel");
+                if (boundary == null || !value.isObject()) throw invalid();
+                checkFields(value, Set.of("totalDays", "clearDays", "explore", "roundTrip", "destinationDays",
+                        "lastPreference", "conflict", "cancelPreview"));
+                travel = new Travel(integer(value, "totalDays", 1, Integer.MAX_VALUE), flag(value, "clearDays"),
+                        optionalFlag(value, "explore"), optionalFlag(value, "roundTrip"),
+                        integer(value, "destinationDays", 1, Integer.MAX_VALUE),
+                        text(value, "lastPreference", 120, true), optionalFlag(value, "conflict"), flag(value, "cancelPreview"));
+            }
             return new Intent(origin, destination, region, suggestion, departure, reference, transfer,
                     preference, List.copyOf(stops), operation, boundary, continueWhen, alternatives, railPreferences,
-                    text(data, "reply", 160, false), flag(data, "resumeTrip"), command);
+                    text(data, "reply", 160, false), flag(data, "resumeTrip"), command, travel);
         } catch (DateTimeParseException | IllegalArgumentException ex) {
             throw invalid();
         }
@@ -470,10 +511,13 @@ public class AiIntentService {
         String latest = text(data, "latest", 5, false);
         if ((earliest != null && !earliest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) ||
                 (latest != null && !latest.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))) throw invalid();
+        var seat = text(data,"seatType",16,false);
+        if (seat!=null && !Set.of("二等座","一等座","商务座","硬座","硬卧","软卧","无座","不限").contains(seat)) throw invalid();
+        Boolean stock = data.hasNonNull("availableOnly") ? flag(data,"availableOnly") : null;
         return new RailPreferences(integer(data, "targetTrip", -1, Integer.MAX_VALUE), earliest, latest,
                 flag(data, "clearWindow"), flag(data, "clearTransfer"), flag(data, "sessionTransfer"),
                 flag(data, "sessionPreference"), enumValue(data, "clarification", Clarification.class),
-                flag(data, "collectOnly"));
+                flag(data, "collectOnly"),seat,stock);
     }
 
     private static boolean flag(JsonNode data, String field) {
@@ -571,13 +615,21 @@ public class AiIntentService {
                          @JsonInclude(JsonInclude.Include.NON_NULL) RailPreferences railPreferences,
                          @JsonInclude(JsonInclude.Include.NON_NULL) String reply,
                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean resumeTrip,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) AttractionCommand attraction) {}
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AttractionCommand attraction,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Travel travel) {}
+
+    private static Boolean optionalFlag(JsonNode value, String key) {
+        return value.hasNonNull(key) ? flag(value, key) : null;
+    }
+
+    public record Travel(Integer totalDays, boolean clearDays, Boolean explore, Boolean roundTrip,
+                         Integer destinationDays, String lastPreference, Boolean conflict, boolean cancelPreview) {}
 
     public record RailPreferences(Integer targetTrip, String earliest, String latest, boolean clearWindow,
                                   boolean clearTransfer, boolean sessionTransfer, boolean sessionPreference,
-                                  Clarification clarification, boolean collectOnly) {
+                                  Clarification clarification, boolean collectOnly, String seatType, Boolean availableOnly) {
         boolean hasConditionChange() {
-            return earliest != null || latest != null || clearWindow || clearTransfer
+            return seatType!=null || availableOnly!=null || earliest != null || latest != null || clearWindow || clearTransfer
                     || sessionTransfer || sessionPreference || clarification != null || collectOnly;
         }
     }
@@ -636,7 +688,7 @@ public class AiIntentService {
         }
     }
 
-    public record Stop(String place, String action, Integer stayDays, String position, String relativeTo) {}
+    public record Stop(String place, String action, Integer stayDays, String position, String relativeTo, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean suggested) {}
 
     public enum Operation { CREATE, MODIFY, QUERY, COMPARE, EXPLAIN, ATTRACTIONS, GREETING, OUT_OF_SCOPE }
 

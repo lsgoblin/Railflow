@@ -91,3 +91,11 @@
 - `GET /api/mvp/cities?datasetVersion=...` 返回 `datasetVersion` 与 `items[]`。每项包含 `cityId`、`name`、`administration`、`longitude`、`latitude`、`coordinateSystem` 和按 `stop_id` 升序排列的 `stations[]`。站点字段沿用 [MVP 契约 §6](mvp-contract.md)。
 - `GET /api/mvp/city-trips` 必填 `datasetVersion`、`fromCityId`、`toCityId`、`referenceServiceDate`。可选 `fromStopId`、`toStopId` 分别固定该端站点，站点须属于该城市目录。使用 `TripSearch` 字段返回首个可行组合的直达区间。组合先按出发站 `stop_id` 升序，再按到达站 `stop_id` 升序，同站组合跳过。
 - 全部组合无解时返回 HTTP 200，`fromStopId`、`toStopId` 为 `null` 且 `items` 为空。存在直达时刻但参考日无开行返回 `NO_SERVICE_ON_DATE`，其余返回 `NO_DIRECT_TRIP`。日期超出覆盖或指定站不属于城市时返回 422。未收录城市返回 404。数据版本、服务异常及所选区间的几何请求沿用 MVP 契约。
+
+## 铁路候选偏好与试算
+
+POST /api/replay/plans?candidates=true 可加 rank。省略按原全程换乘最少顺序。TIME 按交通秒数升序，WAIT 按换乘等待秒数升序，GDC 按车次名前缀 G/D/C 命中占全部乘车段比例降序（未知不计命中，仅表达前缀）。稳定排序仅作用于既有最多四个去重候选，首项同步为主方案。排序只用于当前行程选车，不持久化。首班北京时间窗沿用 firstDepartureWindow 硬条件。
+
+每项 metrics 返回乘车 rideSeconds、换乘等待 waitSeconds（含定向跨站接驳）、主动停留 staySeconds（两段城市行程间实际到发间隔）、交通 travelSeconds（首发至末到扣除主动停留）、跨站次数 crossCount、前缀命中 matched 和总乘车段 trains。换乘显示实际起止日期及扣除接驳与缓冲的余量，不设额外风险阈值。
+
+手动修改按原约束重算全程，对照前次实际变化。仅用户明确选中的两个未指定站中间点可携停留互换试算。同版同条件比较当前完整方案和试算首选，交通严格缩短才提示可改善。试算不写回。

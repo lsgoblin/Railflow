@@ -85,7 +85,7 @@ export function mountItineraries({ api, account, current, selection, restore, tr
     else if (reason) {
       status.append(reason);
       if (canRecalculate) status.append(action("重新计算", recalculate));
-    } else if (dirty) status.append(writing && busy.revision === trip.revision ? "正在保存…" : "当前修改未保存");
+    } else if (dirty) status.append(writing && busy.revision === trip.revision ? "正在保存…" : "未保存");
     details.hidden = !saved;
     details.replaceChildren();
     if (saved) {
@@ -96,6 +96,12 @@ export function mountItineraries({ api, account, current, selection, restore, tr
           : "时刻表 · 未提供导入时间", dataset.sourceUrl, dataset.attribution].filter(Boolean).join("\n") }),
         el("p", { text: [intent, preference && "偏好 · " + preference, suggestedRegion && "AI 建议目的地区域 · " + suggestedRegion,
           window && `首班车 ${window.earliest ?? "不限"} 至 ${window.latest ?? "不限"}`, explanation].filter(Boolean).join("\n") }));
+      if (saved.liveSegments) {
+        details.append(el("p",{text:"保存时的车次 · 未刷新余票"}));
+        for (const t of saved.liveSegments) details.append(el("p",{text:
+          t.trainCode + " " + t.from + " " + t.departureAt.slice(0,16).replace("T"," ") + " → " +
+          t.to + " " + t.arrivalAt.slice(0,16).replace("T"," ")}));
+      }
     }
   }
 
@@ -196,16 +202,24 @@ export function mountItineraries({ api, account, current, selection, restore, tr
     write({ command, valid: () => listRevision === revision });
   }
 
-  function save(after, copy = false) {
+  function save(after, copy = false, confirmed = false) {
     const { trip, reason } = current();
     if (busy || unknown || reason) return;
     trip.failure = undefined;
     const revision = trip.revision;
     const saved = copy ? undefined : trip.saved;
+    if (saved && !confirmed) {
+      choose("确认用当前方案更新「" + saved.name + "」？", [
+        ["取消"], ["另存为新行程",()=>{ if (current().trip===trip && revision===trip.revision) save(after,true); }],
+        ["确认更新",()=>{ if (current().trip===trip && revision===trip.revision) save(after,false,true); }]
+      ]);
+      return;
+    }
+    const chosen = structuredClone(selection());
     const command = structuredClone({ operation: "SAVE", id: saved?.id, baseVersion: saved?.version,
-      selection: selection(), clientRequestId: crypto.randomUUID() });
+      selection: chosen.liveSelection ? {liveSelection:chosen.liveSelection} : chosen, clientRequestId: crypto.randomUUID() });
     const valid = () => current().trip === trip && revision === trip.revision && !current().reason;
-    write({ command, trip, revision, valid, after, source: current().source });
+    write({ command, chosen, trip, revision, valid, after, source: current().source });
   }
 
   function resolveUnknown() {
@@ -257,10 +271,10 @@ export function mountItineraries({ api, account, current, selection, restore, tr
         return;
       }
       if (operation === "SAVE") {
-        const { conditions, preference, explanation, intent, suggestedRegion } = command.selection;
+        const { conditions, preference, explanation, intent, suggestedRegion } = job.chosen;
         const { dataset, route } = job.source;
         trip.saved = { ...result.data, name: id ? trip.saved.name : route, dataset,
-          conditions, preference, explanation, intent, suggestedRegion };
+          conditions, preference, explanation, intent, suggestedRegion, liveSegments:job.chosen.liveSegments };
         trip.savedRevision = revision;
         trip.failure = undefined;
         if (job.valid()) after?.();
