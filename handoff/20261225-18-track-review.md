@@ -1,0 +1,7 @@
+# 历史参考轨迹独立审核：通过
+
+- 2026-12-25 / Asia/Shanghai，review → 主责；main `4202fc6` 未提交工作区。接续[开发交接](20261225-17-track.md)，关联[任务 17、18](../tasks/20261225-tasks.md#20261225-17)，按[13、14、16](../tasks/20261225-tasks.md#20261225-13)与[用户确认的方案 B](../docs/design/track-reference.md)核对。未发现阻断交付的问题。仅写本报告，台账、索引与提交由主责处理，不覆盖其他改动。
+- [LiveTrack](../src/backend/src/main/java/com/railflow/rail/LiveTrack.java#L46-L145) 先检查实例、站序和到发边界；已知编号、同号冲突、多解及缺轨不借线。[TripMapper](../src/backend/src/main/java/com/railflow/rail/mapper/TripMapper.java#L29-L60) 同版本查同号，不限当前站对，无写入。L3 比全程，只有无全程候选才进 L4，比连续同向区间；复用裁剪后按坐标数组逐点严格比较，不可核实或有差异即停，不按多数选线。C 仅有比较方法入口，无空间容差和新增路网兜底。
+- [前端](../src/frontend/live.js#L183-L260) 保留动态身份、推算提示和参考警示，来源区单列版本与行程，切换中止旧请求并清线。上游 FORMAT 等错误在接口有阶段和原因，界面仅显示通用重试提示；未将其视为本地缺录。
+- 独立复跑：仓内 Maven 3.9.9 `mvn -o -f src/backend/pom.xml -Dtest=ReferenceTrackTest,Live*Test,GeometryServiceTest,SegmentGeometryCalculatorTest test`（`RAILFLOW_TEST_ITINERARIES=0`），47 项中 44 通过，LiveBudgetTest 1、LiveSavedTest 2 跳过，零失败或错误。[新增测试](../src/backend/src/test/java/com/railflow/rail/ReferenceTrackTest.java) 13 项全过，包括最小浮点差、采样和顺序差异、未知几何、长线裁剪参数、同号保护。Edge `--headless --disable-background-networking --allow-file-access-from-files --virtual-time-budget=4000 --dump-dom` 打开[模拟预览](../tests/live-preview.html)，管道收集 DOM 复核 `#result=PASS`，Edge 退出 0。`git diff --check -- src tests` 通过，仅换行提示。
+- 边界：复核任务 17 只读探针源码及台账结果，未独立重跑数据库；探针直接调用 `match`，两站全程为假设，L3 的 157 点不能证实真实 D8335。未调用真实上游，未压测繁忙站对逐候选查询。后续真实案例需完整经停和接口响应；最终验收归用户。
