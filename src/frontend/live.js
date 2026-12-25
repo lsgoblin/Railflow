@@ -48,6 +48,22 @@ function statusText(result) {
   }
 }
 
+const trackIssues = {
+  INSTANCE_MISMATCH: "车次或日期不一致",
+  UNVERIFIED_ORDER: "经停顺序未核实",
+  BOUNDARY_MISMATCH: "乘车站或到发时间不一致",
+  ROUTE_CONFLICT: "本地车次与经停信息不一致",
+  AMBIGUOUS_TRIP: "有多趟候选车次，无法确定",
+  NO_REFERENCE_ROUTE: "未找到相符的历史线路",
+  AMBIGUOUS_GEOMETRY: "历史线路走向不一致",
+  UNVERIFIED_GEOMETRY: "历史线路无法核实",
+  NO_SHAPE: "本地车次缺少轨迹数据",
+  INVALID_SHAPE: "轨迹坐标异常",
+  INVALID_STATION_COORDINATE: "车站坐标异常",
+  BOUNDARY_UNRESOLVED: "无法定位乘车区间",
+  BOUNDARY_AMBIGUOUS: "乘车区间存在多个可能位置"
+};
+
 async function post(path, body, signal) {
   const response = await fetch("/api/live/" + path, { method: "POST", signal,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -174,15 +190,25 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
       for (const s of data.stops) text(stops,"div",s.name + " · " + s.arrival + " / " + s.departure);
       if (data.source) text(source,"div","经停 · " + stamp(data.source));
       const shape = data.geometry;
-      if (shape?.source) text(source,"div",["轨迹",shape.datasetVersion,shape.source].filter(Boolean).join(" · "));
+      const level = data.matchLevel;
+      const reference = level === "L3" || level === "L4";
+      if (shape || level) text(source,"div",["轨迹",level === "STOPS" ? "经停核验" : level,
+        shape?.datasetVersion,shape?.source,shape?.tripId && "来源行程 " + shape.tripId,
+        shape?.shapeId && "轨迹编号 " + shape.shapeId].filter(Boolean).join(" · "));
       if (shape?.status === "READY" && shape.points?.length > 1) {
         verified.set(train,data);
         lines.set(train,shape);
         const inferred = ["GTFS_PROXY","GTFS_OSM_PROXY","GTFS_OSM_SECTION","HISTORICAL_PROXY","INFERRED_UNVERIFIED"];
-        status.textContent = inferred.includes(shape.sourceType) ? "轨迹含推算，未核验" :
+        const note = inferred.includes(shape.sourceType) ? "轨迹含推算，未核验" :
+          reference ? "" :
           shape.sourceType === "HISTORICAL_MATCH" ? "历史匹配轨迹" :
           shape.accuracy === "APPROXIMATE" ? "轨迹近似截取" : "";
-      } else status.textContent = data.stops.length ? "无可靠轨迹" : "经停与线路暂不可用，请重试";
+        status.textContent = [reference && "历史参考轨迹，非实际运行核验",note].filter(Boolean).join(" · ");
+      } else {
+        const issue = trackIssues[data.reason ?? shape?.reason];
+        status.textContent = issue ? "无可靠轨迹：" + issue :
+          data.stops.length ? "无可靠轨迹" : "经停与线路暂不可用，请重试";
+      }
       redraw();
     } catch {
       if (!signal.aborted) status.textContent = "经停与线路查询失败，请重试";
@@ -203,6 +229,7 @@ export function mountLive(input, version, redraw, now, onAdopt, onEdit, cityName
     text(section,"div","余票 · " + stamp(train.tickets));
     if (train.price) text(section,"div","公布价 · " + stamp(train.price));
     const status = text(row,"small","");
+    status.setAttribute("role","status");
     const toggle = action(row,"经停与线路",() => {
       detail.stops.hidden = !detail.stops.hidden;
       toggle.setAttribute("aria-expanded",String(!detail.stops.hidden));

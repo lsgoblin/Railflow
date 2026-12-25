@@ -26,6 +26,16 @@ public interface TripMapper {
             + "WHERE t.dataset_id = #{datasetId} AND t.trip_id = #{tripId}")
     TripRow findTrip(@Param("datasetId") long datasetId, @Param("tripId") String tripId);
 
+    // Same display-name precedence as TripService.trainName, without restricting the station pair.
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM gtfs_trip t
+                LEFT JOIN gtfs_route r ON r.dataset_id = t.dataset_id AND r.route_id = t.route_id
+                WHERE t.dataset_id = #{datasetId}
+                AND COALESCE(NULLIF(TRIM(t.trip_short_name), ''), NULLIF(TRIM(r.route_short_name), ''), t.trip_id)
+                    = #{trainCode})
+            """)
+    boolean hasTrainCode(@Param("datasetId") long datasetId, @Param("trainCode") String trainCode);
+
     /**
      * Keep pairs independent of the date. The shared calendar distinguishes absence of a
      * direct pair from absence of a scheduled run.

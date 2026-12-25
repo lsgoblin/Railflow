@@ -33,7 +33,10 @@ window.fetch = async (url,{body,signal}) => {
   if(code==='D' && calls.filter(x=>x==='D').length===1) throw Error('offline');
   const stops=[{name:'昆山',arrival:'23:40',departure:'23:42'}];
   if(code==='M') return response({stops,reason:'NO_VERIFIED_ROUTE'});
-  return response({stops,source:{source:'ApiZero/stops',queriedAt:new Date(now).toISOString()},geometry:{status:'READY',source:code,
+  if(code==='X') return response({stops,matchLevel:'L4',reason:'AMBIGUOUS_GEOMETRY'});
+  if(code==='N') return response({stops,matchLevel:'L1',geometry:{status:'UNAVAILABLE',reason:'NO_SHAPE'}});
+  return response({stops,matchLevel:code==='C'?'L4':code==='A'?'L3':'L2',source:{source:'ApiZero/stops',queriedAt:new Date(now).toISOString()},geometry:{status:'READY',source:code,
+    tripId:'historic-'+code,shapeId:code==='C'?null:'shape-'+code,
     datasetVersion:'version-'+code,sourceType:code==='C'?'GTFS_PROXY':'GTFS',points:[[1,2],[3,4]]}});
 };
 const live=mountLive(()=>({datasetVersion:'v',nodes:[{},{}]}),()=>version,()=>{},()=>now,()=>adopted++,()=>{},()=>['上海','苏州'],()=>fits++);
@@ -47,6 +50,8 @@ try {
   check(lines()==='A' && calls.join('')==='A' && fits===1 && live.previewing(),'首项');
   check(!/ApiZero|version-|网上购买|仅比较|UNVERIFIED/.test(output.textContent+describeLive(candidates[0].plan)),'精简技术字段');
   check(['ApiZero/tickets','ApiZero/price','ApiZero/stops','version-A','上海 → 苏州'].every(s=>sources.textContent.includes(s)),'区段来源');
+  check(['L3','historic-A','shape-A'].every(s=>sources.textContent.includes(s)) && !/historic-A|shape-A/.test(output.textContent) &&
+    output.innerText.includes('历史参考轨迹，非实际运行核验') && live.view().train.trainCode==='A','跨车次来源与乘车身份隔离');
   check(output.textContent.split('价格未知').length===2 && output.innerText.includes('+1天') && output.innerText.includes('1小时20分'),'全缺价与跨日');
   const stops=output.querySelector('article button');
   check(!output.innerText.includes('昆山'),'经停默认收起');
@@ -60,6 +65,8 @@ try {
   check(oldSignal.aborted && lines()==='C' && fits===2 && calls.join('')==='ABCD',`切换、取消及部分失败 ${oldSignal.aborted} ${lines()} ${fits} ${calls}`);
   check(!/version-A|version-B|station-info/.test(sources.textContent) && sources.textContent.includes('version-C'),'切换清理来源');
   const first=output.querySelector('article').innerText;
+  check(first.includes('历史参考轨迹') && sources.textContent.includes('L4') && sources.textContent.includes('historic-C') &&
+    !sources.textContent.includes('轨迹编号'),'区间参考保留推算提示，不虚构编号');
   check(first.includes('二等座 · 7 张 · 价格未知') && first.includes('一等座 · 无票 · 公布价 ¥90.50') && first.includes('推算'),'部分缺价与推算');
   await [...document.querySelectorAll('button')].find(b=>b.textContent==='查看路线').onclick();
   check(lines()==='CD' && calls.join('')==='ABCDD','只重试失败段');
@@ -88,6 +95,13 @@ try {
   live.accept({datasetVersion:'v',candidates},0); await tick();
   check(adopted===1 && adopt().disabled && lines()==='A','已过期响应不自动采用');
   const missing=structuredClone(candidates[0]); missing.plan.legs[0].trains[0].trainCode='M';
+  for(const [code,level,issue] of [['X','L4','历史线路走向不一致'],['N','L1','本地车次缺少轨迹数据']]) {
+    const failed=structuredClone(missing); failed.plan.legs[0].trains[0].trainCode=code;
+    live.accept({datasetVersion:'v',candidates:[failed]}); await tick();
+    output.querySelector('article button').click();
+    check(!lines() && output.innerText.includes(issue) && output.innerText.includes('昆山') && sources.textContent.includes(level) &&
+      !sources.textContent.includes('historic-A'),'失败保留经停，清除旧线与旧来源 '+code);
+  }
   live.accept({datasetVersion:'v',candidates:[missing]}); await tick();
   check(!lines() && output.innerText.includes('无可靠轨迹') && !output.textContent.includes('NO_VERIFIED_ROUTE'),'缺轨脱敏');
   live.accept({datasetVersion:'v',candidates:[{plan:{trains:[],legs:[],status:'NO_MATCH',reason:'UNVERIFIED_TRAIN'}}]});
