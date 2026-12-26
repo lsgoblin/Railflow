@@ -1,4 +1,5 @@
-import { mesh as size, worldX, worldY } from "./terrain-data.js?v=near2";
+import { mesh as size, worldX, worldY } from "./terrain-data.js?v=window1";
+import { columns, tileSize, slots, cellWidth, cellHeight } from './terrain-window.js';
 const last = size - 1;
 
 // 按网格两片三角形插值，避免沿斜坡跳到邻近顶点。
@@ -115,21 +116,41 @@ export function createRenderer(gl) {
   attach(gl.FRAGMENT_SHADER, `
     precision highp float;
     uniform sampler2D land;
+    uniform highp sampler2DArray pages;
+    uniform highp usampler2D pageMap;
+    uniform vec4 bounds;
+    uniform bool streamed, closeUp;
     uniform bool detailed;
     uniform vec4 hole;
     in vec2 uv;
     out vec4 color;
     void main() {
       if (all(greaterThan(uv,hole.xy)) && all(lessThan(uv,hole.zw))) discard;
-      if (detailed) {
-        color = texture(land, uv);
-        return;
+      color = texture(land, uv);
+      if (!detailed) {
+        vec2 stepUV = 0.65 / vec2(textureSize(land, 0));
+        vec2 crossUV = vec2(stepUV.x, -stepUV.y);
+        color = color * .40 +
+          (texture(land, uv + stepUV) + texture(land, uv - stepUV) +
+            texture(land, uv + crossUV) + texture(land, uv - crossUV)) * .15;
       }
-      vec2 stepUV = 0.65 / vec2(textureSize(land, 0));
-      vec2 crossUV = vec2(stepUV.x, -stepUV.y);
-      color = texture(land, uv) * .40 +
-        (texture(land, uv + stepUV) + texture(land, uv - stepUV) +
-         texture(land, uv + crossUV) + texture(land, uv - crossUV)) * .15;
+      if (!streamed) return;
+      vec2 cell = (bounds.xy + uv * bounds.zw) / vec2(${cellWidth}.0, ${cellHeight});
+      vec2 dx = dFdx(cell), dy = dFdy(cell);
+      ivec2 index = clamp(ivec2(cell), ivec2(0), textureSize(pageMap,0)-1);
+      uvec2 entry = texelFetch(pageMap,index,0).rg;
+      if (entry.x == 0u) return;
+      vec2 f = fract(cell);
+      // Fade only on the outer perimeter and next to a missing cell.
+      vec4 edge = vec4(f,1.-f);
+      bvec4 adjacent = notEqual(entry.y & uvec4(1,2,4,8), uvec4(0));
+      edge = mix(edge,vec4(1.),adjacent);
+      float alpha = smoothstep(0.,.18,min(min(edge.x,edge.y),min(edge.z,edge.w)));
+      if (closeUp) {
+        vec2 rim = min(uv,1.-uv);
+        alpha *= 1.-smoothstep(.08,.42,min(rim.x,rim.y));
+      }
+      color = mix(color,textureGrad(pages,vec3(f,float(entry.x-1u)),dx,dy),alpha);
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
@@ -164,8 +185,60 @@ export function createRenderer(gl) {
   const detailLocation = uniform("detailed");
   const reference = uniform("reference");
   const hole = uniform("hole");
+  const streamed = uniform('streamed'), closeUp = uniform('closeUp');
+  gl.uniform1i(uniform('pages'), 1);
+  gl.uniform1i(uniform('pageMap'), 2);
+  const resident = new Map();
+  const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
+  let atlas, lookup;
+  function updatePages(pages) {
+    gl.uniform1i(streamed, pages?.length ? 1 : 0);
+    if (!pages?.length) return;
+    const keep = new Set(pages.map(page => page.key));
+    if (keep.size === resident.size && pages.every(page => resident.has(page.key))) return;
+    for (const key of resident.keys()) if (!keep.has(key)) resident.delete(key);
+    const used = new Set(resident.values());
+    gl.activeTexture(gl.TEXTURE1);
+    if (!atlas) {
+      atlas = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 5, gl.RGBA8, tileSize, tileSize, slots);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(4,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
+    let slot = 0;
+    for (const page of pages) {
+      if (resident.has(page.key)) continue;
+      while (used.has(slot)) slot++;
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,slot,tileSize,tileSize,1,gl.RGBA,gl.UNSIGNED_BYTE,page.pixels);
+      if (globalThis.terrainTrace) performance.measure('uploadBytes',{start:0,duration:0,detail:page.pixels.byteLength});
+      delete page.pixels;
+      resident.set(page.key,slot++);
+    }
+    if (slot) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    gl.activeTexture(gl.TEXTURE2);
+    if (!lookup) {
+      lookup = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,lookup);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RG8UI,columns,255);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    }
+    const map = new Uint8Array(columns*255*2);
+    for (const [key,layer] of resident) {
+      map[key*2] = layer+1;
+      map[key*2+1] = (key%columns && keep.has(key-1) ? 1 : 0) | (keep.has(key-columns) ? 2 : 0)
+        | (key%columns !== columns-1 && keep.has(key+1) ? 4 : 0) | (keep.has(key+columns) ? 8 : 0);
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,columns,255,gl.RG_INTEGER,gl.UNSIGNED_BYTE,map);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   function update(surface) {
     active = surface;
+    updatePages(surface.pages);
     gl.uniform1f(reference, surface.reference ?? 0);
     if (wide.source !== surface.texture) {
       transfer(wide, surface);
@@ -190,6 +263,7 @@ export function createRenderer(gl) {
     gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 0, 0);
     gl.bindTexture(gl.TEXTURE_2D, target.texture);
     gl.uniform1i(detailLocation, density >= 900 ? 1 : 0);
+    gl.uniform1i(closeUp, target === close ? 1 : 0);
     const p = patch?.bounds;
     if (p) {
       const u = (p.x-bounds.x)/bounds.width, v = (p.y-bounds.y)/bounds.height;
@@ -207,5 +281,5 @@ export function createRenderer(gl) {
     render(wide, active);
     if (active.patch) render(close, active.patch);
   }
-  return { update, draw };
+  return { update, draw, resident: () => [...resident.keys()] };
 }

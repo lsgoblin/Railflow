@@ -1,7 +1,7 @@
 import { mountLive, describeLive } from "./live.js?v=live9";
 /* 统一城市行程。新规划按北京时间自然日查车。 */
 import { journeyCard, timeline } from "./atlas.js?v=route25";
-import { mountTerrain } from "./terrain.js?v=national1";
+import { mountTerrain } from "./terrain.js?v=window1";
 import config from "./config.js";
 import { createApi, errorText } from "./api.js?v=stations1";
 import { mountItineraries } from "./saved-itineraries.js?v=route25";

@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>可见地表、预取与切段回归</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../terrain.css">
+<div class="map-tools"></div><div id="panel-head"></div>
+<output>检测中</output>
+<script type="module">
+import { visibleCells, terrainWindow, columns, slots, cellWidth, cellHeight, tileSize } from '../terrain-window.js';
+import { mountTerrain } from '../terrain.js';
+import { terrainSource, worldX, worldY } from '../terrain-data.js';
+const ui = selector => document.querySelector(selector);
+function check(ok,msg) { if (!ok) throw Error(msg); }
+const next = () => new Promise(requestAnimationFrame);
+async function wait(test,msg) {
+  const start = performance.now();
+  while (!test()) {
+    check(performance.now()-start < 9000,msg);
+    await next();
+  }
+}
+try {
+  const x = worldX(116.1), y = worldY(40.25), width = 26, height = 85;
+  const pose = {x,y,yaw:0};
+  for (let yaw=0; yaw<360; yaw+=5) {
+    const keys = visibleCells({...pose,yaw,width,height});
+    const a = yaw*Math.PI/180;
+    for (const i of [-1,0,1]) for (const j of [-1,0,1]) {
+      const px = x + (i*width*Math.cos(a)-j*height*Math.sin(a))/2;
+      const py = y + (i*width*Math.sin(a)+j*height*Math.cos(a))/2;
+      check(keys.includes(Math.floor(py/cellHeight)*columns+Math.floor(px/cellWidth)), '视野遗漏 '+yaw);
+    }
+  }
+  const segment = {length:100, pose(d){ check(d <= this.length,'越段'); return {...pose,y:y-d}; }};
+  const slow = terrainWindow(pose,width,height,segment,0,.5);
+  const fast = terrainWindow(pose,width,height,segment,0,2);
+  check(fast.length > slow.length && fast.length <= slots && new Set(fast).size === fast.length,'预取窗口');
+  terrainWindow(pose,width,height,segment,99,2);
+  const pages = slow.slice(0,3);
+  const load = terrainSource('/terrain-data/');
+  const bounds = {x:x-60,y:y-60,width:120,height:120};
+  const signal = new AbortController().signal;
+  const first = await load(bounds,signal,{x,y,pages});
+  check(first.pages.length === 3 && first.pages.every(p=>p.pixels?.length),'分块生成');
+  const second = await load(bounds,signal,{x,y,pages,resident:pages});
+  check(second.pages.length === 3 && second.pages.every(p=>!p.pixels),'重复上传');
+  const fetchOriginal = window.fetch;
+  const roadX = worldX(115.879179), roadY = worldY(40.454357);
+  const roadKey = Math.floor(roadY/cellHeight)*columns + Math.floor(roadX/cellWidth);
+  const future = fast.at(-1);
+  const futureFile = `native-${360+future%columns}-${269-Math.floor(future/columns)}.bin`;
+  let timedOut = false;
+  window.fetch = (url,opts) => String(url).endsWith(futureFile) ? new Promise((_,reject) => {
+    opts.signal.addEventListener('abort',()=>{ timedOut = true; reject(opts.signal.reason); },{once:true});
+  }) : fetchOriginal(url,opts);
+  try {
+    const partial = await load(bounds,signal,{x,y,pages:[roadKey,future]});
+    check(timedOut && partial.partial && partial.patch && !partial.nativeUnavailable,'预取超时影响当前高程');
+    const data = partial.pages.find(p=>p.key===roadKey).pixels;
+    // Compare to the identical DEM + land cover without vectors. The road is
+    // anti-aliased, so a fixed white-pixel threshold would depend on the GPU.
+    window.fetch = (url,opts) => String(url).endsWith('roads.json') ? Promise.resolve(Response.json([])) : fetchOriginal(url,opts);
+    const control = await terrainSource('/terrain-data/')(bounds,signal,{x,y,pages:[roadKey]});
+    const plain = control.pages[0].pixels;
+    const i = Math.floor((roadX/cellWidth%1)*tileSize), j = Math.floor((roadY/cellHeight%1)*tileSize);
+    let road = false;
+    for (let dy=-2;dy<=2;dy++) for(let dx=-2;dx<=2;dx++) {
+      const k = ((j+dy)*tileSize+i+dx)*4;
+      if (data[k]-plain[k] > 20 && data[k+1] > plain[k+1]) road = true;
+    }
+    check(road,'官厅道路未保留');
+  } finally { window.fetch = fetchOriginal; }
+  const doc = new DOMParser().parseFromString(await (await fetch('../index.html')).text(),'text/html');
+  document.body.append(doc.querySelector('#terrain-open'),doc.querySelector('#terrain'));
+  // Local fixture only: no live timetable or upstream calls, no connecting line across the gap.
+  const lines = [[[116.1,40.25],[116.1,40.32],[116.16,40.34]],[[115.7,40.35],[115.5,40.45],[115.3,40.6]]]
+    .map(points=>({points,role:'current'}));
+  mountTerrain(()=>({lines,missing:1}),'/terrain-data/',true);
+  ui('#terrain-open').click();
+  await wait(()=>!ui('#terrain-controls').hidden,'初始加载');
+  const play = ui('#terrain-play'), speed = ui('#terrain-speed'), progress = ui('#terrain-progress');
+  play.click();
+  check(progress.textContent.includes('准备'),'起播提示');
+  ui('#terrain-stop').click();
+  check(!progress.textContent && play.textContent === '行程浏览','取消起播');
+  play.click();
+  speed.value = '2';
+  speed.dispatchEvent(new Event('change'));
+  await wait(()=>progress.textContent.startsWith('第 1'),'起点就绪');
+  check(ui('#terrain-resolution').textContent.includes('分块'),'实际分块未启用');
+  await wait(()=>progress.textContent.startsWith('第 2'),'第二段就绪');
+  play.click();
+  const path = ui('#terrain path');
+  check(path?.hasAttribute('d') && play.textContent === '继续','暂停');
+  const d = path.getAttribute('d');
+  await next(); await next();
+  check(path.getAttribute('d') === d,'暂停时仍前进');
+  play.click();
+  await wait(()=>progress.textContent === '浏览结束','播放未结束');
+  ui('#terrain-close').click();
+  ui('output').textContent = `PASS 72 个方向、分块复用、起播取消、变速、暂停和跨段；慢/快 ${slow.length}/${fast.length}`;
+} catch(e) { ui('output').textContent = 'FAIL '+e.message; }
+</script>

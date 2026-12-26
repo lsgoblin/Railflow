@@ -5,7 +5,12 @@
   const frames = [], changes = [];
   const api = WebGL2RenderingContext.prototype;
   const clear = api.clear, upload = api.texImage2D;
-  let bytes = 0, pending = false;
+  let bytes = 0, pageBytes = 0, pending = false;
+  const uploadPage = api.texSubImage3D;
+  api.texSubImage3D = function(...args) {
+    pageBytes += args.at(-1).byteLength;
+    return uploadPage.apply(this,args);
+  };
   api.texImage2D = function(...args) {
     const image = args.at(-1);
     bytes += image.width * image.height * 3 + 450 * 450 * 4;
@@ -61,7 +66,8 @@
     while (now()-start < 5500) await raf();
     report.play = intervals(first);
     report.playStart = frames[first]-start;
-    report.bytes = bytes;
+    report.pageBytes = pageBytes;
+    report.bytes = bytes + pageBytes;
     report.switches = changes.length;
     report.heap = performance.memory?.usedJSHeapSize;
     report.timings = Object.fromEntries(["fetch","unpack","raster","upload","drape","draw","labels","transfer","cacheBytes","hit","miss"]

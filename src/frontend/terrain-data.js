@@ -1,3 +1,4 @@
+import { columns, tileSize, cellWidth, cellHeight } from './terrain-window.js';
 // 本地经纬度等距圆柱展示坐标（km），标准纬线约 40°。原始铁路点不做高德偏移。
 export const east = 66 * 85;
 export const south = 51 * 111.2;
@@ -37,21 +38,32 @@ async function guanting(base, signal) {
   } finally {
     bitmap.close();
   }
-  ctx.beginPath();
+  // Keep roads separate from the old shaded raster so detailed pages and the
+  // center texture can draw the same lines without obscuring new land cover.
+  const overlay = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1,1);
+  overlay.width = overlay.height = 2000;
+  const lines = overlay.getContext('2d');
+  lines.beginPath();
   for (const path of roads) {
     path.forEach(([lng, lat], i) => {
       const x = (lng - 115.5) * 4000, y = (40.6 - lat) * 4000;
-      if (i) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
+      if (i) lines.lineTo(x, y);
+      else lines.moveTo(x, y);
     });
   }
-  ctx.strokeStyle = "#87796088";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  ctx.strokeStyle = "#fffbed";
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-  return { heights: new DataView(bytes), texture };
+  lines.strokeStyle = "#87796088";
+  lines.lineWidth = 3;
+  lines.stroke();
+  lines.strokeStyle = "#fffbed";
+  lines.lineWidth = 1.8;
+  lines.stroke();
+  ctx.drawImage(overlay,0,0);
+  return { heights: new DataView(bytes), texture, overlay };
+}
+
+function drawRoads(ctx, overlay, x, y, width, height) {
+  const sx = ctx.canvas.width/width, sy = ctx.canvas.height/height;
+  ctx.drawImage(overlay, (worldX(115.5)-x)*sx, (worldY(40.6)-y)*sy, 42.5*sx, 55.6*sy);
 }
 
 async function unpack(base, name, count, signal) {
@@ -240,6 +252,42 @@ function raster(bounds, density, tiles, local, elevations) {
   return { bounds, heights, texture, density, detail: Boolean(local) };
 }
 
+// Fixed geographic pages stay registered when the camera moves. Average the
+// palette colors, not the class IDs. Use the local DEM for hill shading.
+function landPage(data, key, overlay) {
+  const row = Math.floor(key/columns);
+  const out = new Uint8ClampedArray(tileSize * tileSize * 4);
+  const cols = row < 20 ? 480 : 720;
+  const z = k => (data[k] | data[k + cols*720] << 8) << 16 >> 16;
+  const color = k => palette[data[1036800 + k]];
+  for (let y = 0; y < tileSize; y++) {
+    const line = Math.min(718, Math.max(1, Math.floor((y+.5)*720/tileSize))) * cols;
+    const cover = Math.floor((y+.5)*2400/tileSize)*2400;
+    for (let x = 0; x < tileSize; x++) {
+      const k = line + Math.min(cols-2, Math.max(1, Math.floor((x+.5)*cols/tileSize)));
+      const i = cover + Math.floor((x+.5)*2400/tileSize);
+      const a = color(i-2401), b = color(i-2399), c = color(i+2399), d = color(i+2401);
+      const slope = (z(k+1)-z(k-1))*cols/34000 + (z(k+cols)-z(k-cols))*720/44480;
+      const light = a === palette[80] && b === a && c === a && d === a ? 1 : 1 + .36*Math.tanh(slope*3);
+      const p = (y*tileSize+x)*4;
+      for (let n=0; n<3; n++) {
+        const shift = 16-8*n;
+        out[p+n] = ((a>>shift&255)+(b>>shift&255)+(c>>shift&255)+(d>>shift&255)) * .25 * light;
+      }
+      out[p+3] = 255;
+    }
+  }
+  const x = (key%columns)*cellWidth, y = row*cellHeight;
+  if (!overlay || x >= worldX(116) || x+cellWidth <= worldX(115.5) ||
+      y >= worldY(40.1) || y+cellHeight <= worldY(40.6)) return out;
+  const canvas = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1,1);
+  canvas.width = canvas.height = tileSize;
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  ctx.putImageData(new ImageData(out,tileSize,tileSize),0,0);
+  drawRoads(ctx,overlay,x,y,cellWidth,cellHeight);
+  return ctx.getImageData(0,0,tileSize,tileSize).data;
+}
+
 export function terrainSource(base) {
   const elevations = new Float32Array(pixels * pixels);
   const cache = new Map(), loading = new Map();
@@ -285,13 +333,14 @@ export function terrainSource(base) {
   return async (bounds, signal, focus) => {
     const { x, y, width, height } = bounds;
     const span = Math.max(width, height);
-    let density = span > 2300 ? 25 : span > 800 ? 50 : span > 265 ? 150 : span > 145 ? 450 : 900;
+    const fineLimit = focus?.pages ? 190 : 145;
+    let density = span > 2300 ? 25 : span > 800 ? 50 : span > 265 ? 150 : span > fineLimit ? 450 : 900;
     const tiles = new Map();
     const jobs = [];
-    async function add(key, file, count) {
+    async function cached(file, count, requestSignal = signal) {
       if (globalThis.terrainTrace) performance.measure(cache.has(file) ? "hit" : "miss", {start:0,duration:0});
-      const data = cache.get(file) ?? await acquire(file, count, signal);
-      signal.throwIfAborted();
+      const data = cache.get(file) ?? await acquire(file, count, requestSignal);
+      requestSignal.throwIfAborted();
       cache.delete(file);
       cache.set(file, data);
       let total = 0;
@@ -302,7 +351,10 @@ export function terrainSource(base) {
         cache.delete(oldest);
       }
       if (globalThis.terrainTrace) performance.measure("cacheBytes", {start: 0, duration: 0, detail: total});
-      tiles.set(key, data);
+      return data;
+    }
+    async function add(key, file, count, requestSignal) {
+      tiles.set(key, await cached(file, count, requestSignal));
     }
     let fallback = false;
     const reuse = focus && wide && !wide.fallback && !wide.localUnavailable && wide.bounds.width === width && wide.bounds.height === height
@@ -352,27 +404,80 @@ export function terrainSource(base) {
       wide = { ...raster(bounds, density, tiles, near && detail, elevations), fallback, localUnavailable: near && localUnavailable };
     }
     const surface = { ...wide, heights: wide.heights.slice() };
-    if (!focus || focus.x < 5.04 || focus.x > east-5.04
-        || focus.y < 5.04 || focus.y > south-5.04) return surface;
+    if (!focus) return surface;
+    tiles.clear();
+    // The base view is ready. Never let an optional stalled page block playback.
+    const detailRequest = new AbortController();
+    const cancel = () => detailRequest.abort();
+    signal.addEventListener('abort',cancel,{once:true});
+    const timeout = setTimeout(cancel,4000);
     // 10 km covers at most four 0.2° cells, including the interpolation halo.
     const patch = { x: focus.x - 5, y: focus.y - 5, width: 10, height: 10 };
     try {
       if (performance.now()-manifestTime > 60000) {
-        manifest = new Set(await (await read(base, "national/native.json", signal)).json());
+        manifest = new Set(await (await read(base, "national/native.json", detailRequest.signal)).json());
         manifestTime = performance.now();
       }
+      // Commit the current DEM before optional future pages consume the time budget.
+      try {
+        await prepareCenter();
+      } catch {
+        signal.throwIfAborted();
+        delete surface.patch;
+        surface.nativeUnavailable = true;
+      }
+      tiles.clear();
+      if (focus.pages) {
+        const resident = new Set(focus.resident);
+        const pages = [];
+        const missing = [];
+        for (const key of focus.pages) {
+          const id = (360 + key%columns) + '-' + (269 - Math.floor(key/columns));
+          if (!manifest.has(id)) continue;
+          if (resident.has(key)) pages.push({key});
+          else missing.push({key,id});
+        }
+        // Keep no full-route buffers. Only four decoded inputs can be in work at once.
+        for (let i=0; i<missing.length; i+=4) {
+          if (detailRequest.signal.aborted) break;
+          await Promise.all(missing.slice(i,i+4).map(async ({key,id}) => {
+            let bytes;
+            try {
+              bytes = await cached('native-'+id,6796800,detailRequest.signal);
+            } catch { signal.throwIfAborted(); return; }
+            pages.push({key, pixels: landPage(bytes,key,detail?.overlay)});
+          }));
+        }
+        signal.throwIfAborted();
+        surface.pages = pages;
+        surface.partial = pages.length < focus.pages.length;
+      }
+    } catch {
+      signal.throwIfAborted();
+      surface.nativeUnavailable = !surface.patch;
+      surface.partial = !!focus.pages;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort',cancel);
+      cancel();
+    }
+    return surface;
+
+    async function prepareCenter() {
+      if (focus.x < 5.04 || focus.x > east-5.04 || focus.y < 5.04 || focus.y > south-5.04) return surface;
       const requests = [];
       for (let j = Math.floor((patch.y-.04)/22.24); j <= Math.floor((patch.y+10.04)/22.24); j++) {
         for (let i = Math.floor((patch.x-.04)/17); i <= Math.floor((patch.x+10.04)/17); i++) {
           const id = (360+i) + "-" + (269-j);
           if (!manifest.has(id)) return surface;
-          requests.push([j*330+i, "native-"+id, 6796800]);
+          requests.push([j*330+i, "native-"+id, 6796800, detailRequest.signal]);
         }
       }
-      tiles.clear();
-      await Promise.all(requests.map(args => add(...args)));
+      const results = await Promise.allSettled(requests.map(args => add(...args)));
+      if (results.some(result => result.status === 'rejected')) throw Error('近场缺片');
       surface.patch = raster(patch, 3600, tiles, null, elevations);
       const ctx = surface.patch.texture.getContext("2d");
+      if (detail) drawRoads(ctx,detail.overlay,patch.x,patch.y,patch.width,patch.height);
       ctx.globalCompositeOperation = "destination-in";
       for (const vertical of [true,false]) {
         const fade = ctx.createLinearGradient(0,0,vertical ? 0 : pixels,vertical ? pixels : 0);
@@ -387,11 +492,6 @@ export function terrainSource(base) {
       const scale = pixels / wide.bounds.width;
       ctx.drawImage(wide.texture, (patch.x-wide.bounds.x)*scale, (patch.y-wide.bounds.y)*scale,
         patch.width*scale, patch.height*scale, 0,0,pixels,pixels);
-    } catch {
-      signal.throwIfAborted();
-      delete surface.patch;
-      surface.nativeUnavailable = true;
     }
-    return surface;
   };
 }
