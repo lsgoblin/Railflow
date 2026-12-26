@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./app.css?v=20261208-motion">
   <link rel="stylesheet" href="./auth.css">
   <link rel="stylesheet" href="./saved-itineraries.css">
-  <link rel="stylesheet" href="./atlas.css?v=route25">
+  <link rel="stylesheet" href="./atlas.css?v=agent1">
   <link rel="stylesheet" href="./attractions.css?v=20261219-favorites">
   <link rel="stylesheet" href="./favorites.css?v=20261220-map">
   <link rel="stylesheet" href="./terrain.css?v=stations1">
@@ -142,11 +142,11 @@
           <details id="ai-summary" hidden><summary>已知行程条件</summary><p></p></details>
           <div id="ai-log" class="ai-log" role="log" aria-label="AI 助手对话" aria-relevant="additions text"></div>
           <form id="ai-form" class="ai-input-area">
-            <div id="prompts"><button type="button">沿途停哪些站？</button><button type="button">需要换乘吗？</button></div>
+            <div id="prompts"><button type="button">从厦门到杭州</button><button type="button">中途在福州停两天</button></div>
             <p id="ai-status" class="field-hint" role="status"></p>
             <div id="ai-recovery" class="ai-input-row" hidden></div>
             <div class="ai-input-row">
-              <textarea id="ai-input" class="ai-input" rows="1" maxlength="1000" aria-label="想去哪里？" placeholder="想去哪里？" required></textarea>
+              <textarea id="ai-input" class="ai-input" rows="1" maxlength="1000" aria-label="查询铁路方案" placeholder="查车次和票价，不改行程" required></textarea>
               <button id="ai-send" class="button button-primary ai-send" type="submit" disabled>发送</button>
               <button id="ai-cancel" class="button button-secondary" type="button" hidden>取消本轮</button>
             </div>
@@ -217,6 +217,6 @@
   </dialog>
   <div id="modal-root"></div>
   <noscript><p class="noscript">需要启用 JavaScript 才能使用 RailFlow。</p></noscript>
-  <script type="module" src="./app.js?v=terrain-window1"></script>
+  <script type="module" src="./app.js?v=agent1"></script>
 </body>
 </html>
