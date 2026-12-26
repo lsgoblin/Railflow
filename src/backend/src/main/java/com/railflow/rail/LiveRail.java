@@ -52,15 +52,33 @@ class LiveRail {
         spacing = (int) Math.ceil(1_000_000d / Math.max(1, qps));
     }
 
+    // Planner dispatch is synchronous. Scope cancellation to its caller, never the shared cached response.
+    private static final ThreadLocal<Runnable> guard = new ThreadLocal<>();
+
+    static <T> T guarded(Runnable check, java.util.function.Supplier<T> query) {
+        var previous = guard.get();
+        guard.set(check);
+        try { return query.get(); }
+        finally { if (previous == null) guard.remove(); else guard.set(previous); }
+    }
+
+    private static void checkActive() {
+        var check = guard.get();
+        if (check != null) check.run();
+    }
+
     Reply get(String type, Map<String,String> args) {
+        checkActive();
         String query = "?type=" + type + new TreeMap<>(args).entrySet().stream()
                 .map(e -> "&" + e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
                 .collect(Collectors.joining());
         var mine = new CompletableFuture<Reply>();
-        var other = pending.putIfAbsent(query, mine);
-        if (other != null) {
+        for (;;) {
+            var other = pending.putIfAbsent(query, mine);
+            if (other == null) break;
             LOG.info("rail {} joined", type);
             try { return other.join(); }
+            catch (CancellationException cancelledLeader) { checkActive(); }
             catch (CompletionException e) { throw new Failure(e.getCause().getMessage()); }
         }
         try {
@@ -81,6 +99,11 @@ class LiveRail {
             }
             mine.complete(reply);
             return reply;
+        } catch (com.railflow.common.ApiException revoked) {
+            // No response was obtained. A still-authorized joiner can take over the unstarted dispatch.
+            pending.remove(query, mine);
+            mine.cancel(false);
+            throw revoked;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             var failure = ex instanceof Failure f ? f : new Failure("UNAVAILABLE");
@@ -107,6 +130,7 @@ class LiveRail {
     // One atomic reservation across web instances. Never hold a connection during HTTP.
     void reserve() throws InterruptedException {
         for (int i = 0; i < 31; i++) {
+            checkActive();
             if (db.update("""
                     UPDATE rail_budget SET calls=IF(budget_day=DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR),calls,0)+1,
                       budget_day=DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR),
@@ -128,7 +152,9 @@ class LiveRail {
         var request = HttpRequest.newBuilder(URI.create(url + query)).timeout(Duration.ofSeconds(6))
                 .header("Authorization", "Bearer " + key).build();
         for (int attempt = 0; ; attempt++) {
+            checkActive();
             reserve();
+            checkActive();
             long start = System.nanoTime();
             try {
                 var future = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());

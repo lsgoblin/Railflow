@@ -49,7 +49,10 @@ class LivePlanner {
     }
 
     List<Plan> choices(Request request, boolean compare) {
-        var dataset = direct.datasets.resolveActive();
+        return choices(request, compare, direct.datasets.resolveActive());
+    }
+
+    List<Plan> choices(Request request, boolean compare, DatasetResolver.Resolved dataset) {
         var directory = direct.catalog.load(dataset.row());
         var day = request.validate(directory);
         var search = new Search(request,directory,CrossStationTransfers.load(dataset,directory));
