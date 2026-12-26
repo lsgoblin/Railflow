@@ -1,6 +1,7 @@
 import { appendRoute } from "./map.js?v=terrain1";
-import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=stations1";
-import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=national1";
+import { createRenderer, drape, alignPatch } from "./terrain-surface.js?v=window1";
+import { terrainSource, worldX, worldY, east, south } from "./terrain-data.js?v=window1";
+import { terrainWindow } from './terrain-window.js';
 
 import { stationLayer } from "./terrain-stations.js";
 import { tourSegments } from "./terrain-tour.js";
@@ -58,7 +59,7 @@ function cameraSource(base, lifetime) {
   if (!globalThis.OffscreenCanvas || !globalThis.Worker) return terrainSource(base);
   let worker;
   try {
-    worker = new Worker(new URL("./terrain-worker.js", import.meta.url), { type: "module" });
+    worker = new Worker(new URL("./terrain-worker.js?v=window1", import.meta.url), { type: "module" });
   } catch {
     return terrainSource(base);
   }
@@ -180,7 +181,13 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     }
     const { lines, missing } = routes();
     try {
-      const surface = await source(bounds, controller.signal, near && { x: target.x, y: target.y });
+      const focus = near && { x: target.x, y: target.y };
+      if (near && camera.px >= 10) {
+        focus.pages = terrainWindow(camera, stage.clientWidth/camera.px, stage.clientHeight/camera.px/angles()[2],
+          tour && !tour.paused && segments[tour.index], tour?.distance, Number(speed.value));
+        focus.resident = renderer.resident();
+      }
+      const surface = await source(bounds, controller.signal, focus);
       if (controller.signal.aborted) return;
       // 高海拔近景围绕镜头中心的地面旋转，避免整个山体被抬出屏幕。
       const { heights, bounds: loaded } = surface;
@@ -193,8 +200,9 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       const uploadStart = performance.now();
       renderer.update(surface);
       if (globalThis.terrainTrace) performance.measure('upload', {start: uploadStart});
-      current = { px: camera.px, tilt: camera.tilt, lines, missing, surface, patch: !!surface.patch };
+      current = { px: camera.px, tilt: camera.tilt, yaw: target.yaw, lines, missing, surface, patch: !!surface.patch };
       if (tour) {
+        if (tour.cut) progress.textContent = `第 ${tour.index + 1} / ${segments.length} 段`;
         tour.loading = false;
         tour.delay = Math.min(.45, (performance.now()-started)/1000);
       }
@@ -220,6 +228,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       const notes = ["全国地形"];
       if (surface.density === 900) notes.push("高清近景");
       if (surface.patch) notes.push("精细近场");
+      if (surface.partial) notes.push("部分地表已回退");
       if (surface.nativeUnavailable) notes.push("精细近场不可用，已回退");
       if (surface.fallback) notes.push("高清数据暂不可用，已显示基础地形");
       const inGuanting = lines.some(line => line.points.some(([lng, lat]) =>
@@ -236,10 +245,12 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       }
       status.textContent = notes.join(" · ");
       dialog.querySelector("#terrain-resolution").textContent =
-        surface.patch ? "精细近场 10 km，原始高程每度 3600 行，北纬 50° 起每度 2400 列，地表分类每度 12000 点。网格 450 × 450，纹理 1024 × 1024。" :
+        surface.patch ? "中心 10 km 精细高程每度 3600 行，北纬 50° 起每度 2400 列，地表分类每度 12000 点。网格 450 × 450，中心纹理 1024 × 1024。" :
         surface.density === 900
           ? "近景高程每度 900 行，北纬 50° 起每度 600 列。地表分类每度 1,500 点。按当前视野绘制 450 × 450 地形网格。"
           : "当前分区每度 " + surface.density + " 个采样点，按视野重采样至 450 × 450 网格。";
+      if (surface.pages?.length) dialog.querySelector('#terrain-resolution').textContent +=
+        ' 视野地表按 0.2° 分块，单片 768 × 768，未覆盖处沿用外围地形。';
       // 新地形与新轨迹同帧呈现，避免换块时出现空路径。
       cancelAnimationFrame(frame);
       paint();
@@ -252,7 +263,7 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     clearTimeout(timer);
     schedule();
     const p = current?.surface.patch?.bounds;
-    if (!tour && p && camera.px === current.px && camera.tilt === current.tilt &&
+    if (!tour && p && camera.px === current.px && camera.tilt === current.tilt && camera.yaw === current.yaw &&
         camera.x === p.x + 5 && camera.y === p.y + 5) return;
     timer = setTimeout(load, 80);
   }
@@ -301,19 +312,20 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
     const diagonal = tilt => Math.hypot(w, h / Math.cos(radians(tilt)));
     const px = Math.min(w, h) / 32 * diagonal(tourTilt) / diagonal(54);
     Object.assign(camera, pose, { tilt: tourTilt, px });
-    if (cut || (!tour.loading && Math.hypot(camera.x - tour.x, camera.y - tour.y) > (current?.patch ? 2.5 : 10))) {
+    const turning = Math.cos(radians(camera.yaw-tour.yaw)) < Math.cos(radians(12));
+    if (cut || (!tour.loading && (turning || Math.hypot(camera.x - tour.x, camera.y - tour.y) > (current?.patch ? 2.5 : 10)))) {
       pending?.abort();
       clearTimeout(timer);
       // 沿当前乘车区间前瞻，不跨越换乘或轨迹缺口。
       const segment = segments[tour.index];
       const lead = cut ? 0 : Math.min(2, 5 * Number(speed.value) * (tour.delay ?? .15));
       const target = segment.pose(Math.min(segment.length, tour.distance + lead));
-      Object.assign(tour, { x: target.x, y: target.y, loading: true, cut });
+      Object.assign(tour, { x: target.x, y: target.y, yaw: pose.yaw, loading: true, cut });
       if (cut) {
         cancelAnimationFrame(frame);
         frame = 0;
         tour.last = null;
-        progress.textContent = "第 " + (tour.index + 1) + " / " + segments.length + " 段";
+        progress.textContent = '正在准备沿途地形…';
       }
       load(target, !cut);
     }
@@ -363,14 +375,28 @@ function mountCamera(dialog, gl, source, routes, signal, fail, enableNative, dir
       follow(true);
     } else {
       tour.paused = !tour.paused;
-      if (tour.paused) cancelAhead();
+      if (tour.paused && !(tour.cut && tour.loading)) {
+        cancelAhead();
+        // The last moving window may be aligned to a bend ahead of this pose.
+        tour.x = Infinity;
+        tour.loading = true;
+        tour.cut = false;
+        load({ ...camera }, true);
+      }
       tour.last = null;
       cancelAnimationFrame(animation);
     }
     play.textContent = tour.paused ? "继续" : "暂停";
     if (!tour.paused) animation = requestAnimationFrame(tick);
   });
-  on(speed, "change", cancelAhead);
+  on(speed, "change", () => {
+    if (!tour || tour.paused) return;
+    if (tour.loading && tour.cut) follow(true);
+    else {
+      cancelAhead();
+      tour.x = Infinity;
+    }
+  });
   on(end, "click", () => {
     stop();
     move();

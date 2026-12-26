@@ -1,4 +1,4 @@
-import { terrainSource } from "./terrain-data.js?v=perf1";
+import { terrainSource } from "./terrain-data.js?v=window1";
 
 let source, active, wideTexture, revision = 0;
 self.onmessage = async ({ data }) => {
@@ -16,6 +16,7 @@ self.onmessage = async ({ data }) => {
       revision++;
     }
     const transfer = [];
+    for (const page of surface.pages ?? []) if (page.pixels) transfer.push(page.pixels.buffer);
     if (known === revision) {
       delete surface.texture;
       delete surface.heights;
