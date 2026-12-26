@@ -26,7 +26,10 @@ public final class SessionAccess {
     }
 
     public static String requestOwner(HttpServletRequest request) {
-        HttpSession session = request.getSession();
+        return sessionOwner(request.getSession());
+    }
+
+    public static String sessionOwner(HttpSession session) {
         Account account = account(session);
         return account == null ? "guest:" + session.getId() : "account:" + account.id();
     }

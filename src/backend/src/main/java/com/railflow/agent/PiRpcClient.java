@@ -261,7 +261,8 @@ public final class PiRpcClient implements AutoCloseable {
         shutdown(false);
     }
 
-    private void shutdown(boolean abort) {
+    // A concurrent close must wait for abort to finish reaping before returning a process permit.
+    private synchronized void shutdown(boolean abort) {
         if (!closed.compareAndSet(false, true)) return;
         input.clear();
         input.offer(EOF);

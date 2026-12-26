@@ -131,9 +131,24 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 
 ### 前端与 AI 联调
 
-在已核验包上打开同源 `/tests/service-calendar-check.html` 可测试日期、模拟和改期。前端与后端需使用同一版本。更新自然对话功能后请重新打包并启动 Web 服务，旧进程缺少 `POST /api/ai/question`。浏览器打开同源 `/tests/ai-turn-check.html` 可用固定响应检查多轮补问、取消和纠正。真实对话需配置下述模型服务，缺少必要条件时会额外调用一次模型生成补问。
+前后端需使用同一版本。`/tests/service-calendar-check.html` 检查日期与回放；`/tests/agent-check.html` 用真实页面和模拟请求检查只读对话。旧 `/tests/ai-turn-check.html` 和 `/api/ai/*` 只供迁移核对或未迁出的业务使用，不是对话回退入口。
 
-AI 助手使用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 配置模型服务。`web` 从仓库根目录启动时读取本机 `.env` 的 `KEY=VALUE`，进程环境变量优先。开发启动时加 `--server.address=127.0.0.1`，保持预览仅在本机可访问。AI 请求会把输入和当前行程条件发给配置的服务，密钥保存在服务端。部署其他入口时需保留同等访问控制，避免通过本地反向代理公开 AI 路由。参见 [AI 会话接口](../../docs/design/ai-intent.md)。
+#### Pi 只读对话（可选）
+
+准备已核验的 Node v24.10.0 和 `@earendil-works/pi-coding-agent` 1.6.1；不使用包装脚本、不读取个人配置。不安装依赖。以功能树根目录为工作目录，按上文设置 JDK17、数据库与铁路环境、打包，然后在 PowerShell 中指定已安装的绝对路径：
+
+```powershell
+$jar = (Resolve-Path .\src\backend\target\railflow-backend.jar).Path
+$env:RAILFLOW_PI_NODE = (Get-Command node.exe).Source
+$env:RAILFLOW_PI_CLI = "$env:APPDATA\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js"
+$env:RAILFLOW_AGENT_DIR = (Resolve-Path .\agent).Path
+$env:RAILFLOW_PI_WORK = "$pwd\output\pi-work"
+& $java -jar $jar --spring.profiles.active=web --server.address=127.0.0.1 --server.port=0
+```
+
+只在本人可写的私有目录运行；隔离目录不得置于静态资源目录。按启动日志端口访问 `http://127.0.0.1:<端口>/`，不要用代理公开。Spring 从进程环境或工作目录 `.env` 读取 `DEEPSEEK_API_KEY`，环境优先；若另有本机受信配置可用 Spring `--spring.config.additional-location=file:<本机绝对路径>/.env[.properties]` 指向原文件，不复制凭据。Pi 对话只走官方 `https://api.deepseek.com/chat/completions` 与 `deepseek-flash`；`DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` 仅影响[迁移旧入口](../../docs/design/ai-intent.md)。一个服务实例内全部模型调用共享 2 个并发名额，勿用同 Key 并行启动第二个实例或其他客户端。Pi 进程只持有本轮回环令牌。云端接收本次输入、有限历史问答、铁路规则和必要工具结果，不发送手动行程、登录信息或密钥正文。请勿在对话输入隐私或凭据。
+
+缺少上述配置或版本不符只会停用对话，普通业务仍可用。先试不带日期的跨城请求，再补出发日。结果只展示，不采用或保存，手动查车独立。`RAILFLOW_TEST_PI=1` 配合上述四个路径运行 Maven `-Dtest=AgentLoopTest test` 可验证真实 Pi、模拟模型/铁路与卡流超时，无需真实 API 或 DB；未设置时跳过。详见[接口与安全契约](../../docs/design/pi-agent.md)。
 
 普通地点查询为 `GET /api/places?q=地点名`。启动 Web 进程前在环境中设置 `AMAP_WEB_SERVICE_KEY`，使用有 v3 关键字搜索权限的高德 Web 服务 Key。已有底图用的 JS API Key 配置与此独立。根据账户配置核对服务端出口 IP 白名单和调用额度。缺少 Web 服务 Key 时返回 `PLACE_SEARCH_NOT_CONFIGURED`，本地城市、站点和历史行程仍可用。字段与错误见[普通地点查询接口](../../docs/design/design-spec.md#普通地点查询接口)。
 
