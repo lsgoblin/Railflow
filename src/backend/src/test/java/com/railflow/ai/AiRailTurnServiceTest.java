@@ -10,6 +10,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.railflow.common.GlobalExceptionHandler;
+import com.railflow.common.ModelSlots;
+import com.railflow.common.ApiException;
+import com.railflow.common.ErrorCode;
 import com.railflow.rail.AiRailTools;
 import com.railflow.rail.AiRailTools.Alternative;
 import com.railflow.rail.AiRailTools.Call;
@@ -327,6 +330,9 @@ class AiRailTurnServiceTest {
                 assertEquals("user_cancelled", cancelledModel.path("reason").asText());
                 assertEquals(2, cancelledModel.path("dispatchedCalls").asInt());
                 assertTrue(cancelledModel.path("receipt").isNull());
+                try (var second = ModelSlots.acquire()) {
+                    assertEquals(ErrorCode.AI_BUSY, assertThrows(ApiException.class, ModelSlots::acquire).code());
+                }
             } finally {
                 pause.release().countDown();
                 modelPause.set(null);

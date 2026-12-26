@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
+import com.railflow.common.ModelSlots;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -35,6 +36,51 @@ class AiIntentServiceTest {
     @AfterEach
     void stopServer() {
         if (server != null) server.stop(0);
+    }
+
+    @Test
+    void legacyRequestsShareBothPiSlotsWithoutLeakingTheirOwnPermit() throws Exception {
+        var received = new AtomicReference<JsonNode>();
+        var model = fixture(503, "", Duration.ofSeconds(2), received);
+        try (var first = ModelSlots.acquire(); var second = ModelSlots.acquire()) {
+            assertEquals(ErrorCode.AI_BUSY, assertThrows(ApiException.class, () ->
+                    model.parse("从北京出发", mapper.createObjectNode())).code());
+            assertNull(received.get());
+        }
+        assertEquals(ErrorCode.AI_UNAVAILABLE, assertThrows(ApiException.class, () ->
+                model.parse("从北京出发", mapper.createObjectNode())).code());
+    }
+
+    @Test
+    void headerOnlyProviderCannotHoldSharedSlotsForever() throws Exception {
+        var stalled = new java.util.concurrent.CountDownLatch(1);
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/chat/completions", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.sendResponseHeaders(200,0);
+                exchange.getResponseBody().write(123);
+                exchange.getResponseBody().flush();
+                entered.countDown();
+                stalled.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        });
+        server.start();
+        try (var first = ModelSlots.acquire()) {
+            var model = service(Duration.ofMillis(500));
+            assertEquals(ErrorCode.AI_TIMEOUT, assertThrows(ApiException.class, () ->
+                    model.parse("从北京出发", mapper.createObjectNode())).code());
+            assertEquals(0, entered.getCount());
+            long until = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+            while (true) {
+                try (var recovered = ModelSlots.acquire()) { break; }
+                catch (ApiException ex) {
+                    if (System.nanoTime() >= until) throw ex;
+                    Thread.sleep(10);
+                }
+            }
+        } finally { stalled.countDown(); }
     }
 
     @Test
