@@ -41,12 +41,14 @@ class AgentLoopTest {
     private String response(int step) throws Exception {
         String query = "{\"queries\":[\"厦门\",\"福州\",\"杭州\"]}";
         var delta = switch (step) {
-            case 1 -> Map.of("content", "{\"action\":\"ASK_DATE\"}");
+            case 1 -> Map.of("content", """
+                    {"changes":{"origin":"厦门","destination":"杭州","via":[{"city":"福州","stayDays":2}],"pending":"出发日期"},"reply":"从厦门出发的日期定了吗？"}
+                    """);
             case 2 -> Map.of("tool_calls", List.of(tool(0,"search_city",query),tool(1,"search_station",query)));
             case 3 -> Map.of("tool_calls", List.of(tool(0,"search_trains", """
                     {"travelDate":"2026-12-28","nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}]}
                     """)));
-            case 4 -> Map.of("content", "{\"action\":\"RECOMMEND\",\"candidateIds\":[\""+id+"\"]}");
+            case 4 -> Map.of("content", "{\"changes\":{\"travelDate\":\"2026-12-28\",\"pending\":null},\"reply\":\"可以先看看这些组合。\",\"candidateIds\":[\""+id+"\"]}");
             default -> throw new AssertionError();
         };
         String finish = delta.containsKey("content") ? "stop" : "tool_calls";
@@ -101,8 +103,8 @@ class AgentLoopTest {
                         Map.of("id",id,"plan",Map.of("status","MATCHED","legs",List.of(),"trains",List.of(
                                 Map.of("tickets",Map.of("queriedAt",java.time.OffsetDateTime.now().toString())))))));
             });
-            var first = turn("厦门到杭州，经福州停两天，尽量便宜。", null);
-            assertTrue(first.get("reply").asText().contains("出发"));
+            var first = turn("帮我规划一下从厦门到杭州的旅行，中途经过福州，停留两天，尽量便宜。", null);
+            assertEquals("出发日期",first.at("/task/pending").asText());
             verifyNoInteractions(railway);
             var second = turn("12月28日",first.path("conversationId").asText());
             assertEquals(id, second.at("/candidates/0/id").textValue());

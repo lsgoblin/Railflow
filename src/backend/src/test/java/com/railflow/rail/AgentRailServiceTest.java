@@ -14,6 +14,37 @@ import static org.mockito.Mockito.*;
 class AgentRailServiceTest {
     final ObjectMapper json = new ObjectMapper();
 
+    @Test void selectedReceiptMustRespectStationsDatesStaySeatAndTimeWindow() throws Exception {
+        var resolver=mock(DatasetResolver.class);
+        var row=new com.railflow.rail.model.DatasetRow();
+        row.versionName="sample";
+        when(resolver.resolveActive()).thenReturn(new DatasetResolver.Resolved(row,List.of()));
+        var catalog=mock(CityCatalog.class);
+        var cities=new HashMap<String,CityCatalog.CityDetail>();
+        var stations=new HashMap<String,CityCatalog.Station>();
+        Map.of("A","厦门","B","福州","C","杭州").forEach((id,name)->{
+            var station=new CityCatalog.Station(id,new com.railflow.rail.dto.MvpDtos.Station(id,name,null,null,"WGS84",0),"test",id);
+            stations.put(id,station);
+            cities.put(id,new CityCatalog.CityDetail(new CityCatalog.City(id,name+"市","test",null,null,"WGS84",id,1,1),List.of(station)));
+        });
+        when(catalog.load(row)).thenReturn(new CityCatalog.Snapshot(1,cities,stations,Map.of()));
+        var service=new AgentRailService(resolver,catalog,null);
+        var args=json.readTree("""
+            {"travelDate":"2026-12-28","nodes":[{"cityId":"A","departureStopId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}],
+            "earliest":"08:00","latest":"11:59","availableOnly":true,"seatType":"二等座"}
+            """);
+        var fields=json.readTree("""
+            {"origin":"厦门","destination":"杭州","fromStation":"厦门站","via":[{"city":"福州","stayDays":2}],"travelDate":"2026-12-28",
+            "earliest":"08:00","latest":"11:59","availableOnly":true,"seatType":"二等座"}
+            """);
+        service.verifyConditions(fields,args,"sample");
+        for (String key:List.of("厦门站","杭州","12-28","08:00","11:59","二等座","福州","Days\":2","true")) {
+            String replacement=key.equals("true")?"false":key.endsWith(":2")?"Days\":1":"不同";
+            var modified=json.readTree(fields.toString().replace(key,replacement));
+            assertThrows(ApiException.class,()->service.verifyConditions(modified,args,"sample"),key);
+        }
+    }
+
     @Test void arrivalDatePlusTwoAndPerSeatComparison() throws Exception {
         var f = new LivePlannerTest();
         var req = AgentRailService.request(json.readTree("""

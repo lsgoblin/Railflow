@@ -183,8 +183,9 @@ class AgentController {
                 var answer = json.readTree(raw);
                 if (!(answer instanceof com.fasterxml.jackson.databind.node.ObjectNode payload)) throw invalid();
                 memory.apply(answer);
-                payload.remove(List.of("trip","changes"));
-                var result = AgentResult.resolve(json, payload.toString(), turn.batch());
+                var batch = turn.batch(payload);
+                if (batch!=null) railway.verifyConditions(memory.current(),batch.path("query"),batch.path("datasetVersion").asText());
+                var result = AgentResult.resolve(json,payload,batch,memory);
                 if (result.has("datasetVersion")) {
                     railway.verifyVersion(result.path("datasetVersion").asText());
                     var now = java.time.OffsetDateTime.now(ZoneId.of("Asia/Shanghai"));
@@ -267,6 +268,11 @@ class AgentController {
         turn.emit("tool", event.put("phase", "start"));
         try {
             JsonNode data = json.valueToTree(railway.execute(name, body.get("args"), turn::check, turn.dataset()));
+            if (name.equals("search_trains")) {
+                var batch = (com.fasterxml.jackson.databind.node.ObjectNode)data;
+                batch.put("receipt",UUID.randomUUID().toString());
+                batch.set("query",body.get("args"));
+            }
             turn.receipt(name, data);
             String outcome = data.path("status").asText("OK");
             turn.emit("tool", event.put("phase", "end").put("outcome", outcome));

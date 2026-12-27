@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.node.*;
 import com.railflow.common.*;
 import java.io.IOException;
 import java.time.*;
-import java.text.Normalizer;
-import java.util.regex.Pattern;
 import java.util.*;
 
 /** Pi owns meaning. The server applies typed deltas to one trip and records their source. */
@@ -36,17 +34,9 @@ final class TripMemory {
         text(v,64);
         require(v.asText().matches("[\\p{IsHan}A-Za-z·-]+") && conditionText(v.asText()));
     }
-    private static final Pattern CLAIM = Pattern.compile("[\\p{N}¥￥$折{}<>]|[零〇一二三四五六七八九十百千万两半]+(?:点|时|分|秒|席|趟|班|座|列|块|角|张|元)|"
-            + "有票|无票|票量|票源|库存|充足|富余|[售卖抢订]光|售罄|余量|有座|售完|可购|可买|停运|开行|准点|全网|最[早晚快慢低高省划便]|更[省快早低便贵]|已[经保修写预购]|还剩|空位|订满|售出|余下|仅剩|比.+(?:便宜|省钱|划算|低|贵|快)");
-    // A question may ask for passenger preferences, not qualify a specific train or a ranked option.
-    static boolean safeText(String value) {
-        String compact=Normalizer.normalize(value,Normalizer.Form.NFKC).replaceAll("[\\s\\p{Z}\\p{Cf}]","");
-        return !compact.isEmpty() && !CLAIM.matcher(compact).find();
-    }
-
     private static boolean conditionText(String text) {
         // Inventory and relative rankings have typed channels. They never belong in a free-text condition.
-        return safeText(text) && !text.matches(".*(?:票|售|这班|这趟|方案|划算).*" );
+        return AgentResult.safeText(text) && !text.matches(".*(?:票|售|这班|这趟|方案|划算).*" );
     }
     private static void positive(JsonNode v) {
         require(v.isIntegralNumber() && v.canConvertToInt() && v.intValue()>0);

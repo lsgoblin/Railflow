@@ -42,6 +42,38 @@ public class AgentRailService {
         if (!version.equals(datasets.resolveActive().row().versionName)) throw new ApiException(ErrorCode.DATASET_NOT_ACTIVE);
     }
 
+    /** Bind the response to the effective trip, not just to a syntactically valid query. */
+    public void verifyConditions(JsonNode fields, JsonNode args, String version) {
+        var dataset = datasets.resolveActive();
+        if (!version.equals(dataset.row().versionName)) throw new ApiException(ErrorCode.DATASET_NOT_ACTIVE);
+        var directory = catalog.load(dataset.row());
+        var request = request(args);
+        request.validate(directory);
+        var via = fields.path("via");
+        LiveDirect.check(request.nodes().size()==via.size()+2);
+        for (int i=0;i<request.nodes().size();i++) {
+            boolean first=i==0, last=i==request.nodes().size()-1;
+            var stop=via.path(i-1);
+            var node=request.nodes().get(i);
+            String city=directory.requireCity(node.cityId()).city().name();
+            String expected=first ? fields.path("origin").asText() : last ? fields.path("destination").asText() : stop.path("city").asText();
+            LiveDirect.check(city.equals(expected) || city.equals(expected+"市"));
+            if (!first && !last) LiveDirect.check(Objects.requireNonNullElse(node.stayDays(),1)==stop.path("stayDays").asInt());
+            verifyStation(directory,node.departureStopId(),first ? fields.path("fromStation") : stop.path("departureStation"));
+            verifyStation(directory,node.arrivalStopId(),last ? fields.path("toStation") : stop.path("arrivalStation"));
+        }
+        for (String key:List.of("travelDate","seatType","earliest","latest","minimumTransferMinutes"))
+            LiveDirect.check(fields.path(key).asText("").equals(args.path(key).asText("")));
+        LiveDirect.check(fields.path("availableOnly").asBoolean()==request.availableOnly());
+    }
+
+    private static void verifyStation(CityCatalog.Snapshot directory, String code, JsonNode expected) {
+        if (!expected.isTextual()) return;
+        LiveDirect.check(code!=null);
+        String name=directory.stations().get(code).station().stopName();
+        LiveDirect.check(expected.asText().equals(code) || expected.asText().equals(name) || expected.asText().equals(name+"站"));
+    }
+
     record Match(String cityId, String name, String administration, String stopId, String stopName, String stationGroupId) {
         static Match from(CityCatalog.Location location) {
             var city = location.city();

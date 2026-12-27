@@ -120,13 +120,14 @@ class ChatDatabaseTest {
         var rpc=mock(PiRpcClient.class);
         when(model.configured()).thenReturn(true);
         when(processes.start(any(),any(),any())).thenReturn(rpc);
-        when(rpc.prompt(any(),any())).thenReturn("{\"action\":\"ASK_DATE\"}");
+        when(rpc.prompt(any(),any())).thenReturn("{\"changes\":{\"origin\":\"厦门\",\"destination\":\"杭州\"},\"reply\":\"打算哪天走？\"}");
         assertEquals(200,call(a,turn(id,1)).status);
         assertEquals("厦门经福州去杭州",ok(a,get(path)).at("/item/title").asText());
         assertEquals(204,call(a,post("/api/auth/logout")).status);
         var b=login(name,new MockHttpSession());
         var c=login(name,new MockHttpSession());
         assertEquals("result",ok(b,get(path)).at("/messages/0/outcome").asText());
+        assertEquals("杭州",ok(b,get(path)).at("/task/destination").asText());
         var start=new CountDownLatch(1);
         var futures=List.of(b,c).stream().map(user -> CompletableFuture.supplyAsync(()->{
             try { start.await(); } catch(InterruptedException e) {throw new AssertionError(e);}

@@ -29,12 +29,7 @@ class TripMemoryTest {
         var answer=(ObjectNode)json.readTree(delta);
         if (!answer.has("reply")) answer.put("reply","请核对条件。");
         memory.apply(answer);
-        reply=json.createObjectNode().put("reply",answer.path("reply").asText());
-        if (batch!=null) {
-            reply=(ObjectNode)batch.deepCopy();
-            var rows=(com.fasterxml.jackson.databind.node.ArrayNode)reply.get("candidates");
-            rows.add(rows.remove(0));
-        }
+        reply=AgentResult.resolve(json,answer,batch,memory);
         memory.remember(reply);
         history.add(0,new Message(row.seq(),time,message,reply.path("reply").asText(),"result",reply.toString()));
         stored=memory.state.toString();
@@ -69,12 +64,14 @@ class TripMemoryTest {
              {"id":"first","plan":{"status":"MATCHED","trains":[{"trainCode":"G1","from":"广州","to":"上海"}]},
              "fares":[{"seatType":"二等座","total":"80.00","missingPrices":0}]}]}
              """));
+        assertTrue(reply.path("reply").asText().contains("80.00"));
         assertFalse(e.has("via"));
         assertEquals("福州",memory.trip().at("/revoked/via/was/0/city").asText());
         assertEquals("广州",e.get("origin").asText());
         assertEquals("上海",e.get("destination").asText());
         assertEquals("2026-12-29",e.get("travelDate").asText());
         step("第二个方案呢？","{\"focus\":{\"batch\":5,\"number\":2}}");
+        assertTrue(reply.get("reply").asText().contains("广州南 → 上海虹桥"));
         assertEquals("second",input.at("/task/last/options/1/id").asText());
         assertFalse(input.toString().contains("COUNT"));
         assertEquals("广州南",memory.focus(json.readTree("{\"batch\":5,\"number\":2}")).at("/segments/0/from").asText());
@@ -94,6 +91,17 @@ class TripMemoryTest {
         assertFalse(memory.trip().has("last"));
         assertEquals(g,step("继续上海那趟","{\"trip\":1}"));
         assertEquals("2026-12-29",memory.current().path("travelDate").asText());
+    }
+
+    @Test void missingOptionsRequireRealBatchAndDoNotChangeFocus() throws Exception {
+        step("查车","{\"candidateIds\":[\"only\"]}",json.readTree("""
+                {"status":"MATCHED","candidates":[{"id":"only","plan":{"status":"MATCHED","trains":[]}}]}
+                """));
+        step("第二个方案呢？","{\"missing\":{\"batch\":1,\"number\":2},\"reply\":\"本次没有第二项。\"}");
+        assertTrue(reply.path("reply").asText().contains("没有第 2 个"));
+        assertFalse(memory.trip().has("focus"));
+        for (String ref:List.of("{\"batch\":1,\"number\":1}","{\"batch\":8,\"number\":2}"))
+            assertThrows(ApiException.class,()->step("错误引用","{\"missing\":"+ref+"}"));
     }
 
     @Test void invalidOrInventedFieldsNeverCommit() {

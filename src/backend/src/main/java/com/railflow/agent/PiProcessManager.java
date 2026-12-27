@@ -44,7 +44,8 @@ public class PiProcessManager {
         }
         Path executable = absolute(node).toRealPath();
         Path entry = absolute(cli).toRealPath();
-        Path resources = absolute(agentDir).toRealPath();
+        // A running first-generation server reads the original directory on every turn.
+        Path resources = absolute(agentDir).toRealPath().resolve("v2");
         if (!List.of("node", "node.exe").contains(executable.getFileName().toString())
                 || !Files.isExecutable(executable) || !entry.endsWith("dist/bundle/cli.js")
                 || !Files.isRegularFile(entry)) throw new IOException("Invalid Pi executable");

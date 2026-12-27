@@ -31,17 +31,13 @@ final class AgentTurn {
     private final OutputStream out;
     private final Set<String> calls = new HashSet<>();
     private final Map<String,String> started = new HashMap<>();
-    private final Set<String> cities = new HashSet<>();
-    private final Map<String,String> stations = new HashMap<>();
-    private final Set<String> completed = new HashSet<>();
+    private final Map<String,JsonNode> batches = new java.util.LinkedHashMap<>();
     private int dispatched, inputBytes;
     private String dataset;
-    private JsonNode batch;
     private final AtomicReference<String> stopped = new AtomicReference<>();
     private final AtomicReference<Runnable> cancelModel = new AtomicReference<>();
     private volatile PiRpcClient client;
     private boolean terminal;
-    private boolean querying;
 
     AgentTurn(UUID requestId, UUID conversationId, long version, String owner, HttpSession session,
               ObjectMapper json, OutputStream out) {
@@ -124,18 +120,7 @@ final class AgentTurn {
             check();
         }
         if (!started.remove(id, name)) throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
-        if (name.equals("search_trains")) {
-            if (!completed.containsAll(Set.of("search_city", "search_station")) || querying)
-                throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
-            for (var node : args.path("nodes")) {
-                String city = node.path("cityId").asText();
-                if (!cities.contains(city)) throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
-                for (String field : Set.of("arrivalStopId", "departureStopId"))
-                    if (node.has(field) && !city.equals(stations.get(node.path(field).asText())))
-                        throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
-            }
-            querying = true;
-        }
+        // LiveDirect.Request.validate rechecks the actual city/station ownership in the pinned catalogue.
         calls.add(id);
         dispatch();
     }
@@ -148,19 +133,16 @@ final class AgentTurn {
             throw new ApiException(ErrorCode.DATASET_NOT_ACTIVE);
         }
         dataset = version;
-        completed.add(name);
-        if (name.equals("search_trains")) batch = result;
-        else for (var group : result.path("results")) for (var match : group.path("matches")) {
-            String city = match.path("cityId").asText();
-            if (name.equals("search_city")) cities.add(city);
-            else stations.put(match.path("stopId").asText(), city);
-        }
+        if (name.equals("search_trains")) batches.put(result.path("receipt").asText(),result);
     }
 
     synchronized String dataset() { return dataset; }
 
-    synchronized JsonNode batch() {
-        return completed.containsAll(TOOLS) ? batch : null;
+    synchronized JsonNode batch(JsonNode answer) {
+        if (!answer.has("receipt") && batches.size()<2) return batches.values().stream().findFirst().orElse(null);
+        var batch=batches.get(answer.path("receipt").textValue());
+        if (batch==null) throw new ApiException(ErrorCode.AI_INVALID_RESPONSE);
+        return batch;
     }
 
     void emit(String type, ObjectNode data) {

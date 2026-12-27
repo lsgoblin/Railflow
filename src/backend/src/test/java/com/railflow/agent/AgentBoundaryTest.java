@@ -110,18 +110,75 @@ class AgentBoundaryTest {
         var batch = json.readTree("""
                 {"status":"MATCHED","candidates":[{"id":"local","plan":{"status":"MATCHED"}}]}
                 """);
+        var memory=new TripMemory(json,"{}",1);
+        memory.apply(json.createObjectNode());
         for (String invalid : new String[]{"[\"invented\"]","[\"local\",\"local\"]","[]","[1]","[\"local\"],\"price\":0"})
-            assertThrows(ApiException.class,()->AgentResult.resolve(json,"{\"action\":\"RECOMMEND\",\"candidateIds\":"+invalid+"}",batch));
+            assertThrows(ApiException.class,()->AgentResult.resolve(json,(com.fasterxml.jackson.databind.node.ObjectNode)
+                    json.readTree("{\"reply\":\"请看方案\",\"candidateIds\":"+invalid+"}"),batch,memory));
         var failure = json.readTree("""
                 {"status":"UPSTREAM_ERROR","candidates":[{"plan":{"status":"UPSTREAM_ERROR","reason":"QUOTA","trains":[{}]}}]}
                 """);
-        var out = AgentResult.resolve(json,"{\"action\":\"NO_RESULT\"}",failure);
+        var out = AgentResult.resolve(json,json.createObjectNode().put("reply","建议稍后再试。"),failure,memory);
         assertTrue(out.path("reply").asText().contains("额度"));
         assertEquals(1,out.path("candidates").size());
         var turn = turn(OutputStream.nullOutputStream());
         turn.receipt("search_city",json.createObjectNode().put("datasetVersion","a"));
         assertThrows(ApiException.class,()->turn.receipt("search_station",json.createObjectNode().put("datasetVersion","b")));
         assertEquals("dataset_changed",turn.reason());
+    }
+
+    @Test void proseCannotInventFaresOrReceiptAndComparisonsUseOnlyCompleteFares() throws Exception {
+        var memory = new TripMemory(json,"{}",1);
+        memory.apply(json.createObjectNode());
+        for (String claim:java.util.List.of("G5204 全程 19 元","有票","全网最低","已保存","剩余三张","Ｇ１２３",
+                "这班车票很充足，要选它吗？","这趟车比其他方案便宜，要选它吗？","要选票量充足的这班车吗？","要选比其他方案便宜的这班车吗？",
+                "要选余票很多的这班车吗？","要选更舒适的该趟列车吗？",
+                "二等座已经卖光了，首选方案最划算。","这班列车座席全部订满。","建议选第二个，因为更省钱。","建议选早班，商务座还剩很多空位。"))
+            assertThrows(ApiException.class,()->AgentResult.resolve(json,json.createObjectNode().put("reply",claim),null,memory));
+        assertThrows(ApiException.class,()->memory.apply(json.readTree("{\"changes\":{\"pending\":\"G5204 有票，19 元\"}}")));
+        assertThrows(ApiException.class,()->memory.apply(json.readTree("{\"reply\":\"请核对条件。\",\"changes\":{\"constraints\":\"这班车票很充足\"}}")));
+        var question=AgentResult.resolve(json,json.createObjectNode().put("reply","请问有几张票？"),null,memory);
+        assertTrue(question.path("reply").asText().endsWith("？"));
+        assertTrue(AgentResult.resolve(json,json.createObjectNode().put("reply","请问，福州之后想去哪？"),null,memory).has("reply"));
+        var answer=json.createObjectNode().put("reply","同席别比较更适合控制开销。").put("compareSeat","二等座");
+        answer.putArray("candidateIds").add("c").add("a").add("b");
+        var batch=json.readTree("""
+          {"status":"MATCHED","candidates":[
+          {"id":"a","plan":{"status":"MATCHED"},"fares":[{"seatType":"二等座","total":"10.00","missingPrices":0}]},
+          {"id":"b","plan":{"status":"MATCHED"},"fares":[{"seatType":"二等座","knownSubtotal":"1.00","missingPrices":1}]},
+          {"id":"c","plan":{"status":"MATCHED"},"fares":[{"seatType":"二等座","total":"14.00","missingPrices":0}]}]}
+          """);
+        var result=AgentResult.resolve(json,answer,batch,memory);
+        assertEquals("c",result.at("/candidates/0/id").asText());
+        assertTrue(result.get("reply").asText().contains("方案 2") && result.get("reply").asText().contains("10.00"));
+        answer.put("receipt","forged");
+        assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
+        answer.remove("receipt");
+        memory.apply(json.readTree("{\"changes\":{\"budget\":\"9.00\",\"destination\":\"广元市\",\"toStation\":\"广元站\",\"constraints\":\"仅直达\"}}"));
+        assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
+        answer.remove(java.util.List.of("compareSeat","candidateIds"));
+        var noMatch=AgentResult.resolve(json,answer,batch,memory);
+        assertTrue(noMatch.path("candidates").isEmpty());
+        assertTrue(noMatch.path("reply").asText().contains("预算内"));
+        assertEquals("9.00",memory.current().path("budget").asText());
+        memory.apply(json.readTree("{\"changes\":{\"budget\":\"10.00\"}}"));
+        assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
+        answer.putArray("candidateIds").add("a");
+        assertEquals(1,AgentResult.resolve(json,answer,batch,memory).path("candidates").size());
+        answer.putArray("candidateIds").add("b");
+        assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
+    }
+
+    @Test void independentQueriesCanUseVerifiedDirectoryWithoutForcedStationCall() throws Exception {
+        var turn=turn(OutputStream.nullOutputStream());
+        for (var id:java.util.List.of("first","alternative")) {
+            turn.event(json.createObjectNode().put("type","tool_execution_start").put("toolCallId",id).put("toolName","search_trains"));
+            turn.beginTool("search_trains",id,json.createObjectNode());
+            turn.receipt("search_trains",json.createObjectNode().put("datasetVersion","sample").put("receipt",id)
+                    .put("status",id.equals("first") ? "NO_MATCH" : "MATCHED"));
+        }
+        assertThrows(ApiException.class,()->turn.batch(json.createObjectNode()));
+        assertEquals("MATCHED",turn.batch(json.createObjectNode().put("receipt","alternative")).get("status").textValue());
     }
 
     @Test void sameSessionSingleFlightAndOnlyItsCancellationStopsTheProcess() throws Exception {
@@ -133,7 +190,7 @@ class AgentBoundaryTest {
         when(rpc.prompt(anyString(),any())).thenAnswer(inv->{
             started.countDown();
             assertTrue(aborted.await(5,TimeUnit.SECONDS));
-            return "{\"action\":\"ASK_DATE\"}";
+            return "{\"reply\":\"准备哪天动身？\"}";
         });
         doAnswer(inv->{aborted.countDown(); return null;}).when(rpc).abort();
         var response = new MockHttpServletResponse();
