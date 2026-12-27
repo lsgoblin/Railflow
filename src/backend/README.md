@@ -137,6 +137,10 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 
 #### Pi 只读对话（可选）
 
+有具体推荐且预算允许时，同一隔离 Pi 在选择核实后增加一次无工具的建议生成，计入原有六次总派发和 128 KiB 请求上限。表达失败不重试、不改条件。离线验证使用 `RAILFLOW_TEST_PI=1` 和 `AgentLoopTest`，只连接回环模拟模型，检查无工具表达、预算耗尽的同次正文及超时。实际云端调用另需授权与限量。
+
+正文由 Pi 生成，服务端核对候选和行内事实，再将同一正文发给页面并保存。同步部署 `agent/v2`、后端和原生页面，回退也应成套恢复。不要把新旧资源混用。`delivered.model.claim.*` 表示有未核准句子被删除，需人工检查语意是否仍完整；只留有方案不代表回答合格。验收时新访客分场，串行走真实入口，先核对共享额度及模型预留槽，再看用户可见原话、卡片站对和来源、真实派发及历史重开，别仅以终态统计判定质量。提醒：当前对话没有实时景点查询能力。
+
 使用「旅行智能体」前在目标测试库用新版 `schema` 确认 `SCHEMA_READY`、`migration=7`。V7 只新增 `agent_chat` 和 `agent_message`，账号历史保存至删除，访客仅存于当前 Session，登录前不自动迁移。页面打开最近会话，点击「历史会话」检索、改名、删除和切换；冲突时重新打开最新会话，不自动重放。超期余票可按区间、方案、批次刷新，不调用 Pi。旧服务仍在使用已有 jar 时，不要在该目录 `package` 或 `clean`；测试可用 `test`，另行构建需使用独立产物路径和回环端口、不同 Cookie 名。两个实例共用同一 Key 时不得再为第三实例配置该 Key。
 
 `RAILFLOW_AGENT_DIR` 仍指向 `agent`，当前协议只读 `v2/` 下的系统提示、铁路 Skill 和扩展；根目录旧资源仅供已启动的首版进程读取。新协议不回退到旧决策。`RAILFLOW_TEST_CHATS=1` 仅在确认数据库为 `railflow_mvp_test` 并完成 V7 后使用，`-Dtest=ChatDatabaseTest,TripMemoryTest,AgentBoundaryTest,AgentInventoryTest,AgentRailServiceTest` 测试账号隔离、修订、结构化上下文及票态。浏览器离线复验入口为 `src/frontend/tests/agent-check.html?map=offline&terrainPilot=off`，使用模拟数据，不请求真实铁路或云模型。

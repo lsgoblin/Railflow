@@ -23,6 +23,7 @@ const trains = {
       },
     },
     pricePreference: { type: "string", minLength: 1, maxLength: 100, description: "本轮明确的价格偏好，逐字引用旅客原话。仅为偏好，不是预算。" },
+    constraints: { type: "string", minLength: 1, maxLength: 160, description: "本轮明确的同行背景与出行偏好，逐字摘录连续原话。只用于推荐取舍，不是铁路硬条件。" },
     compareSeat: { type: "string", minLength: 1, maxLength: 16, description: "要比较公布价的席别。仅比较不限定时只填本字段，不填 seatType。" },
     seatType: { type: "string", minLength: 1, maxLength: 16, description: "旅客限定只看某席别时填写；仅比较价格请省略。" },
     availableOnly: { type: "boolean" },
@@ -36,7 +37,7 @@ const tools = [
   ["search_station", "有指定站或需要消歧时，批量核对站名、站码及所属城市。", {
     ...directory, properties: { ...directory.properties, cityId: term },
   }],
-  ["search_trains", "查车或重新规划。改时段、增删途经均需用更新后的条件查全程。可复用 task.last.query 的有效 cityId。比较公布价用 compareSeat，限定席别才用 seatType，数量用 limit。返回本轮 receipt 和候选 id，满足需求即引用作答。", trains],
+  ["search_trains", "新查或按实际变更核验全程；解释或比较已有方案用历史即可。可复用 task.last.query 的有效 cityId。比价用 compareSeat，限席才用 seatType；limit 限展示数，不缩小比价范围。返回本轮 receipt 和候选 id。", trains],
 ] as const;
 
 export default function railflow(pi: ExtensionAPI) {

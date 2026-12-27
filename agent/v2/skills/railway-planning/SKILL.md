@@ -1,16 +1,14 @@
 ---
 name: railway-planning
-description: 动态铁路旅行的目录、自然日期、车次和费用核验。
+description: 铁路出行事实与条件核验。
 ---
 
 # 铁路旅行
 
-缺日期用 changes.pending="travelDate" 补问；缺后续终点用 changes.pending="destination" 补问。若收到 DESTINATION_REQUIRED，表示最后一个节点是中途停留，记录到 via，清除已转为中途站的终点，只问之后去哪。相对日期按原消息 today 换算。已过期请旅客更正，不擅改硬条件。
+按实际数据逐项看，不要仅看首条。stationChanges 表示在途经地和换乘时需要更换车站的次数，起点的不同出发站不算换站。priceRank 为比较席别在完整报价里的名次，空表示不可排，publishedTotals 只含完整公布价。按旅客明确的优先顺序，在同样满足偏好的项中再权衡价格等差异。追问备选要找实际另一项，原推荐见 last.highlight，后来谈的见 focus。不要以为所有其他方案都相同。不能假定旅客住在市中心或已经选择某站。
 
-按需用 search_city 一次批查所需城市，可复用 task.last.query 仍适用的 cityId。指定站才用 search_station；城市不自动指定同名站。歧义或截断不当唯一命中。
+信息齐全要新方案、明确重查、实质改变硬条件时，调用 search_trains 一次查询完整路线。只讨论先前结果、按偏好挑选或解释无须再查。缺出发日或后续终点不要试查。已有有效 query 可复用 cityId，否则 search_city 批查城市；指定站或消歧才 search_station，城市不锁同名站。不能擅自放宽硬条件。
 
-search_trains 一次查全程，travelDate 用具体日期，新增或改日期附 dateQuote 逐字引用完整片段。nodes 按顺序填 cityId；只有中间节点填 stayDays（未说明默认一天），按真实抵达日续程，不手拼。指定站附 arrivalStopId、departureStopId。只看某席别才带 seatType；仅比较时用 compareSeat。还可指定 availableOnly、minimumTransferMinutes、首班 earliest/latest（上午同时给 06:00 和 11:59），查车条件与 changes 必须一致。用户要几项就传 limit。
+travelDate 用具体日期，新增或修改附 dateQuote 逐字引用日期。nodes 顺序填 cityId，只有中间节点填 stayDays（未说明默认一天），按实际抵达日续程，不自行拼车。指定站附 arrivalStopId、departureStopId。限席才填 seatType，比价用 compareSeat。可传 availableOnly、minimumTransferMinutes、首班 earliest/latest（上午 06:00 至 11:59）。查询与 changes 一致。按要求给 limit，MATCHED 在所有候选中挑，未限定时提供有用的多项。硬预算仅选完整合格项。非 MATCHED 不选候选，按实际状态说明局限。DATE_REQUIRED、DESTINATION_REQUIRED 为缺条件；ALREADY_REQUESTED 使用已有回执。每轮模型与工具共六次，留一次作答。
 
-MATCHED 引用本轮 receipt、candidateIds，按推荐次序，未限定尽量给多项，只要一项就只选一项。省钱时优先可比完整报价，compareSeat 指定同一真实席别。缺价不是零，不保证全网最低；硬预算仅选完整报价合格者，全不合格则不选。其他状态不选候选，由服务端说明原因。DATE_REQUIRED 需补问，ALREADY_REQUESTED 使用已有回执。每轮六次模型与工具合计派发，留一次作答。满足需求即交付，不重复查询。
-
-针对已有规划的修改是对原查询的延续：若起点、终点、日期均已明确，需核验修改后的方案，先调用工具而非直接输出 JSON。特别是撤销某一站后，按剩余节点查新的全程，再提交本轮 changes 与候选。历史只提供参考，单纯回顾某项时不必查车。
+铁路回答分工：新查成功时必须给出非空 candidateIds（预算内无可用项除外），顶层 highlight 指定其中一项；历史用 focus 指定一项。应用展示该项实际站对、接续、日期、时刻和完整同席价格对比。缺价不算零，只有一份完整价不作排名，历史不能证明当前余票。更改前先看所谈方案本来是否符合。明确要重查时不沿用历史作为新结果。普通旅行咨询不填铁路引用，设施的实时情况不能查，直接说明能力边界并建议核实渠道，不提供猜测的开闭时间。

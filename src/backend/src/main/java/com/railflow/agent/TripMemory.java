@@ -68,6 +68,11 @@ final class TripMemory {
                 }
             }
             case "origin", "destination", "fromStation", "toStation" -> place(v);
+            case "pricePreference", "timePreference" -> {
+                // A traveller's quotation is not evidence about a train. Never render it as a fact.
+                text(v,100);
+                require(!v.asText().matches(".*[{}<>\\p{Cf}].*"));
+            }
             default -> {
                 text(v,key.equals("seatType") ? 16 : 160);
                 require(conditionText(v.asText()));
@@ -77,7 +82,6 @@ final class TripMemory {
 
     ObjectNode current() { return (ObjectNode)trips.path(state.path("current").asText()).path("conditions").deepCopy(); }
     JsonNode trip() { return trips.path(state.path("current").asText()); }
-    boolean revised() { return revised; }
     JsonNode priorFocus() { return priorFocus; }
 
     // Match the whole token before checking a quotation: 9号 is not evidence inside 29号.
@@ -143,11 +147,26 @@ final class TripMemory {
         var patch=answer.withObject("/changes");
         var query=batch.path("query");
         var nodes=query.path("nodes");
-        if (batch.hasNonNull("pricePreference") && !patch.has("pricePreference")) patch.set("pricePreference",batch.get("pricePreference"));
+        for (String key:List.of("nodes","query","receipt")) if (patch.has(key)) {
+            JsonNode expected=key.equals("nodes") ? nodes : batch.path(key);
+            if (!patch.remove(key).equals(expected)) throw new AgentRejection("receipt.echo");
+        }
+        if (patch.has("limit") && patch.path("limit").isIntegralNumber() && patch.get("limit").equals(batch.get("limit")))
+            patch.remove("limit"); // display-only echo of the verified request
+        for (String key:List.of("pricePreference","constraints"))
+            if (batch.hasNonNull(key) && !patch.has(key)) patch.set(key,batch.get(key));
         for (String key:List.of("origin","destination")) {
             if (patch.has(key) || fields.has(key)) continue;
             var node=nodes.path(key.equals("origin") ? 0 : nodes.size()-1);
             patch.put(key,rail.cityName(node.path("cityId").asText(),batch.path("datasetVersion").asText()));
+        }
+        if (nodes.size()>2 && !fields.has("via") && !patch.has("via")) {
+            var stops=patch.putArray("via");
+            for (int i=1;i<nodes.size()-1;i++) {
+                var stop=nodes.get(i);
+                stops.addObject().put("city",rail.cityName(stop.path("cityId").asText(),batch.path("datasetVersion").asText()))
+                        .put("stayDays",stop.path("stayDays").asInt(1));
+            }
         }
         for (String key:List.of("travelDate","seatType","earliest","latest"))
             if (!fields.has(key) && !patch.has(key) && query.hasNonNull(key)) patch.set(key,query.get(key));
@@ -170,6 +189,30 @@ final class TripMemory {
         var clear=answer.path("clear");
         if (answer.has("clear") && (!clear.isObject() || !answer.path("changes").isObject())) throw new AgentRejection("model.clear");
         if (!(answer.get("changes") instanceof ObjectNode delta)) return;
+        // Some decision responses split a quotation at commas. Never join across omitted words.
+        var fragments=delta.path("constraints");
+        if (fragments.isArray()) {
+            if (fragments.isEmpty() || fragments.size()>8) throw new AgentRejection("model.condition.constraints");
+            var parts=new StringJoiner("[，、,；;\\h]+");
+            for (var fragment:fragments) {
+                text(fragment,160);
+                parts.add(Pattern.quote(fragment.textValue()));
+            }
+            var quote=Pattern.compile(parts.toString()).matcher(message);
+            if (!quote.find()) throw new AgentRejection("business.source.constraints");
+            delta.put("constraints",quote.group());
+        }
+        // An exact copy of a follow-up question establishes authorship, not a new fare preference.
+        // Discard only this unsupported annotation; never infer a choice or a tool call from it.
+        var preference=delta.path("pricePreference");
+        if (quoted(message,preference) && !PRICE_EVIDENCE.matcher(preference.textValue()).find())
+            delta.remove("pricePreference");
+        // These are answer references, not persistent conditions. AgentResult still verifies every ID.
+        for (String key:List.of("compareSeat","candidateIds","highlight","dateQuote")) if (delta.has(key)) {
+            var value=delta.remove(key);
+            if (answer.has(key) && !value.equals(answer.get(key))) throw new AgentRejection("model."+key);
+            answer.set(key,value);
+        }
         if (delta.path("via").isArray() && delta.path("via").isEmpty()) delta.putNull("via");
         clear.fields().forEachRemaining(e->{
             if (!delta.path(e.getKey()).isNull() || !quoted(message,e.getValue()) || NEGATED_REMOVAL.matcher(message).find()
@@ -186,7 +229,8 @@ final class TripMemory {
         }
         String pending=pendingKey(delta.has("pending") ? delta.get("pending") : fields.path("pending"));
         if (delta.hasNonNull(pending) || Set.of("origin","destination","travelDate").contains(pending) && fields.has(pending) && !delta.has(pending)) {
-            if (delta.hasNonNull("pending")) answer.put("reply","");
+            if (delta.hasNonNull("pending") && answer.path("reply").asText().strip().matches("[^。！!?？]+[?？]"))
+                throw new AgentRejection("model.answeredQuestion");
             delta.putNull("pending");
         }
     }
@@ -200,6 +244,7 @@ final class TripMemory {
         };
     }
 
+    private static final Pattern PRICE_EVIDENCE=Pattern.compile("价|钱|便宜|贵|实惠|划算|经济|开销|开支|成本|花费|费用|预算|最低|最省|[元块]|[¥￥]");
     private static boolean quoted(String message,JsonNode quote) {
         return quote.isTextual() && !quote.asText().isBlank() && quote.asText().length()<=100 && message.contains(quote.asText());
     }
@@ -274,6 +319,9 @@ final class TripMemory {
     void checkSources(ObjectNode input,ObjectNode answer,JsonNode batch) {
         if (switchedContext!=null) input=switchedContext;
         var patch=answer.path("changes");
+        if (batch!=null && answer.has("dateQuote") && (!quoted(input.path("message").asText(),answer.get("dateQuote"))
+                || !dateSupported(input,batch.at("/query/travelDate"),answer.get("dateQuote"))))
+            throw new AgentRejection("business.dateSource");
         if (patch.hasNonNull("travelDate") && (batch==null || switchedContext!=null)
                 && !dateSupported(input,patch.get("travelDate"),answer.get("dateQuote")))
             throw new AgentRejection("business.dateSource");
@@ -290,7 +338,7 @@ final class TripMemory {
         for (String key:List.of("goal","constraints","confirmed","timePreference","pricePreference")) {
             if (!patch.hasNonNull(key) || patch.get(key).equals(original.path(key))) continue;
             String value=patch.get(key).asText();
-            String evidence=key.equals("pricePreference") ? sourceFor(rows,"便宜|低价|省钱|经济|价格") : text;
+            String evidence=key.equals("pricePreference") ? sourceFor(rows,PRICE_EVIDENCE.pattern()) : text;
             if (!evidence.contains(value) && !(key.equals("pricePreference") && Set.of("经济","低价","省钱").contains(value)
                     && evidence.matches("(?s).*(?:便宜|低价|省钱|经济).*"))) throw new AgentRejection("business.source."+key);
         }
@@ -303,14 +351,14 @@ final class TripMemory {
             if (!patch.hasNonNull(key) || patch.get(key).equals(original.path(key))) continue;
             String value=patch.get(key).asText().replaceFirst("(?<=.)[市站]$","");
             var evidence=switch (key) {
-                case "origin","fromStation" -> sourceFor(rows,"从|出发地|[\\p{IsHan}]出发|起点|始发");
+                case "origin","fromStation" -> sourceFor(rows,"从|出发地|[\\p{IsHan}]出发|起点|始发|[\\p{IsHan}]{2,}[到去][\\p{IsHan}]{2,}");
                 case "destination","toStation" -> sourceFor(rows,"去|到|终点|目的地|前往");
                 default -> sourceFor(rows,"席|座|卧");
             };
             if (!evidence.contains(value) && !value.equals(original.path(key).asText().replaceFirst("(?<=.)[市站]$","")))
                 throw new AgentRejection("business.source."+key);
         }
-        String viaSource=sourceFor(rows,"经|途|停|留");
+        String viaSource=sourceFor(rows,"经|途|停|留|待|中间");
         for (var stop:patch.path("via")) {
             JsonNode previous=null;
             for (var existing:original.path("via")) if (existing.path("city").equals(stop.path("city"))) previous=existing;
@@ -321,7 +369,8 @@ final class TripMemory {
                 throw new AgentRejection("business.source.via");
             int days=stop.path("stayDays").asInt();
             String numeral=days<11 ? String.valueOf("零一二三四五六七八九十".charAt(days)) : "";
-            if ((previous==null ? days!=1 : previous.path("stayDays").asInt()!=days)
+            boolean durationGiven=patch.path("via").size()==1 && Pattern.compile("(?:停留?|待|住|逗留)(?:上|满|个|足)?\\s*[0-9一二三四五六七八九十两]+(?:天|晚|日)").matcher(viaSource).find();
+            if ((previous==null ? days!=1 || durationGiven : previous.path("stayDays").asInt()!=days)
                     && !Pattern.compile("(?<![0-9十月])(?:"+days+(numeral.isEmpty()?"":"|"+numeral)+(days==2?"|两":"")+")(?:天|晚|日)").matcher(viaSource).find())
                 throw new AgentRejection("business.source.stayDays");
             for (String key:List.of("arrivalStation","departureStation"))
@@ -363,8 +412,20 @@ final class TripMemory {
             require(patch.isObject());
             patch.fields().forEachRemaining(e -> {
                 var key=e.getKey(); var value=e.getValue();
-                if (!FIELDS.contains(key)) throw new AgentRejection("model.unknownCondition");
-                if (!key.equals("pending") && !value.equals(fields.path(key)) && (!value.isNull() || fields.has(key))) revised=true;
+                if (!FIELDS.contains(key)) {
+                    // Only report the protocol category, never an arbitrary model-generated key or value.
+                    String category=switch (key) {
+                        case "limit","count","maxPlans","planCount","candidateLimit","optionCount" -> "count";
+                        case "sort","sortBy","orderBy","ranking","preference" -> "ordering";
+                        case "nodes","query","receipt","highlight","candidateIds","dateQuote" -> "envelope";
+                        case "compare","comparison","comparePrice","comparePrices","seat","priceType" -> "comparison";
+                        default -> "unknown";
+                    };
+                    throw new AgentRejection("model.unknownCondition."+category);
+                }
+                // Soft preferences change priorities, not the verified search conditions.
+                if (!Set.of("pending","pricePreference","timePreference").contains(key)
+                        && !value.equals(fields.path(key)) && (!value.isNull() || fields.has(key))) revised=true;
                 if (value.isNull()) {
                     if (fields.has(key)) {
                         removed.putObject(key).put("seq",seq).set("was",fields.remove(key));
@@ -397,6 +458,8 @@ final class TripMemory {
         trip.remove("focus");
         var batch = trip.putObject("last").put("seq",seq).put("datasetVersion",result.path("datasetVersion").asText());
         if (result.has("query")) batch.set("query",result.get("query"));
+        if (result.has("compareSeat")) batch.set("compareSeat",result.get("compareSeat"));
+        if (result.has("highlight")) batch.set("highlight",result.get("highlight"));
         var order = batch.putArray("options");
         for (var candidate:result.path("candidates")) {
             var option = order.addObject().put("id",candidate.path("id").asText());
@@ -410,7 +473,7 @@ final class TripMemory {
         result.put("batch",seq);
     }
 
-    JsonNode options(JsonNode ref) {
+    JsonNode historyBatch(JsonNode ref) {
         require(ref.isObject() && ref.size()==2);
         positive(ref.path("number"));
         for (String key:List.of("last","previous")) {
@@ -418,11 +481,12 @@ final class TripMemory {
             if (!batch.isObject() || !ref.path("batch").isIntegralNumber() || !ref.get("batch").canConvertToLong()
                     || ref.get("batch").longValue()!=batch.path("seq").longValue()) continue;
             if (batch.path("superseded").asBoolean()) throw new AgentRejection("receipt.superseded");
-            return batch.path("options");
+            return batch;
         }
         throw new AgentRejection("receipt.historyBatch");
     }
 
+    JsonNode options(JsonNode ref) { return historyBatch(ref).path("options"); }
     int optionCount(JsonNode ref) { return options(ref).size(); }
 
     JsonNode focus(JsonNode ref) {
@@ -430,6 +494,12 @@ final class TripMemory {
         if (!option.isObject()) throw new AgentRejection("receipt.historyNumber");
         ((ObjectNode)trip()).set("focus",ref);
         return option;
+    }
+
+    static String departurePeriod(JsonNode train) {
+        if (!train.hasNonNull("departureAt")) return "未知";
+        int hour=OffsetDateTime.parse(train.get("departureAt").asText()).atZoneSameInstant(ZONE).getHour();
+        return RailProse.period(hour);
     }
 
     ObjectNode input(ObjectMapper json, ChatHistory.Round round) {
@@ -440,7 +510,9 @@ final class TripMemory {
         if (!active.isMissingNode()) {
             input.set("current",state.get("current"));
             var summary=(ObjectNode)active.deepCopy();
-            var conditions=summary.remove("conditions");
+            var conditions=(ObjectNode)summary.remove("conditions");
+            // The prior question is already in the dialogue; it is not a travel constraint.
+            conditions.remove("pending");
             var day=conditions.path("travelDate");
             if (day.isTextual() && LocalDate.parse(day.asText()).isBefore(date)) summary.put("pastDate",true);
             for (String key:List.of("last","previous")) {
@@ -451,6 +523,7 @@ final class TripMemory {
                     var reference=summary.putObject("focusedPlan");
                     reference.set("query",batch.path("query"));
                     reference.set("segments",batch.path("options").path(focus.path("number").asInt()-1).path("segments"));
+                    reference.put("departurePeriod",departurePeriod(reference.path("segments").path(0)));
                 }
                 if (batch.path("superseded").asBoolean()) {
                     summary.remove(key);
@@ -461,11 +534,18 @@ final class TripMemory {
                 for (var option:options) {
                     var node=(ObjectNode)option;
                     node.put("number",++position);
-                    node.set("trains",json.valueToTree(node.findValuesAsText("trainCode")));
-                    node.remove(List.of("fares","segments"));
+                    node.putObject("focus").put("batch",batch.path("seq").asLong()).put("number",position);
+                    AgentResult.projectOption(node,node.path("segments"));
                 }
+                AgentResult.projectComparison((ObjectNode)batch,options);
             }
             summary.remove("revoked");
+            if (summary.at("/last/query") instanceof ObjectNode query) {
+                var request=query.deepCopy();
+                if (summary.at("/last/compareSeat").isTextual()) request.set("compareSeat",summary.at("/last/compareSeat"));
+                summary.set("recheckArgs",request);
+            }
+            summary.withObject("/source").remove("pending");
             summary.set("conditions",conditions);
             input.set("task",summary);
         }
@@ -480,13 +560,25 @@ final class TripMemory {
         for (var m:round.recent()) {
             if (history.size()==4) break;
             boolean success=m.outcome().equals("result");
+            if (!success && !history.isEmpty() && !history.path(0).has("uncommitted")) break;
             if (!success && !Set.of("invalid_response","tool_arguments","tool_failure","call_budget","token_budget",
                     "model_timeout","time_budget","model_unavailable","model_busy").contains(m.outcome())) break;
             if ((remaining-=m.message().length()+(success ? m.reply().length() : 0))<0) break;
             var row=history.insertObject(0).put("seq",m.seq()).put("message",m.message());
             if (success) {
-                row.put("reply",m.reply());
-                break; // Older successful deltas and corrections already live in the authoritative task.
+                // Old card contents in prose are neither fresh evidence nor an example for the wire protocol.
+                String prose=m.reply().replaceAll("[^。！？\\n]*[0-9¥][^。！？\\n]*[。！？]?","").strip();
+                // Keep landmarks and questions as context, not a full-length answer for the next turn to copy.
+                if (prose.length()>90) {
+                    var excerpts=row.putArray("replyExcerpts");
+                    for (String part:prose.split("[。；！：\\n]+")) {
+                        if (part.isBlank()) continue;
+                        if (excerpts.size()==10) break;
+                        var clauses=part.split("[，,]",-1);
+                        excerpts.add(clauses.length>2 ? clauses[0]+"…"+clauses[clauses.length-1] : part);
+                    }
+                } else row.put("reply",prose);
+                continue;
             }
             row.put("uncommitted",true).put("today",Instant.ofEpochMilli(m.sentAt()).atZone(ZONE).toLocalDate().toString());
         }

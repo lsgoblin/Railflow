@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -58,8 +59,41 @@ final class AgentTurn {
 
     synchronized int remaining() { return 6 - dispatched; }
 
+    private String explanation;
+    private boolean explanationSent;
+    synchronized boolean canExplain() {
+        return explanation==null && remaining()>0 && inputBytes<=131072-16384 && deadline-System.nanoTime()>Duration.ofSeconds(5).toNanos();
+    }
+    synchronized void explain(String verified) {
+        check();
+        if (!canExplain()) throw new AgentRejection("model.explanationBudget");
+        explanation=verified;
+    }
+    synchronized String explanation() { return explanation; }
+
     synchronized boolean hasDateSource() { return context!=null && TripMemory.hasDateSource(context); }
-    synchronized boolean hasFocus() { return context!=null && context.at("/task/focusedPlan").isObject(); }
+    synchronized String referenceGuide() {
+        if (context==null || !context.at("/task/last/options").isArray())
+            return "当前没有可用的历史方案，不填 focus 或 missing。";
+        var task=context.path("task");
+        var last=task.path("last");
+        var focus=task.path("focus");
+        int current=focus.has("number") && focus.path("batch").asLong()==last.path("seq").asLong()
+                ? focus.path("number").asInt() : last.path("highlight").asInt();
+        var others=new ArrayList<Integer>();
+        for (var item:last.path("options")) if (item.path("number").asInt()!=current) others.add(item.path("number").asInt());
+        String reference=current>0 ? "最近一批讨论的是第"+current+"项。若要其他选择，只从其余序号 "+others+" 中选一个，不能重复原项；若没有备选就直接解释。" : "";
+        if (task.has("focusedPlan")) reference+="所指方案的真实出发时段为"+task.at("/focusedPlan/departurePeriod").asText()
+                +"。若旅客所说的时段与此一致，或只说相对意愿，仍然是讨论原方案，必须返回 {\"focus\":"+focus+",\"changes\":{\"timePreference\":\"逐字时间片段\"}}，不查车、不返回 reply。";
+        return reference+"解释或按偏好筛选既有方案，必须复制所选 options 元素中的 focus，不要直接写价格。"
+                +"核对所指时刻。已符合的时段或无明确界限的意愿，沿用 focus，逐字摘入 changes.timePreference，不填写 earliest 或 latest。"
+                +"改变线路不填 focus。终点转为中间站时在 changes 内更新 via、destination、pending；缺终点时必须同时输出一条 reply 补问，不能只交 changes，不查目录。";
+    }
+    synchronized boolean hasResults() { return !batches.isEmpty(); }
+    synchronized boolean hasOpenRoute() {
+        return context!=null && context.at("/task/conditions/via").isArray()
+                && !context.at("/task/conditions/destination").isTextual();
+    }
 
     synchronized boolean dateSupported(JsonNode day, JsonNode quote) {
         return TripMemory.dateSupported(context, day, quote);
@@ -102,13 +136,14 @@ final class AgentTurn {
     }
 
     synchronized void beginModel(int bytes, Runnable cancel) {
-        if (cancelModel.get() != null) throw new ApiException(ErrorCode.AI_BUSY);
+        if (cancelModel.get() != null || explanationSent) throw new ApiException(ErrorCode.AI_BUSY);
         // UTF-8 bytes conservatively bound byte-pair input tokens, including repeated history.
         if (bytes > 131072 - inputBytes) {
             stop("token_budget");
             throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
         }
         dispatch();
+        if (explanation!=null) explanationSent=true;
         models++;
         inputBytes += bytes;
         cancelModel.set(cancel);
@@ -126,7 +161,7 @@ final class AgentTurn {
 
     synchronized void beginTool(String name, String id, JsonNode args) {
         check();
-        if (!TOOLS.contains(name) || !id.matches("[a-zA-Z0-9_.:|-]{1,160}") || calls.contains(id))
+        if (explanation!=null || !TOOLS.contains(name) || !id.matches("[a-zA-Z0-9_.:|-]{1,160}") || calls.contains(id))
             throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
         // HTTP and RPC use independent transports; the loopback call may win the race.
         long until = System.nanoTime() + Duration.ofSeconds(1).toNanos();

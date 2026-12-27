@@ -784,7 +784,7 @@ function renderAiTurn(state, retry) {
     processing: state?.message ?? (state?.phase === "attraction" ? "正在核对停留景点…"
       : state?.phase === "rail" ? "正在匹配铁路行程…" : "AI 正在理解行程…"),
     needs_input: "待补充行程条件。",
-    completed: "本轮已完成。",
+    completed: "",
     failed: state?.message,
     cancelled: state?.reason === "route_changed" ? "行程已手动修改，已结束本轮。" : "已取消本轮。",
   };
@@ -792,6 +792,7 @@ function renderAiTurn(state, retry) {
   aiStatus.dataset.reason = state?.reason ?? "";
   aiStatus.dataset.calls = state?.calls ?? 0;
   aiStatus.dataset.routeVersion = routeVersion;
+  delete aiStatus.dataset.persistedFailure;
   aiStatus.textContent = labels[state?.status] ?? "";
   const canRecover = retry && (state?.status === "failed" || state?.status === "cancelled");
   aiRecovery.replaceChildren();
@@ -842,7 +843,7 @@ function restoreMessages(page, before, earlier) {
   }
   for (const row of page.messages) {
     const user = addAiMessage("user", row.message);
-    const reply = addAiMessage("assistant", row.reply);
+    const reply = addAiMessage(row.result?.notice || (row.outcome && row.outcome !== "result") ? "system" : "assistant", row.reply);
     if (row.result?.candidates?.length) {
       const cards = agentCandidates(row.result, liveNow, refreshTickets);
       if (cards) reply.append(cards);
@@ -891,6 +892,12 @@ async function runAgent(message) {
       aiStatus.textContent = state.message;
     }
   }
+  // The status line is about to be reused. Keep the server's terminal notice beside its question,
+  // just as restoring this chat would; don't turn a client disconnect into a stored reply.
+  if (aiStatus.dataset.persistedFailure === "true") {
+    addAiMessage("system", aiStatus.textContent);
+    lastUnanswered = undefined;
+  }
   if (lastUnanswered !== message) addAiMessage("user", message);
   lastUnanswered = message;
   renderAiTurn(state);
@@ -908,7 +915,9 @@ async function runAgent(message) {
         void accountUi.refresh();
         return renderAiTurn({ status: "failed", message: "对话已失效，请重新输入出行条件。" });
       }
-      return finish("failed", result.error?.code, result.error?.message || "旅行智能体暂不可用，请重试或手动查车。");
+      finish("failed", result.error?.code, result.error?.message || "旅行智能体暂不可用，请重试或手动查车。");
+      if (result.conversationId) aiStatus.dataset.persistedFailure = "true";
+      return;
     }
     if (result.datasetVersion && context && result.datasetVersion !== context.dataset.version) {
       return finish("failed", "dataset_changed", "铁路目录已更新，请刷新页面后重查。");
@@ -919,6 +928,7 @@ async function runAgent(message) {
     lastUnanswered = undefined;
     draft ??= addAiMessage("assistant", "");
     draft.firstElementChild.textContent = result.reply;
+    if (result.notice) draft.dataset.role = "system";
     if (cards) draft.append(cards);
     if (aiInput.value === input) aiInput.value = "";
     finish("completed");

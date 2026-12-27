@@ -135,9 +135,12 @@ try {
   stream({ type: "text", text: "<img>还需补充" });
   await until(() => log.textContent.includes("<img>还需补充"), "分片文本");
   check(!log.querySelector("img") && $("#ai-send").disabled, "文本转义与单飞");
-  stream({ type: "result", reply: "你打算哪天出发？", candidates: [] }, true);
+  const natural = "想逛老街，可以留个下午。\n回到这趟行程，你打算哪天出发？";
+  stream({ type: "result", reply: natural, candidates: [] }, true);
   await wait("completed");
   check(!input.value && !log.textContent.includes("<img>") && log.textContent.includes("哪天"), "终稿替换");
+  check(log.lastElementChild.querySelector(".ai-bubble").textContent === natural && !status.textContent,
+    "多句换行原样呈现且不追加正常完成话术");
   const second = await ask("12月28日");
   check(second.conversationId === chat && second.baseVersion === 3 && second.requestId !== first.requestId, "续轮关联");
   const tool = { type: "tool", name: "search_trains", callId: "x" };
@@ -198,6 +201,8 @@ try {
   await wait("failed");
   check(status.textContent === "本轮超时" && input.value === "超时请求", "失败保留输入");
   await ask("断流");
+  check(log.lastElementChild.previousElementSibling?.dataset.role === "system" &&
+    log.lastElementChild.previousElementSibling.querySelector(".ai-bubble")?.textContent === "本轮超时", "继续发言时保留上轮已确认的系统失败");
   stream({ type: "text", text: "不完整" }, true);
   await wait("failed");
   check(!log.textContent.includes("不完整"), "无终态断流");

@@ -219,10 +219,17 @@ class AgentController {
                 turn.emit("progress", json.createObjectNode().put("message", "正在核对出行条件…"));
                 stage = "pi.rpc";
                 String raw = rpc.prompt(json.writeValueAsString(input), turn::event);
-                running.remove(turn.token);
                 turn.check();
-                stage = "model.json";
-                var answer = json.readTree(raw);
+                stage = raw.stripLeading().startsWith("{") ? (raw.stripTrailing().endsWith("}") ? "model.json" : "model.incomplete") : "model.envelope";
+                JsonNode answer;
+                try { answer=json.readTree(raw); }
+                catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                    String problem=invalid.getOriginalMessage();
+                    if (problem.startsWith("Duplicate field")) stage="model.duplicate";
+                    else if (problem.startsWith("Illegal unquoted")) stage="model.newline";
+                    else if (problem.startsWith("Unexpected character")) stage="model.delimiter";
+                    throw invalid;
+                }
                 if (!(answer instanceof ObjectNode payload)) throw invalid();
                 for (String optional:List.of("trip","changes","focus","missing","compareSeat","receipt","candidateIds","dateQuote"))
                     if (payload.path(optional).isNull()) payload.remove(optional);
@@ -236,18 +243,31 @@ class AgentController {
                 stage = "business.query";
                 if (batch!=null) railway.verifyConditions(memory.current(),batch.path("query"),batch.path("datasetVersion").asText());
                 stage = "model.result";
-                var result = AgentResult.resolve(json,payload,batch,memory);
+                var selection = AgentResult.select(json,payload,batch,memory);
+                ObjectNode prose=payload;
+                if (selection.highlight()>0 && turn.canExplain()) {
+                    stage="model.explanation";
+                    var brief=RailProse.brief(selection,memory.current(),message);
+                    RailProse.contrast(brief,selection,input.path("task"));
+                    turn.explain(brief.toString());
+                    turn.emit("progress",json.createObjectNode().put("message","正在结合出行偏好说明取舍…"));
+                    prose=RailProse.advice(json.readTree(rpc.prompt(turn.explanation(),turn::event)));
+                }
+                running.remove(turn.token);
+                turn.check();
+                var result=selection.finish(prose,memory.current());
                 stage = "receipt.projection";
                 if (result.has("datasetVersion")) {
                     railway.verifyVersion(result.path("datasetVersion").asText());
                     AgentInventory.expose(result,java.time.OffsetDateTime.now(TripMemory.ZONE));
                     if (!result.path("candidates").isEmpty()) result.put("batch",round.user().seq());
                 }
+                var omitted=result.remove("omittedClaim");
                 stage = "state.commit";
                 memory.remember(result);
                 var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),memory.state.toString());
                 saved = true;
-                stage = "delivered";
+                stage = omitted==null ? "delivered" : "delivered."+omitted.asText();
                 result.set("task",memory.current());
                 result.set("item",json.valueToTree(item));
                 turn.emit("text", json.createObjectNode().put("text", result.get("reply").textValue()));
@@ -324,10 +344,11 @@ class AgentController {
             int limit = 4;
             var selection=json.createObjectNode();
             if (name.equals("search_trains")) {
-                for (String key:List.of("pricePreference","compareSeat")) {
+                for (String key:List.of("pricePreference","compareSeat","constraints")) {
                     var value=args.remove(key);
                     if (value==null) continue;
-                    if (!value.isTextual() || value.asText().isBlank() || value.asText().length()>(key.equals("compareSeat")?16:100)) throw invalid();
+                    int max=switch (key) { case "compareSeat" -> 16; case "constraints" -> 160; default -> 100; };
+                    if (!value.isTextual() || value.asText().isBlank() || value.asText().length()>max) throw invalid();
                     selection.set(key,value);
                 }
                 var quote = args.remove("dateQuote");

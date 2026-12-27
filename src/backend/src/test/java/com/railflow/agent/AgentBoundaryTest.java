@@ -120,6 +120,7 @@ class AgentBoundaryTest {
                 """);
         var out = AgentResult.resolve(json,json.createObjectNode().put("reply","建议稍后再试。"),failure,memory);
         assertTrue(out.path("reply").asText().contains("额度"));
+        assertThrows(AgentRejection.class,()->AgentResult.resolve(json,json.createObjectNode().put("highlight","invented"),failure,memory));
         assertEquals(1,out.path("candidates").size());
         var turn = turn(OutputStream.nullOutputStream());
         turn.receipt("search_city",json.createObjectNode().put("datasetVersion","a"));
@@ -130,6 +131,8 @@ class AgentBoundaryTest {
     @Test void proseCannotInventFaresOrReceiptAndComparisonsUseOnlyCompleteFares() throws Exception {
         var memory = new TripMemory(json,"{}",1);
         memory.apply(json.createObjectNode());
+        for (String split:java.util.List.of("这班还有\n票。","全网最\n低。","已经预\n订。","余票充\n足。"))
+            assertThrows(AgentRejection.class,()->AgentResult.resolve(json,json.createObjectNode().put("reply",split),null,memory),split);
         for (String claim:java.util.List.of("G5204 全程 19 元","有票","全网最低","已保存","剩余三张","Ｇ１２３",
                 "这班车票很充足，要选它吗？","这趟车比其他方案便宜，要选它吗？","要选票量充足的这班车吗？","要选比其他方案便宜的这班车吗？",
                 "要选余票很多的这班车吗？","要选更舒适的该趟列车吗？","车票都卖完了要换日期吗？",
@@ -140,7 +143,7 @@ class AgentBoundaryTest {
         var question=AgentResult.resolve(json,json.createObjectNode().put("reply","请问有几张票？"),null,memory);
         assertTrue(question.path("reply").asText().endsWith("？"));
         assertTrue(AgentResult.resolve(json,json.createObjectNode().put("reply","请问，福州之后想去哪？"),null,memory).has("reply"));
-        var answer=json.createObjectNode().put("reply","同席别比较更适合控制开销。").put("compareSeat","二等座");
+        var answer=json.createObjectNode().put("reply","还要考虑到站后的开销。").put("compareSeat","二等座").put("highlight","a");
         answer.putArray("candidateIds").add("c").add("a").add("b");
         var batch=json.readTree("""
           {"status":"MATCHED","candidates":[
@@ -150,7 +153,25 @@ class AgentBoundaryTest {
           """);
         var result=AgentResult.resolve(json,answer,batch,memory);
         assertEquals("c",result.at("/candidates/0/id").asText());
-        assertTrue(result.get("reply").asText().contains("方案 2") && result.get("reply").asText().contains("10.00"));
+        assertEquals("方案2：二等座公布价 ¥10.00（本次3项中有2项全程报价完整，最低）\n还要考虑到站后的开销。",result.get("reply").asText());
+        var brief=RailProse.brief(AgentResult.select(json,answer,batch,memory),memory.current(),"怎么选？");
+        assertEquals(3,brief.path("已展示的比较范围").path("本批项数").asInt());
+        assertEquals(2,brief.path("已展示的比较范围").path("完整报价项数").asInt());
+        var changed=((com.fasterxml.jackson.databind.node.ObjectNode)batch.deepCopy()).put("compareSeat","一等座");
+        assertThrows(AgentRejection.class,()->AgentResult.select(json,answer,changed,memory));
+        var one=answer.deepCopy().put("reply","我会优先看这项。");
+        one.putArray("candidateIds").add("a");
+        var limited=(com.fasterxml.jackson.databind.node.ObjectNode)batch.deepCopy();
+        limited.put("limit",1);
+        for (String bad:java.util.List.of("b","invented","H1"))
+            assertThrows(AgentRejection.class,()->AgentResult.resolve(json,one.deepCopy().put("highlight",bad),limited,memory));
+        assertTrue(AgentResult.resolve(json,one,limited,memory).path("reply").asText().contains("2项全程报价完整，最低"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)limited.at("/candidates/2/fares/0")).put("total","10.00");
+        assertTrue(AgentResult.resolve(json,one,limited,memory).path("reply").asText().contains("并列最低"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)limited.at("/candidates/2/fares/0")).put("missingPrices",1);
+        assertTrue(AgentResult.resolve(json,one,limited,memory).path("reply").asText().contains("无法比价"));
+        for (String bad:java.util.List.of("【B】","【H1】","【1.票态】","【A】只要九元。","【A】全网最低。","【A】最便宜。"))
+            assertThrows(AgentRejection.class,()->AgentResult.resolve(json,one.put("reply",bad),limited,memory));
         var withComparison=(com.fasterxml.jackson.databind.node.ObjectNode)batch.deepCopy();
         withComparison.set("compareSeat",answer.remove("compareSeat"));
         assertEquals(result,AgentResult.resolve(json,answer,withComparison,memory));
@@ -161,9 +182,11 @@ class AgentBoundaryTest {
         answer.remove("receipt");
         memory.apply(json.readTree("{\"changes\":{\"budget\":\"9.00\",\"destination\":\"广元市\",\"toStation\":\"广元站\",\"constraints\":\"仅直达\"}}"));
         assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
-        answer.remove(java.util.List.of("compareSeat","candidateIds"));
+        answer.remove(java.util.List.of("compareSeat","candidateIds","highlight"));
+        answer.put("reply","暂时无法核实预算内的全程报价。");
         var noMatch=AgentResult.resolve(json,answer,batch,memory);
         assertTrue(noMatch.path("candidates").isEmpty());
+        assertEquals("BUDGET",noMatch.path("reason").asText());
         assertTrue(noMatch.path("reply").asText().contains("预算内"));
         assertEquals("9.00",memory.current().path("budget").asText());
         memory.apply(json.readTree("{\"changes\":{\"budget\":\"10.00\"}}"));
@@ -172,6 +195,70 @@ class AgentBoundaryTest {
         assertEquals(1,AgentResult.resolve(json,answer,batch,memory).path("candidates").size());
         answer.putArray("candidateIds").add("b");
         assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
+    }
+
+    @Test void alternativesExcludeTheLatestFocusNotNecessarilyTheInitialHighlight() throws Exception {
+        var turn=turn(OutputStream.nullOutputStream());
+        var input=json.readTree("""
+            {"task":{"last":{"seq":4,"highlight":2,"options":[{"number":1},{"number":2},{"number":3}]},"focus":{"batch":4,"number":3}}}
+            """);
+        turn.context(input);
+        assertTrue(turn.referenceGuide().contains("[1, 2]"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)input.at("/task")).remove("focus");
+        assertTrue(turn.referenceGuide().contains("[1, 3]"));
+    }
+
+    @Test void explanationIsSingleUseAndCannotCallToolsOrChangeDecisions() {
+        var turn=turn(OutputStream.nullOutputStream());
+        turn.explain("{}");
+        assertThrows(ApiException.class,()->turn.beginTool("search_trains","call",json.createObjectNode()));
+        Runnable cancel=()->{};
+        turn.beginModel(100,cancel);
+        turn.endModel(cancel);
+        assertThrows(ApiException.class,()->turn.beginModel(100,cancel));
+        assertEquals(5,turn.remaining());
+        assertThrows(AgentRejection.class,()->RailProse.advice(json.createObjectNode().put("reply","好").put("receipt","R1")));
+        assertThrows(AgentRejection.class,()->RailProse.advice(json.createObjectNode().put("reply","好").putObject("changes").put("origin","甲")));
+        var prose=json.createObjectNode();
+        var parts=prose.putArray("reply").add("行李多，要早些出门。").add("到站后打算怎么走？");
+        assertEquals("行李多，要早些出门。\n到站后打算怎么走？",RailProse.advice(prose).path("reply").asText());
+        parts.add("再来一句。");
+        assertThrows(AgentRejection.class,()->RailProse.advice(prose));
+        parts.removeAll().add("行李多。").addObject().put("focus",3);
+        assertThrows(AgentRejection.class,()->RailProse.advice(prose));
+    }
+
+    @Test void projectionsSeparateInterchangeFromFirstStationAndIncompletePrice() throws Exception {
+        var batch=json.readTree("""
+            {"receipt":"R1","compareSeat":"二等座","candidates":[
+             {"id":"one","plan":{"trains":[{"from":"甲","to":"乙南","departureAt":"2026-12-30T00:18:00Z","seats":[{"count":5}]},{"from":"乙","to":"丙"}]},
+              "fares":[{"seatType":"二等座","total":"11.00","missingPrices":0}]},
+             {"id":"two","plan":{"trains":[{"from":"甲北","to":"乙"},{"from":"乙","to":"丙"}]},
+              "fares":[{"seatType":"二等座","total":"10.00","missingPrices":0}]},
+             {"id":"three","plan":{"trains":[]},"fares":[{"seatType":"二等座","knownSubtotal":"2.00","missingPrices":1}]}]}
+            """);
+        var options=AgentResult.summary(batch).get("candidates");
+        assertEquals(1,options.at("/0/stationChanges").intValue());
+        assertEquals(0,options.at("/1/stationChanges").intValue());
+        assertEquals("上午",options.at("/0/departurePeriod").textValue());
+        assertEquals(2,options.at("/0/priceRank").intValue());
+        assertEquals(1,options.at("/1/priceRank").intValue());
+        assertTrue(options.at("/2/priceRank").isNull());
+        assertFalse(options.toString().contains("seats"));
+        assertEquals("one",batch.at("/candidates/0/id").textValue());
+    }
+
+    @Test void noonIsNotLateAndPriceAdvantagesNeedAComparableQuote() throws Exception {
+        var options=json.readTree("""
+                [{"plan":{"trains":[{"from":"甲","to":"乙","departureAt":"2026-12-30T06:00:00+08:00","arrivalAt":"2026-12-30T12:31:00+08:00"}]},
+                 "fares":[{"seatType":"二等座","total":"20.00","missingPrices":0}]}]
+                """);
+        var choice=new AgentResult.Choice(json.createObjectNode(),options,options,"二等座",1);
+        var conditions=json.createObjectNode();
+        for (String bad:java.util.List.of("抵达时段偏晚。","票面成本有优势。","出发早但深夜才到。"))
+            assertThrows(AgentRejection.class,()->choice.finish(json.createObjectNode().put("reply",bad),conditions),bad);
+        assertEquals("中午",RailProse.brief(choice,conditions,"").at("/所谈方案/0/抵达时段").asText());
+        assertTrue(choice.finish(json.createObjectNode().put("reply","中午抵达，可以先考虑午饭。"),conditions).path("reply").asText().contains("中午抵达"));
     }
 
     @Test void independentQueriesCanUseVerifiedDirectoryWithoutForcedStationCall() throws Exception {
@@ -197,6 +284,9 @@ class AgentBoundaryTest {
         turn.register(batch,json.createObjectNode(),1);
         var view=AgentResult.summary(batch);
         assertEquals("R1-2",view.at("/candidates/1/id").asText());
+        assertEquals("R1",view.at("/selection/receipt").textValue());
+        assertEquals(view.path("candidateIds"),view.at("/selection/candidateIds"));
+        assertFalse(view.path("selection").has("highlight"));
         assertFalse(view.toString().contains("def"));
         var answer=json.createObjectNode().put("reply","请核对行程。").put("receipt","R1");
         var ids=answer.putArray("candidateIds").add("R1-2").add("R1-1");
@@ -229,7 +319,8 @@ class AgentBoundaryTest {
             JsonNode result=json.valueToTree(controller.tool("search_trains",callback,new MockHttpServletResponse()));
             assertEquals(dated ? "DESTINATION_REQUIRED" : "DATE_REQUIRED",result.path("outcome").asText());
             assertFalse(result.path("data").has("receipt"));
-            return dated ? "{\"changes\":{\"pending\":\"destination\"}}" : "{\"changes\":{\"pending\":\"travelDate\"}}";
+            return dated ? "{\"changes\":{\"pending\":\"destination\"},\"reply\":\"在杭州住完之后往哪走？\"}"
+                    : "{\"changes\":{\"pending\":\"travelDate\"},\"reply\":\"想哪天从厦门出发？\"}";
         });
         var response=new MockHttpServletResponse();
         controller.turn(request(body.replace("厦门到杭州",(dated ? "2026年12月29日" : "")+"厦门出发，杭州停两天")),response);
@@ -272,6 +363,38 @@ class AgentBoundaryTest {
         callback.addHeader("Authorization","Bearer "+key.get());
         assertThrows(ApiException.class,()->controller.tool("search_city",callback,new MockHttpServletResponse()));
         verifyNoInteractions(rail);
+    }
+
+    @Test void piCannotSeeDoneUntilTheUpstreamSlotHasBeenReleased() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        byte[] done="data: [DONE]\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        server.createContext("/",exchange->{
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().add("Content-Type","text/event-stream");
+                exchange.sendResponseHeaders(200,done.length);
+                exchange.getResponseBody().write(done);
+            }
+        });
+        server.start();
+        try (var reserved=ModelSlots.acquire()) {
+            var turn=turn(OutputStream.nullOutputStream());
+            var model=new AgentModel(json,"fixture-key",URI.create("http://127.0.0.1:"+server.getAddress().getPort()));
+            var input=json.readTree("""
+                    {"model":"deepseek-flash","messages":[{"role":"system","content":"test"},{}],"tools":[
+                    {"type":"function","function":{"name":"search_city"}},
+                    {"type":"function","function":{"name":"search_station"}},
+                    {"type":"function","function":{"name":"search_trains"}}]}
+                    """);
+            var response=new MockHttpServletResponse(){
+                @Override public jakarta.servlet.ServletOutputStream getOutputStream() {
+                    try (var available=ModelSlots.acquire()) { return super.getOutputStream(); }
+                }
+            };
+            model.relay(turn,input,response);
+            assertArrayEquals(done,response.getContentAsByteArray());
+            assertEquals(5,turn.remaining());
+        } finally { server.stop(0); }
     }
 
     @org.junit.jupiter.params.ParameterizedTest

@@ -46,9 +46,11 @@ class AgentLoopTest {
                     """);
             case 2 -> Map.of("tool_calls", List.of(tool(0,"search_city",query),tool(1,"search_station",query)));
             case 3 -> Map.of("tool_calls", List.of(tool(0,"search_trains", """
-                    {"travelDate":"2026-12-28","dateQuote":"2026年12月28日","pricePreference":"省钱","compareSeat":"二等座","limit":1,"nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}]}
+                    {"travelDate":"2026-12-28","dateQuote":"2026年12月28日","pricePreference":"省钱","compareSeat":"二等座","constraints":"带老人","limit":1,"nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}]}
                     """)));
             case 4 -> Map.of("content", "{\"changes\":{\"travelDate\":\"2026-12-28\",\"pending\":null},\"reply\":\"可以先看看这些组合。\",\"receipt\":\"R1\",\"candidateIds\":[\"R1-1\"]}");
+            case 5 -> Map.of("content", "{\"focus\":{\"batch\":4,\"number\":1}}");
+            case 6 -> Map.of("content", "{\"reply\":\"行李多的话，先想好抵达后怎么去住处。\"}");
             default -> throw new AssertionError();
         };
         String finish = delta.containsKey("content") ? "stop" : "tool_calls";
@@ -60,7 +62,7 @@ class AgentLoopTest {
     private JsonNode turn(String message, String conversation) throws Exception {
         String origin = "http://127.0.0.1:"+port;
         var body = json.createObjectNode().put("requestId", UUID.randomUUID().toString()).put("message",message).put("routeVersion",1);
-        if (conversation != null) body.put("conversationId", conversation).put("baseVersion",3);
+        if (conversation != null) body.put("conversationId", conversation).put("baseVersion",sent.size()==1 ? 3 : 5);
         var request = HttpRequest.newBuilder(URI.create(origin+"/api/agent/turns"))
                 .header("Origin",origin).header("Content-Type","application/json").timeout(Duration.ofSeconds(40))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build();
@@ -73,7 +75,7 @@ class AgentLoopTest {
         assertEquals("text", safe.get("type").asText());
         assertEquals(last.get("reply"), safe.get("text"));
         assertFalse(result.body().contains("probe-only-key"));
-        if (conversation != null) assertEquals(6,frames.stream().filter(line -> line.contains("\"type\":\"tool\"")).count());
+        if (conversation != null) assertEquals(sent.size()==4 ? 6 : 0,frames.stream().filter(line -> line.contains("\"type\":\"tool\"")).count());
         return last;
     }
 
@@ -99,17 +101,21 @@ class AgentLoopTest {
                         "results",List.of(Map.of("matches",List.of(Map.of("cityId","A"),Map.of("cityId","B"),Map.of("cityId","C")))));
                 JsonNode args = inv.getArgument(1);
                 assertEquals(2, args.at("/nodes/1/stayDays").intValue());
-                assertFalse(args.has("dateQuote") || args.has("limit") || args.has("pricePreference") || args.has("compareSeat"));
+                assertFalse(args.has("dateQuote") || args.has("limit") || args.has("pricePreference") || args.has("compareSeat") || args.has("constraints"));
                 return Map.of("status","MATCHED","datasetVersion","fixture", "candidates",List.of(
-                        Map.of("id",id,"plan",Map.of("status","MATCHED","legs",List.of(),"trains",List.of(
-                                Map.of("tickets",Map.of("queriedAt",java.time.OffsetDateTime.now().toString())))))));
+                        Map.of("id",id,"fares",List.of(Map.of("seatType","二等座","total","78.00","missingPrices",0)),
+                                "plan",Map.of("status","MATCHED","legs",List.of(),"trains",List.of(
+                                Map.of("trainCode","D1","from","厦门","to","福州","tickets",Map.of("queriedAt",java.time.OffsetDateTime.now().toString())))))));
             });
             var first = turn("帮我规划一下从厦门到杭州的旅行，中途经过福州，停留两天，尽量便宜。", null);
             assertEquals("出发日期",first.at("/task/pending").asText());
             verifyNoInteractions(railway);
-            var second = turn("2026年12月28日，优先省钱",first.path("conversationId").asText());
+            var second = turn("2026年12月28日，带老人，优先省钱",first.path("conversationId").asText());
+            assertEquals("带老人",second.at("/task/constraints").asText());
             assertEquals("省钱",second.at("/task/pricePreference").asText());
             assertEquals(id, second.at("/candidates/0/id").textValue());
+            assertEquals(4,second.path("batch").asInt());
+            assertTrue(second.path("reply").asText().contains("无法比价"));
             assertEquals(4, sent.size());
             assertTrue(sent.get(1).contains("福州"));
             var last=json.readTree(sent.get(3));
@@ -128,6 +134,13 @@ class AgentLoopTest {
                 assertEquals(i==0 ? Set.of("search_city","search_station") : AgentTurn.TOOLS,names);
                 assertEquals(names.size(),offered.size());
             }
+            var third=turn("刚才那项呢？",first.path("conversationId").asText());
+            assertEquals(6,sent.size());
+            var advice=json.readTree(sent.get(5));
+            assertFalse(advice.has("tools"));
+            assertEquals(2,advice.path("messages").size());
+            assertFalse(advice.toString().contains("probe-only-key") || advice.toString().contains("R1-1") || advice.toString().contains(id));
+            assertTrue(third.path("reply").asText().endsWith("行李多的话，先想好抵达后怎么去住处。"));
         } finally { server.stop(0); }
     }
 
