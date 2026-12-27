@@ -27,10 +27,34 @@ const datasetVersion = "mock-directory";
 const chat = crypto.randomUUID(), posts = [], deletes = [], manual = [], unexpected = [];
 const json = (data, status = 200) => Response.json(data, { status });
 let member, stream, offline = false;
+let chats = [], revision = 1;
 function mock(path, init = {}) {
   const url = new URL(path, "https://mock.invalid");
   if (url.pathname === "/api/auth/session") return member ? json(member) : json({}, 401);
   if (url.pathname === "/api/auth/login") return json(member = { id: 42, account: "mock" });
+  if (url.pathname === "/api/agent/chats") {
+    if (init.method === "POST") {
+      const item = { id: crypto.randomUUID(), version: 1, updatedAt: Date.now() };
+      chats.unshift(item);
+      return json(item);
+    }
+    const q = url.searchParams.get("q") || "";
+    return json({ items: chats.filter(c => !q || c.title?.includes(q)) });
+  }
+  if (url.pathname.startsWith("/api/agent/chats/")) {
+    const item = chats.find(row => path.includes(row.id));
+    if (!item) return json({}, 404);
+    if (init.method === "PATCH") {
+      item.title = JSON.parse(init.body).title;
+      item.version++;
+      return json(item);
+    }
+    if (init.method === "DELETE") {
+      chats = chats.filter(c => c !== item);
+      return new Response(null, { status: 204 });
+    }
+    return json({ item, messages: [{ message: "历史问题", reply: "历史答复", seq: 2 }] });
+  }
   if (url.pathname === "/api/rail/context") return json({ serverTime: now, dateMode: "NATURAL_DATE",
     defaultMinimumTransferMinutes: 30, dataset: { version: datasetVersion } });
   if (url.pathname === "/api/replay/cities") return json({ items: cities });
@@ -52,7 +76,8 @@ function mock(path, init = {}) {
     if (offline) return json({ error: { code: "AI_NOT_CONFIGURED", message: "规划师不可用" } }, 503);
     const data = new ReadableStream({ start(controller) { stream = (event, close = false) => {
       const bytes = new TextEncoder().encode(JSON.stringify({ requestId: body.requestId, routeVersion: body.routeVersion,
-        conversationId: chat, ...event }) + "\r\n");
+        conversationId: chat, item: ["started", "result"].includes(event.type)
+          ? { id: chat, version: ++revision, title: "厦门经福州去杭州" } : undefined, ...event }) + "\r\n");
       const split = bytes.findIndex(x => x > 127) + 1;
       controller.enqueue(bytes.slice(0, split));
       controller.enqueue(bytes.slice(split));
@@ -81,7 +106,9 @@ try {
   const edit = (el, value) => { el.value = value; el.dispatchEvent(new Event("input")); };
   async function ask(text) {
     const n = posts.length;
+    await until(() => !input.disabled, "身份就绪");
     edit(input, text);
+    await until(() => !$("#ai-send").disabled, "恢复完成");
     $("#ai-send").click();
     await until(() => posts.length > n, "发送失败：" + status.textContent);
     return posts.at(-1).body;
@@ -100,7 +127,7 @@ try {
   await wait("completed");
   check(!input.value && !log.textContent.includes("<img>") && log.textContent.includes("哪天"), "终稿替换");
   const second = await ask("12月28日");
-  check(second.conversationId === chat && second.requestId !== first.requestId, "续轮关联");
+  check(second.conversationId === chat && second.baseVersion === 3 && second.requestId !== first.requestId, "续轮关联");
   const tool = { type: "tool", name: "search_trains", callId: "x" };
   stream({ ...tool, phase: "start" });
   await until(() => status.textContent.includes("查询车次与票价"), "工具开始");
@@ -177,6 +204,29 @@ try {
   stream({ ...result, reply: "跨标签迟到" }, true);
   await tick();
   check(!log.textContent && deletes.includes(memberTurn.requestId), "跨标签迟到");
+  chats = [{id:chat,title:"出差",version:5,updatedAt:Date.now()}];
+  $("#chat-new").click();
+  await until(() => chats.length === 2 && !$("#chat-history").disabled, "新建会话");
+  $("#chat-history").click();
+  await until(() => document.querySelectorAll(".chat-line").length === 2, "列举历史");
+  edit($("#chat-search"), "出差");
+  await until(() => document.querySelectorAll(".chat-line").length === 1, "搜索");
+  window.prompt = () => "上海出差";
+  $(".chat-line button:nth-child(2)").click();
+  await until(() => $("#chat-list").textContent.includes("上海出差"), "改名");
+  $(".chat-line button").click();
+  await until(() => log.textContent.includes("历史答复"), "恢复消息");
+  check($("#chat-title").textContent === "上海出差" && !$("#chat-drawer").open, "标题和切换");
+  $("#chat-history").click();
+  await until(() => $(".chat-line [aria-current]"), "选中历史");
+  window.confirm = () => false;
+  $(".chat-line [aria-current]").parentElement.lastChild.click();
+  check(chats.length === 2, "撤销删除");
+  window.confirm = () => true;
+  $(".chat-line [aria-current]").parentElement.lastChild.click();
+  await until(() => !log.textContent && chats.length === 1, "删除清屏");
+  $("#chat-close").click();
+  await until(() => document.activeElement === $("#chat-history"), "抽屉焦点");
   offline = true;
   await ask("服务关闭");
   await wait("failed");

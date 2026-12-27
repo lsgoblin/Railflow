@@ -75,7 +75,7 @@
         </div>
         <div class="panel-tabs" role="tablist" aria-label="行程工作面板">
           <button class="panel-tab" type="button" id="route-tab" role="tab" aria-controls="route-panel" aria-selected="true">路线</button>
-          <button class="panel-tab" type="button" id="ai-tab" role="tab" aria-controls="ai-panel" aria-selected="false" tabindex="-1">AI 助手</button>
+          <button class="panel-tab" type="button" id="ai-tab" role="tab" aria-controls="ai-panel" aria-selected="false" tabindex="-1">旅行智能体</button>
         </div>
       </div>
 
@@ -139,8 +139,20 @@
         <p id="calendar-note" class="field-hint" role="status"></p>
         </div>
         <section id="ai-panel" class="ai-panel" role="tabpanel" aria-labelledby="ai-tab" hidden>
+          <div class="chat-bar">
+            <button id="chat-history" type="button" aria-haspopup="dialog">历史会话</button>
+            <strong id="chat-title">新会话</strong>
+            <button id="chat-new" type="button">新建</button>
+          </div>
+          <dialog id="chat-drawer" aria-labelledby="chat-heading">
+            <div class="chat-bar"><h2 id="chat-heading">历史会话</h2><button id="chat-close" type="button">关闭</button></div>
+            <input id="chat-search" type="search" aria-label="搜索标题或消息" placeholder="搜索标题或消息" maxlength="100" autofocus>
+            <p id="chat-notice" role="status"></p>
+            <div id="chat-list"></div>
+          </dialog>
+          <p id="chat-alert" role="status"></p>
           <details id="ai-summary" hidden><summary>已知行程条件</summary><p></p></details>
-          <div id="ai-log" class="ai-log" role="log" aria-label="AI 助手对话" aria-relevant="additions text"></div>
+          <div id="ai-log" class="ai-log" role="log" aria-label="旅行智能体对话" aria-relevant="additions text"></div>
           <form id="ai-form" class="ai-input-area">
             <div id="prompts"><button type="button">从厦门到杭州</button><button type="button">中途在福州停两天</button></div>
             <p id="ai-status" class="field-hint" role="status"></p>

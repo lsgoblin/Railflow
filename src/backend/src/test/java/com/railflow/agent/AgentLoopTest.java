@@ -58,7 +58,7 @@ class AgentLoopTest {
     private JsonNode turn(String message, String conversation) throws Exception {
         String origin = "http://127.0.0.1:"+port;
         var body = json.createObjectNode().put("requestId", UUID.randomUUID().toString()).put("message",message).put("routeVersion",1);
-        if (conversation != null) body.put("conversationId", conversation);
+        if (conversation != null) body.put("conversationId", conversation).put("baseVersion",3);
         var request = HttpRequest.newBuilder(URI.create(origin+"/api/agent/turns"))
                 .header("Origin",origin).header("Content-Type","application/json").timeout(Duration.ofSeconds(40))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build();

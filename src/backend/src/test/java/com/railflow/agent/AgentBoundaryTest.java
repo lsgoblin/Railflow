@@ -25,7 +25,7 @@ class AgentBoundaryTest {
     private final MockHttpSession session = new MockHttpSession();
     private final PiProcessManager manager = mock(PiProcessManager.class);
     private final AgentRailService rail = mock(AgentRailService.class);
-    private final AgentController controller = new AgentController(json, new AgentModel(json,"fixture-key"), manager, rail);
+    private final AgentController controller = new AgentController(json, new AgentModel(json,"fixture-key"), manager, rail, new ChatHistory(null,null));
     private final UUID id = UUID.randomUUID();
     private final String body = "{\"message\":\"厦门到杭州\",\"routeVersion\":1,\"requestId\":\""+id+"\"}";
 
@@ -142,7 +142,7 @@ class AgentBoundaryTest {
         });
         assertTrue(started.await(4,TimeUnit.SECONDS));
         var chat = json.readTree(response.getContentAsByteArray()).path("conversationId").textValue();
-        var follow = body.replace("{","{\"conversationId\":\""+chat+"\",").replace(id.toString(),UUID.randomUUID().toString());
+        var follow = body.replace("{","{\"baseVersion\":2,\"conversationId\":\""+chat+"\",").replace(id.toString(),UUID.randomUUID().toString());
         var other = request(follow);
         other.setSession(new MockHttpSession());
         assertEquals(ErrorCode.NOT_FOUND,assertThrows(ApiException.class,()->controller.turn(other,new MockHttpServletResponse())).code());

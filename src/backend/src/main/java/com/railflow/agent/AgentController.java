@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.auth.SameOrigin;
-import com.railflow.auth.SessionAccess;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
@@ -13,9 +12,6 @@ import com.railflow.rail.AgentRailService;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
-import jakarta.servlet.http.HttpSessionBindingEvent;
-import jakarta.servlet.http.HttpSessionBindingListener;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -25,7 +21,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.util.WebUtils;
 
 @RestController
 @Profile("web")
@@ -35,6 +30,7 @@ class AgentController {
     private final AgentModel model;
     private final PiProcessManager manager;
     private final AgentRailService railway;
+    private final ChatHistory history;
     private final Map<String, AgentTurn> running = new ConcurrentHashMap<>();
     private final Semaphore processes = new Semaphore(2);
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(2, r -> {
@@ -43,59 +39,19 @@ class AgentController {
         return thread;
     });
 
-    AgentController(ObjectMapper mapper, AgentModel model, PiProcessManager manager, AgentRailService railway) {
+    AgentController(ObjectMapper mapper, AgentModel model, PiProcessManager manager, AgentRailService railway, ChatHistory history) {
         json = mapper.copy().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
         this.model = model;
         this.manager = manager;
         this.railway = railway;
+        this.history = history;
         timer.setRemoveOnCancelPolicy(true);
     }
 
     @PreDestroy void shutdown() {
         running.values().forEach(turn -> turn.stop("shutdown"));
         timer.shutdownNow();
-    }
-
-    private static final class Conversation {
-        final UUID id = UUID.randomUUID();
-        final Deque<Map<String,String>> history = new ArrayDeque<>();
-        volatile AgentTurn active;
-    }
-
-    // Login and logout invalidate the Servlet Session; no history follows an account to another browser.
-    private static final class Conversations implements HttpSessionBindingListener {
-        final Map<UUID,Conversation> chats = new LinkedHashMap<>();
-        final Map<UUID,Long> requests = new HashMap<>();
-        boolean expired;
-
-        synchronized void reserve(UUID request) {
-            if (expired) throw new ApiException(ErrorCode.AUTH_REQUIRED);
-            long now = System.nanoTime();
-            requests.values().removeIf(end -> now - end >= 0);
-            if (requests.size() >= 256) throw new ApiException(ErrorCode.AI_BUSY);
-            if (requests.putIfAbsent(request, now + TimeUnit.MINUTES.toNanos(30)) != null)
-                throw new ApiException(ErrorCode.REQUEST_CONFLICT);
-        }
-
-        @Override public synchronized void valueUnbound(HttpSessionBindingEvent event) {
-            expired = true;
-            for (var chat : chats.values()) {
-                var active = chat.active;
-                if (active != null) active.stop("session_expired");
-            }
-            chats.clear();
-        }
-    }
-
-    private static Conversations conversations(HttpSession session) {
-        synchronized (WebUtils.getSessionMutex(session)) {
-            String key = Conversations.class.getName();
-            if (session.getAttribute(key) instanceof Conversations state) return state;
-            var state = new Conversations();
-            session.setAttribute(key, state);
-            return state;
-        }
     }
 
     private static void local(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -120,13 +76,75 @@ class AgentController {
         return UUID.fromString(id);
     }
 
+    private static long base(JsonNode body) {
+        var v = body.path("baseVersion");
+        if (!v.isIntegralNumber() || !v.canConvertToLong() || v.longValue()<1) throw invalid();
+        return v.longValue();
+    }
+
+    @GetMapping("/chats")
+    Object list(@RequestParam(defaultValue="") String q, @RequestParam(defaultValue="0") int offset,
+                HttpServletRequest request, HttpServletResponse response) throws IOException {
+        local(request,response);
+        if (q.length()>100 || offset<0) throw invalid();
+        var s = ChatHistory.scope(request);
+        var rows = history.list(s,q.strip(),offset);
+        return Map.of("items",rows.stream().limit(30).toList(),"more",rows.size()>30,"current",Objects.toString(s.current,""));
+    }
+
+    @GetMapping("/chats/{id}")
+    Object open(@PathVariable String id, @RequestParam(required=false) Long before,
+                HttpServletRequest request, HttpServletResponse response) throws IOException {
+        local(request,response);
+        var s = ChatHistory.scope(request);
+        var page = history.page(s,uuid(id).toString(),before==null ? Long.MAX_VALUE : before);
+        var body = json.createObjectNode().put("more",page.messages().size()>20).put("serverTime",System.currentTimeMillis());
+        body.set("item",json.valueToTree(ChatHistory.item(page.chat())));
+        var messages = body.putArray("messages");
+        for (int i=Math.min(20,page.messages().size())-1;i>=0;i--) {
+            var m = page.messages().get(i);
+            var row = messages.addObject().put("seq",m.seq()).put("message",m.message()).put("reply",m.reply())
+                    .put("outcome",m.outcome()).put("sentAt",m.sentAt());
+            row.set("result",json.readTree(m.evidence()));
+        }
+        s.check();
+        if (before==null) s.current = id;
+        return body;
+    }
+
+    @PostMapping("/chats")
+    Object create(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        local(request,response);
+        SameOrigin.require(request);
+        return history.create(ChatHistory.scope(request));
+    }
+
+    @PatchMapping(path="/chats/{id}",consumes="application/json")
+    Object rename(@PathVariable String id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        local(request,response);
+        SameOrigin.require(request);
+        var body = read(request,1024);
+        var title = Params.requireText(Params.trimUnicodeWhitespace(body.path("title").textValue()),"title",80);
+        if (body.size()!=2) throw invalid();
+        return history.rename(ChatHistory.scope(request),uuid(id).toString(),base(body),title);
+    }
+
+    @DeleteMapping("/chats/{id}")
+    void delete(@PathVariable String id, @RequestParam long baseVersion,
+                HttpServletRequest request, HttpServletResponse response) throws IOException {
+        local(request,response);
+        SameOrigin.require(request);
+        history.delete(ChatHistory.scope(request),uuid(id).toString(),baseVersion);
+        response.setStatus(204);
+    }
+
     @PostMapping(path="/turns", consumes="application/json")
     void turn(HttpServletRequest request, HttpServletResponse response) throws IOException {
         local(request, response);
         SameOrigin.require(request);
         var body = read(request, 8192);
         body.fieldNames().forEachRemaining(k -> {
-            if (!Set.of("requestId", "conversationId", "message", "routeVersion").contains(k)) throw invalid();
+            if (!Set.of("requestId", "conversationId", "baseVersion", "message", "routeVersion").contains(k)) throw invalid();
         });
         var requestId = uuid(body.path("requestId").textValue());
         var id = body.hasNonNull("conversationId") ? uuid(body.get("conversationId").textValue()) : null;
@@ -134,38 +152,35 @@ class AgentController {
         if (!version.isIntegralNumber() || !version.canConvertToLong() || version.longValue() < 0) throw invalid();
         var message = Params.requireText(Params.trimUnicodeWhitespace(body.path("message").textValue()), "message", 1000);
         if (!model.configured()) throw new ApiException(ErrorCode.AI_NOT_CONFIGURED);
-        String owner = SessionAccess.requestOwner(request);
-        var session = request.getSession(false);
-        var state = conversations(session);
-        Conversation chat;
-        AgentTurn turn;
-        synchronized (state) {
-            chat = id == null ? new Conversation() : state.chats.get(id);
-            if (chat == null) throw new ApiException(ErrorCode.NOT_FOUND);
-            if (chat.active != null) throw new ApiException(ErrorCode.REQUEST_CONFLICT);
-            state.reserve(requestId);
-            turn = new AgentTurn(requestId, chat.id, version.longValue(), owner, session, json, response.getOutputStream());
-            if (!processes.tryAcquire()) throw new ApiException(ErrorCode.AI_BUSY);
-            if (state.chats.size() >= 8 && id == null)
-                state.chats.values().stream().filter(c -> c.active == null).findFirst().ifPresent(c -> state.chats.remove(c.id));
-            chat.active = turn;
-            state.chats.put(chat.id, chat);
-        }
+        if (id==null && body.has("baseVersion")) throw invalid();
+        Long expected = id == null ? null : base(body);
+        var state = ChatHistory.scope(request);
+        var turn = new AgentTurn(requestId,id==null ? UUID.randomUUID() : id,version.longValue(),state.owner,
+                request.getSession(false),json,response.getOutputStream());
+        if (!processes.tryAcquire()) throw new ApiException(ErrorCode.AI_BUSY);
+        ChatHistory.Round round;
+        try { round = history.begin(state,turn,expected,message); }
+        catch (RuntimeException ex) { processes.release(); throw ex; }
+        boolean saved = false;
         ScheduledFuture<?> alarm = null, heartbeat = null;
         try {
             alarm = timer.schedule(() -> turn.stop("time_budget"), 75, TimeUnit.SECONDS);
             String origin = "http://127.0.0.1:" + request.getLocalPort();
             turn.check();
+            response.setContentType("application/x-ndjson;charset=UTF-8");
+            turn.emit("started", json.createObjectNode().set("item",json.valueToTree(ChatHistory.item(round.chat()))));
             try (var rpc = manager.start(origin, turn.token, AgentModel.MODEL)) {
                 turn.attach(rpc);
-                response.setContentType("application/x-ndjson;charset=UTF-8");
-                turn.emit("started", json.createObjectNode());
                 heartbeat = timer.scheduleWithFixedDelay(() -> turn.emit("progress",
                         json.createObjectNode().put("message", "仍在核对本轮请求…")), 5, 5, TimeUnit.SECONDS);
                 running.put(turn.token, turn);
                 var input = json.createObjectNode().put("today", LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
                         .put("message", message);
-                input.set("history", json.valueToTree(chat.history));
+                var recent = input.putArray("history");
+                for (int i=round.recent().size()-1;i>=0;i--) {
+                    var m = round.recent().get(i);
+                    if (m.outcome().equals("result")) recent.addObject().put("message",m.message()).put("reply",m.reply());
+                }
                 turn.emit("progress", json.createObjectNode().put("message", "正在核对出行条件…"));
                 String raw = rpc.prompt(json.writeValueAsString(input), turn::event);
                 running.remove(turn.token);
@@ -181,16 +196,17 @@ class AgentController {
                     }
                     result.put("serverTime", now.toString());
                 }
-                // The assistant's deltas are untrusted JSON. Only stream text resolved from a verified action.
+                var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),round.chat().memory());
+                saved = true;
+                result.set("item",json.valueToTree(item));
                 turn.emit("text", json.createObjectNode().put("text", result.get("reply").textValue()));
                 turn.emit("result", result);
-                chat.history.add(Map.of("message", message, "reply", result.get("reply").asText()));
-                if (chat.history.size() > 8) chat.history.removeFirst();
             }
         } catch (UncheckedIOException disconnected) {
             turn.stop("disconnected");
         } catch (IOException | RuntimeException ex) {
-            if (!response.isCommitted()) throw new ApiException(ErrorCode.AI_NOT_CONFIGURED, "规划师暂不可用，请使用手动查车");
+            if (ex instanceof ApiException error && error.code()==ErrorCode.CHAT_CONFLICT) turn.stop("conflict");
+            if (!response.isCommitted()) throw new ApiException(ErrorCode.AI_NOT_CONFIGURED, "旅行智能体暂不可用，请使用手动查车");
             if (ex instanceof ApiException error && error.code() == ErrorCode.DATASET_NOT_ACTIVE) turn.stop("dataset_changed");
             if (!"disconnected".equals(turn.reason())) {
                 try { AgentResult.failure(json, turn); } catch (UncheckedIOException ignored) {}
@@ -199,9 +215,18 @@ class AgentController {
             running.remove(turn.token);
             if (alarm != null) alarm.cancel(false);
             if (heartbeat != null) heartbeat.cancel(false);
-            turn.stop("finished");
-            chat.active = null;
-            processes.release();
+            try {
+                if (!saved && !state.expired && !"deleted".equals(turn.reason())) {
+                    String reason = Objects.toString(turn.reason(),"invalid_response");
+                    history.finish(state,round,turn,reason,AgentResult.message(reason),"{}",round.chat().memory());
+                }
+            } catch (RuntimeException ignored) {
+                // Deleted, superseded or unavailable: the durable interruption is already safe to recover.
+            } finally {
+                turn.stop("finished");
+                history.release(state,turn);
+                processes.release();
+            }
         }
     }
 
@@ -210,14 +235,7 @@ class AgentController {
         local(request, response);
         SameOrigin.require(request);
         UUID id = uuid(requestId);
-        var state = conversations(request.getSession());
-        synchronized (state) {
-            if (!state.requests.containsKey(id)) state.reserve(id);
-            for (var chat : state.chats.values()) {
-                var active = chat.active;
-                if (active != null && id.equals(active.requestId)) active.stop("user_cancelled");
-            }
-        }
+        ChatHistory.scope(request).cancel(id);
         response.setStatus(204);
     }
 

@@ -8,7 +8,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
   let submitting = false;
   let check;
   let identityRevision = 0;
-  let observedOwner;
+  let observedOwner, generation;
   const sessions = typeof BroadcastChannel === "function" ? new BroadcastChannel("railflow-session") : null;
   sessions?.addEventListener("message", () => {
     identityRevision++;
@@ -44,7 +44,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
   function renderEntry() {
     entry.textContent = expired ? "重新登录" : identity?.account ?? "登录";
     entry.disabled = false;
-    onAccount?.(expired ? undefined : identity?.id);
+    onAccount?.(expired ? undefined : identity?.id, expired);
   }
 
   function confirmDiscard() {
@@ -84,7 +84,9 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
       if (revision !== identityRevision) return result;
       if (result.ok || result.httpStatus === 401) {
         const owner = result.ok ? result.data.id : null;
-        if (observedOwner !== undefined && observedOwner !== owner) sessionChanged?.();
+        if ((observedOwner !== undefined && observedOwner !== owner) ||
+            (generation && result.generation && result.generation !== generation)) sessionChanged?.();
+        generation = result.generation;
         observedOwner = owner;
       }
       if (result.ok) {
@@ -145,6 +147,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
       sessionChanged?.();
       sessions?.postMessage("rotated");
       observedOwner = loggingIn ? result.data.id : null;
+      generation = undefined;
       if (!loggingIn || (identity && identity.id !== result.data.id)) {
         discardChanges();
         recovery.clear();

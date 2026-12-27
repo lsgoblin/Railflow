@@ -41,7 +41,13 @@ class AuthController {
     @GetMapping("/session")
     Identity session(HttpServletRequest request, HttpServletResponse response) {
         noStore(response);
-        request.getSession();
+        // Public generation, not the Session ID. Detect guest-to-guest expiry on tab focus too.
+        var session = request.getSession();
+        synchronized (org.springframework.web.util.WebUtils.getSessionMutex(session)) {
+            String key = AuthController.class.getName()+".generation";
+            if (session.getAttribute(key)==null) session.setAttribute(key,java.util.UUID.randomUUID().toString());
+            response.setHeader("X-RailFlow-Generation",session.getAttribute(key).toString());
+        }
         return Identity.from(SessionAccess.requireAccount(request));
     }
 

@@ -102,7 +102,15 @@ final class AgentResult {
             turn.emit("cancelled", json.createObjectNode());
             return;
         }
-        String message = switch (code) {
+        var frame = json.createObjectNode();
+        frame.putObject("error").put("code", code).put("message", message(code));
+        turn.emit("failed", frame);
+    }
+
+    static String message(String code) {
+        return switch (code) {
+            case "user_cancelled" -> "已取消本轮。";
+            case "deleted", "conflict" -> "会话已删除或修改，请重新打开。";
             case "time_budget", "model_timeout" -> "本轮请求超时，请重试。";
             case "call_budget", "token_budget" -> "本轮查询已达上限，请简化条件后重试。";
             case "model_busy" -> "规划师正忙，请稍后再试。";
@@ -112,8 +120,5 @@ final class AgentResult {
             case "tool_failure" -> "查询工具暂时无法完成请求，请核对条件或手动查车。";
             default -> "未能核实规划结果，请稍后重试或手动查车。";
         };
-        var frame = json.createObjectNode();
-        frame.putObject("error").put("code", code).put("message", message);
-        turn.emit("failed", frame);
     }
 }

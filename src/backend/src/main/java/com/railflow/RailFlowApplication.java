@@ -12,7 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * performs the fixed GTFS import, and {@code web} serves the UI and its APIs.
  */
 @SpringBootApplication
-@MapperScan({"com.railflow.rail.mapper", "com.railflow.auth.mapper", "com.railflow.saved.mapper"})
+@MapperScan({"com.railflow.rail.mapper", "com.railflow.auth.mapper", "com.railflow.saved.mapper", "com.railflow.agent.mapper"})
 public class RailFlowApplication {
 
     public static void main(String[] args) {

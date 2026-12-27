@@ -20,6 +20,7 @@ import { requestAiRailTurn } from "./ai-rail-turn.js";
 
 import { mountAccount } from "./auth.js?v=agent1";
 import { agentCandidates, cancelAgent, requestAgent } from "./agent.js";
+import { mountHistory } from "./agent-history.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -86,7 +87,7 @@ let searchTimer;
 let composingSearch = false;
 let selectedTrain;
 let aiTurn;
-let agentTurn, conversationId;
+let agentTurn, chats;
 let aiDraft;
 let aiQueryDraft;
 let aiPreview;
@@ -772,7 +773,8 @@ function showTab(name, focus = false) {
 
 function syncAiInput() {
   const processing = Boolean(agentTurn);
-  aiSend.disabled = processing || !aiInput.value.trim();
+  aiSend.disabled = processing || chats?.busy || !aiInput.value.trim();
+  aiInput.disabled = $("#chat-new").disabled = $("#chat-history").disabled = !chats || chats.busy;
   aiCancel.hidden = !processing;
 }
 
@@ -808,18 +810,39 @@ function renderAiTurn(state, retry) {
 
 function resetAgent() {
   agentTurn?.cancel();
-  conversationId = lastUnanswered = undefined;
+  lastUnanswered = undefined;
   aiLog.replaceChildren();
   aiInput.value = "";
   renderAiTurn();
 }
 
+function restoreMessages(page, before, earlier) {
+  const height = aiLog.scrollHeight, top = aiLog.scrollTop;
+  aiLog.querySelector(".chat-earlier")?.remove();
+  const anchor = aiLog.firstChild;
+  if (earlier) {
+    earlier.classList.add("chat-earlier");
+    aiLog.prepend(earlier);
+  }
+  for (const row of page.messages) {
+    const user = addAiMessage("user", row.message);
+    const reply = addAiMessage("assistant", row.reply);
+    if (row.result?.candidates?.length) {
+      const cards = agentCandidates(row.result, liveNow);
+      if (cards) reply.append(cards);
+    }
+    if (anchor) anchor.before(user, reply);
+  }
+  aiLog.scrollTop = before ? top + aiLog.scrollHeight - height : aiLog.scrollHeight;
+}
+
 async function runAgent(message) {
-  if (agentTurn || !message || message.length > aiInput.maxLength) return;
+  if (agentTurn || chats.busy || !message || message.length > aiInput.maxLength) return;
   const input = aiInput.value;
   const controller = new AbortController();
-  const body = { requestId: crypto.randomUUID(), conversationId, routeVersion, message };
-  const state = { status: "processing", calls: 0, message: "正在连接规划师…" };
+  const owner = chats.owner, conversationId = chats.item?.id;
+  const body = { requestId: crypto.randomUUID(), conversationId, baseVersion: chats.item?.version, routeVersion, message };
+  const state = { status: "processing", calls: 0, message: "正在连接旅行智能体…" };
   let draft, sent = false;
   const turn = agentTurn = { cancel };
   const timer = setTimeout(() => cancel("timeout"), 80000);
@@ -834,13 +857,14 @@ async function runAgent(message) {
   function cancel(reason = "user_cancelled") {
     if (agentTurn !== turn) return;
     controller.abort();
-    if (sent) cancelAgent(body.requestId);
+    if (sent) void cancelAgent(body.requestId, owner);
     if (reason === "timeout") finish("failed", reason, "本轮请求超时，请重试或手动查车。");
     else if (reason === "disconnected") finish("failed", reason, "对话连接中断，请重试或手动查车。");
     else finish("cancelled", reason);
   }
   function progress(update) {
     if (!current()) return;
+    if (update.item) return chats.select(update.item);
     if (update.text != null) {
       draft ??= addAiMessage("assistant", "");
       draft.firstElementChild.append(update.text);
@@ -859,21 +883,22 @@ async function runAgent(message) {
     if (!current()) return;
     if (!session.ok && session.httpStatus !== 401) return finish("failed", "session", "无法核对登录状态，请重试。");
     sent = true;
-    const result = await requestAgent(body, controller.signal, progress);
+    const result = await requestAgent(body, controller.signal, progress, owner);
     if (!current()) return;
     if (result.type === "cancelled") return finish("cancelled", "user_cancelled");
     if (result.type === "failed") {
-      if (result.httpStatus === 401 || (conversationId && result.httpStatus === 404) || result.error?.code === "session_expired") {
-        resetAgent();
+      if (result.httpStatus === 401 || (conversationId && result.httpStatus === 404) || ["deleted","session_expired"].includes(result.error?.code)) {
+        chats.reset();
+        void accountUi.refresh();
         return renderAiTurn({ status: "failed", message: "对话已失效，请重新输入出行条件。" });
       }
-      return finish("failed", result.error?.code, result.error?.message || "规划师暂不可用，请重试或手动查车。");
+      return finish("failed", result.error?.code, result.error?.message || "旅行智能体暂不可用，请重试或手动查车。");
     }
     if (result.datasetVersion && context && result.datasetVersion !== context.dataset.version) {
       return finish("failed", "dataset_changed", "铁路目录已更新，请刷新页面后重查。");
     }
     const cards = agentCandidates(result, liveNow);
-    conversationId = result.conversationId;
+    chats.select(result.item ?? { id: result.conversationId });
     lastUnanswered = undefined;
     draft ??= addAiMessage("assistant", "");
     draft.firstElementChild.textContent = result.reply;
@@ -998,8 +1023,8 @@ function describeAiNode(node) {
 }
 
 function renderAiSummary() {
-  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const summary = $("#ai-summary");
+  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
     `${node.suggested ? "建议" : ""}${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
   const labels = [trips.size > 1 && `第 ${targetTrip} 趟`, route, draft.departureDate && `出发 ${draft.departureDate}`,
@@ -1966,19 +1991,24 @@ const favorites = mountFavorites({
 
 const inspectPlace = createPlaceInspector({ api, favorites, cities });
 
+chats = mountHistory({ clear: resetAgent, restore: restoreMessages, stop: () => agentTurn?.cancel(), sync: syncAiInput,
+  recheck: () => accountUi.refresh() });
+syncAiInput();
 const accountUi = mountAccount({
-  onAccount(owner) {
+  onAccount(owner, expired) {
+    if (expired) chats.reset();
+    else chats.identify(owner);
     inspectPlace.reset();
     favorites.setAccount(owner);
   },
   api,
   entry: $("#account-entry"),
-  hasChanges: () => persistenceState().dirty || aiLog.childElementCount > 0 || aiInput.value.length > 0
+  hasChanges: () => persistenceState().dirty || aiInput.value.length > 0
     || [...trips.values()].some((entry) => entry.revision !== entry.savedRevision),
   beforeLogout: (proceed) => savedUi.guard(proceed),
   discardChanges: discardAccountWorkspace,
   identityChanging: () => invalidateAi(),
-  sessionChanged: resetAgent,
+  sessionChanged: chats.reset,
 });
 
 accountUi.ready.then(() => { $("#my-favorites").disabled = false; });

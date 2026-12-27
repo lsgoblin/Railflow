@@ -7,18 +7,19 @@ const tools = new Map([["search_city", "查询城市"], ["search_station", "核�
 const outcomes = new Map([["NO_MATCH", "没有匹配项"], ["PENDING_DATE", "日期未开放"],
   ["CONNECTION_FAILED", "无法衔接"], ["UPSTREAM_ERROR", "数据暂不可用"]]);
 
-export function cancelAgent(requestId) {
+export function cancelAgent(requestId, owner) {
   // Aborting fetch alone does not revoke an operation already accepted by Spring.
-  void fetch(`${endpoint}/${requestId}`, { ...local, method: "DELETE", keepalive: true }).catch(() => {});
+  return fetch(`${endpoint}/${requestId}`, { ...local, method: "DELETE", keepalive: true,
+    headers: { "X-RailFlow-Account": owner } }).catch(() => {});
 }
 
 function check(valid) {
   if (!valid) throw new Error("Invalid agent response");
 }
 
-export async function requestAgent(body, signal, progress) {
+export async function requestAgent(body, signal, progress, owner) {
   const response = await fetch(endpoint, { ...local, method: "POST", signal,
-    headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json", "X-RailFlow-Account": owner },
     body: JSON.stringify(body) });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -35,6 +36,7 @@ export async function requestAgent(body, signal, progress) {
       check(event.type === "started" && uuid.test(event.conversationId) &&
         (!body.conversationId || body.conversationId === event.conversationId));
       conversation = event.conversationId;
+      if (event.item) progress({ item: event.item });
       return;
     }
     check(event.conversationId === conversation);
