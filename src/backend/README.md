@@ -27,6 +27,8 @@ src/backend/
         ├── db/migration/V3__saved_itineraries.sql  # 行程与请求回执
         ├── db/migration/V4__rail_geometry_supplement.sql  # 版本化补充轨迹
         ├── db/migration/V5__attraction_favorite.sql  # 账号收藏关系
+        ├── db/migration/V6__rail_budget.sql         # 共享铁路额度
+        ├── db/migration/V7__agent_history.sql       # 账号会话与逐轮消息
         └── logback-spring.xml                 # 日志走 stderr，stdout 只留 JSON 摘要
 ```
 
@@ -134,6 +136,10 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 前后端需使用同一版本。`/tests/service-calendar-check.html` 检查日期与回放；`/tests/agent-check.html` 用真实页面和模拟请求检查只读对话。旧 `/tests/ai-turn-check.html` 和 `/api/ai/*` 只供迁移核对或未迁出的业务使用，不是对话回退入口。
 
 #### Pi 只读对话（可选）
+
+使用「旅行智能体」前在目标测试库用新版 `schema` 确认 `SCHEMA_READY`、`migration=7`。V7 只新增 `agent_chat` 和 `agent_message`，账号历史保存至删除，访客仅存于当前 Session，登录前不自动迁移。页面打开最近会话，点击「历史会话」检索、改名、删除和切换；冲突时重新打开最新会话，不自动重放。超期余票可按区间、方案、批次刷新，不调用 Pi。旧服务仍在使用已有 jar 时，不要在该目录 `package` 或 `clean`；测试可用 `test`，另行构建需使用独立产物路径和回环端口、不同 Cookie 名。两个实例共用同一 Key 时不得再为第三实例配置该 Key。
+
+`RAILFLOW_AGENT_DIR` 仍指向 `agent`，当前协议只读 `v2/` 下的系统提示、铁路 Skill 和扩展；根目录旧资源仅供已启动的首版进程读取。新协议不回退到旧决策。`RAILFLOW_TEST_CHATS=1` 仅在确认数据库为 `railflow_mvp_test` 并完成 V7 后使用，`-Dtest=ChatDatabaseTest,TripMemoryTest,AgentBoundaryTest,AgentInventoryTest,AgentRailServiceTest` 测试账号隔离、修订、结构化上下文及票态。浏览器离线复验入口为 `src/frontend/tests/agent-check.html?map=offline&terrainPilot=off`，使用模拟数据，不请求真实铁路或云模型。
 
 准备已核验的 Node v24.10.0 和 `@earendil-works/pi-coding-agent` 1.6.1；不使用包装脚本、不读取个人配置。不安装依赖。以功能树根目录为工作目录，按上文设置 JDK17、数据库与铁路环境、打包，然后在 PowerShell 中指定已安装的绝对路径：
 
