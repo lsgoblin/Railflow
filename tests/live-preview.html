@@ -33,6 +33,8 @@ window.fetch = async (url,{body,signal}) => {
   if(code==='D' && calls.filter(x=>x==='D').length===1) throw Error('offline');
   const stops=[{name:'昆山',arrival:'23:40',departure:'23:42'}];
   if(code==='M') return response({stops,reason:'NO_VERIFIED_ROUTE'});
+  if(code==='R') return response({stops,geometry:null,matchLevel:'L2',reason:'ROUTE_CONFLICT'});
+  if(code==='F') return response({stops,geometry:null,matchLevel:'L4',reason:'NO_REFERENCE_ROUTE'});
   if(code==='X') return response({stops,matchLevel:'L4',reason:'AMBIGUOUS_GEOMETRY'});
   if(code==='N') return response({stops,matchLevel:'L1',geometry:{status:'UNAVAILABLE',reason:'NO_SHAPE'}});
   return response({stops,matchLevel:code==='C'?'L4':code==='A'?'L3':'L2',source:{source:'ApiZero/stops',queriedAt:new Date(now).toISOString()},geometry:{status:'READY',source:code,
@@ -95,11 +97,12 @@ try {
   live.accept({datasetVersion:'v',candidates},0); await tick();
   check(adopted===1 && adopt().disabled && lines()==='A','已过期响应不自动采用');
   const missing=structuredClone(candidates[0]); missing.plan.legs[0].trains[0].trainCode='M';
-  for(const [code,level,issue] of [['X','L4','历史线路走向不一致'],['N','L1','本地车次缺少轨迹数据']]) {
+  for(const [code,level,issue] of [['F','L4','未找到相符的历史线路'],['R','L2','本地车次与经停信息不一致'],
+    ['X','L4','历史线路走向不一致'],['N','L1','本地车次缺少轨迹数据']]) {
     const failed=structuredClone(missing); failed.plan.legs[0].trains[0].trainCode=code;
     live.accept({datasetVersion:'v',candidates:[failed]}); await tick();
     output.querySelector('article button').click();
-    check(!lines() && output.innerText.includes(issue) && output.innerText.includes('昆山') && sources.textContent.includes(level) &&
+    check(!lines() && live.view().train.trainCode===code && output.innerText.includes(issue) && output.innerText.includes('昆山') && sources.textContent.includes(level) &&
       !sources.textContent.includes('historic-A'),'失败保留经停，清除旧线与旧来源 '+code);
   }
   live.accept({datasetVersion:'v',candidates:[missing]}); await tick();

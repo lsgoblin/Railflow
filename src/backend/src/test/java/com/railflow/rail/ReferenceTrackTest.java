@@ -3,6 +3,7 @@ package com.railflow.rail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.railflow.rail.dto.MvpDtos;
 import com.railflow.rail.mapper.TripMapper;
+import com.railflow.rail.mapper.TripMapper.TripEndpoints;
 import com.railflow.rail.model.*;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -62,13 +63,16 @@ class ReferenceTrackTest {
 
     @Test void exactCoordinatesAcrossDifferentShapesAndFullRoutePriority() {
         candidate("long","D8343",true,23,21);
-        candidate("4962","D8341",false,22,21);
         candidate("other","D8345",false,22,21);
+        var source = candidate("4962","D8341",false,22,21);
         var result = match();
         assertEquals("L3",result.matchLevel());
         assertNull(result.reason());
         assertEquals(22,result.geometry().points().get(0)[1]);
         assertEquals(live,result.stops());
+        assertSame(source,result.geometry());
+        Collections.reverse(pairs);
+        assertSame(source,match().geometry());
     }
 
     @Test void longerRouteIsClippedBeforeComparison() {
@@ -80,11 +84,13 @@ class ReferenceTrackTest {
     }
 
     @Test void noToleranceNoMajorityNoDowngrade() {
+        when(trips.findTrainEndpoints(1,"D8335")).thenReturn(List.of(new TripEndpoints("old","甲","乙")));
         candidate("A","D1",false,22,21);
         candidate("B","D2",false,22,21);
         candidate("C","D3",false,Math.nextUp(22.0),21);
         candidate("D","D4",true,22,21);
         var result = match();
+        assertEquals("L3",result.matchLevel());
         assertEquals("AMBIGUOUS_GEOMETRY",result.reason());
         assertNull(result.geometry());
     }
@@ -101,7 +107,11 @@ class ReferenceTrackTest {
     @Test void missingGeometryCannotSilentlyRemoveACompetitor() {
         candidate("A","D1",false,22,21);
         candidate("B","D2",false);
-        assertNull(match().geometry());
+        candidate("long","D3",true,22,21);
+        var result = match();
+        assertEquals("L3",result.matchLevel());
+        assertEquals("UNVERIFIED_GEOMETRY",result.reason());
+        assertNull(result.geometry());
     }
 
     @Test void knownNumberConflictNeverBorrowsAnotherTrip() {
@@ -121,10 +131,38 @@ class ReferenceTrackTest {
         assertEquals("NO_SHAPE",result.reason());
     }
 
-    @Test void sameCodeElsewhereBlocksCrossTrainReuse() {
+    @Test void everyNamesakeMustHaveKnownDifferentEndpoints() {
         candidate("other","D1",false,22,21);
-        when(trips.hasTrainCode(1,"D8335")).thenReturn(true);
-        assertEquals("ROUTE_CONFLICT",match().reason());
+        var unrelated = new TripEndpoints("other-route","甲","乙");
+        for (var blocking : List.of(new TripEndpoints("same","南宁东","防城港北"),
+                new TripEndpoints("unknown",null,"乙"), new TripEndpoints("blank","甲"," "))) {
+            when(trips.findTrainEndpoints(1,"D8335")).thenReturn(List.of(unrelated,blocking));
+            var result = match();
+            assertEquals("L2",result.matchLevel());
+            assertEquals("ROUTE_CONFLICT",result.reason());
+            assertNull(result.geometry());
+            assertEquals(live,result.stops());
+        }
+        verifyNoInteractions(geometry);
+    }
+
+    @Test void oneChangedEndpointOrReversedEndpointsAllowClippedReference() {
+        when(trips.findTrainEndpoints(1,"D8335")).thenReturn(List.of(
+                new TripEndpoints("origin","甲","防城港北"),new TripEndpoints("destination","南宁东","乙"),
+                new TripEndpoints("reverse","防城港北","南宁东")));
+        var line = candidate("long","D8343",true,22,21);
+        var result = match();
+        assertEquals("L4",result.matchLevel());
+        assertSame(line,result.geometry());
+    }
+
+    @Test void sameCodeWithDirectedPairCannotBypassFullRouteConflict() {
+        candidate("known","D8335",true,22,21);
+        candidate("other","D1",false,22,21);
+        var result = match();
+        assertEquals("L2",result.matchLevel());
+        assertEquals("ROUTE_CONFLICT",result.reason());
+        verify(trips,never()).findTrainEndpoints(anyLong(),anyString());
         verifyNoInteractions(geometry);
     }
 
@@ -149,6 +187,13 @@ class ReferenceTrackTest {
         when(trips.findSegmentPairs(1,"NFZ","FBZ")).thenReturn(pairs);
         var all = new ArrayList<>(live);
         all.add(0,new LiveTrack.Stop("南宁","----","19:10"));
+        all.add(new LiveTrack.Stop("东兴市","20:58","----"));
+        when(trips.findTrainEndpoints(1,"D8335")).thenReturn(List.of(new TripEndpoints("same","南宁","东兴市")));
+        var conflict = service.match(1,"v",train,all,1,2,null);
+        assertEquals("L2",conflict.matchLevel());
+        assertEquals("ROUTE_CONFLICT",conflict.reason());
+        verifyNoInteractions(geometry);
+        when(trips.findTrainEndpoints(1,"D8335")).thenReturn(List.of(new TripEndpoints("other","南宁东","防城港北")));
         var result = service.match(1,"v",train,all,1,2,null);
         assertEquals("L4",result.matchLevel());
         assertEquals(live,result.stops());
@@ -157,6 +202,35 @@ class ReferenceTrackTest {
     @Test void invalidCoordinatesBlockReference() {
         candidate("A","D1",false,22,Double.NaN);
         assertEquals("UNVERIFIED_GEOMETRY",match().reason());
+    }
+
+    @Test void simulatedFiveStopG5204CanUseAnotherTrainDespiteDifferentTimes() {
+        var current = new LiveDirect.Train("G5204","58000G520400","XMS","FZS","厦门","福州",
+                OffsetDateTime.parse("2026-12-28T06:29+08:00"),OffsetDateTime.parse("2026-12-28T08:15+08:00"),
+                true,List.of(),null,null,null);
+        var stops = List.of(new LiveTrack.Stop("厦门","----","06:29"),new LiveTrack.Stop("厦门北","06:51","06:53"),
+                new LiveTrack.Stop("泉州东","07:18","07:19"),new LiveTrack.Stop("福州南","07:57","08:00"),
+                new LiveTrack.Stop("福州","08:15","----"));
+        when(trips.findTrainEndpoints(1,"G5204")).thenReturn(List.of(new TripEndpoints("6u000G520405","湛江北","广州")));
+        var pair = new TripPairRow();
+        pair.tripId="58000G51040A"; pair.tripShortName="G5104"; pair.boardSequence=1; pair.alightSequence=5;
+        when(trips.findSegmentPairs(1,"XMS","FZS")).thenReturn(List.of(pair));
+        var local = List.of(stop(1,"XMS","厦门"),stop(2,"B","厦门北"),stop(3,"C","泉州东"),
+                stop(4,"D","福州南"),stop(5,"FZS","福州"));
+        local.get(0).departureTime="08:30:00"; local.get(2).departureTime="09:20:00";
+        local.get(3).arrivalTime="09:58:00"; local.get(4).arrivalTime="10:30:00";
+        when(trips.findStopTimes(1,pair.tripId)).thenReturn(local);
+        var trip = new TripRow(); trip.tripId=pair.tripId; trip.shapeId="shape-2057";
+        when(trips.findTrip(1,pair.tripId)).thenReturn(trip);
+        var line = mock(MvpDtos.SegmentGeometry.class);
+        when(line.status()).thenReturn("READY");
+        when(line.points()).thenReturn(List.of(new double[]{118,24},new double[]{119,26}));
+        when(geometry.clipTrip(1,"v",pair.tripId,trip,local,0,4,null)).thenReturn(line);
+        var result = service.match(1,"v",current,stops,0,4,null);
+        assertEquals("L3",result.matchLevel());
+        assertSame(line,result.geometry());
+        assertEquals(stops,result.stops());
+        assertNull(result.reason());
     }
 
     @Test void upstreamFailureAndBoundaryMismatchStayAtStops() throws Exception {

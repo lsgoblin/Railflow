@@ -1,6 +1,6 @@
 # 当前设计入口
 
-动态车次缺录时的参考线、来源和拒绝条件见[历史参考轨迹](track-reference.md)。
+动态车次缺录、同号异线分流和参考线来源见[历史参考轨迹](track-reference.md)。
 
 景点功能按[停留清单](stay-attractions.md)、[模块折叠与卡片](frontend-spec.md#83-停留景点)、[城市热门与个性化推荐](attraction-recommendation.md)和[个人景点收藏夹](attraction-favorites.md)查阅。功能编号与范围见[功能清单](feature-list.md#212-城市停留与景点)。
 

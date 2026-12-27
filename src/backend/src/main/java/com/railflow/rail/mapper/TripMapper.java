@@ -26,15 +26,29 @@ public interface TripMapper {
             + "WHERE t.dataset_id = #{datasetId} AND t.trip_id = #{tripId}")
     TripRow findTrip(@Param("datasetId") long datasetId, @Param("tripId") String tripId);
 
-    // Same display-name precedence as TripService.trainName, without restricting the station pair.
+    record TripEndpoints(String tripId, String origin, String destination) {}
+
+    // Keep incomplete namesakes: a missing endpoint is not evidence of a different route.
     @Select("""
-            SELECT EXISTS(SELECT 1 FROM gtfs_trip t
+            WITH bounds AS (
+                SELECT t.dataset_id, t.trip_id, MIN(s.stop_sequence) AS first_seq, MAX(s.stop_sequence) AS last_seq
+                FROM gtfs_trip t
                 LEFT JOIN gtfs_route r ON r.dataset_id = t.dataset_id AND r.route_id = t.route_id
+                LEFT JOIN gtfs_stop_time s ON s.dataset_id = t.dataset_id AND s.trip_id = t.trip_id
                 WHERE t.dataset_id = #{datasetId}
                 AND COALESCE(NULLIF(TRIM(t.trip_short_name), ''), NULLIF(TRIM(r.route_short_name), ''), t.trip_id)
-                    = #{trainCode})
+                    = #{trainCode}
+                GROUP BY t.dataset_id, t.trip_id
+            )
+            SELECT b.trip_id, first_stop.stop_name AS origin, last_stop.stop_name AS destination
+            FROM bounds b
+            LEFT JOIN gtfs_stop_time f ON f.dataset_id = b.dataset_id AND f.trip_id = b.trip_id AND f.stop_sequence = b.first_seq
+            LEFT JOIN gtfs_stop_time l ON l.dataset_id = b.dataset_id AND l.trip_id = b.trip_id AND l.stop_sequence = b.last_seq
+                AND b.first_seq < b.last_seq
+            LEFT JOIN gtfs_stop first_stop ON first_stop.dataset_id = f.dataset_id AND first_stop.stop_id = f.stop_id
+            LEFT JOIN gtfs_stop last_stop ON last_stop.dataset_id = l.dataset_id AND last_stop.stop_id = l.stop_id
             """)
-    boolean hasTrainCode(@Param("datasetId") long datasetId, @Param("trainCode") String trainCode);
+    List<TripEndpoints> findTrainEndpoints(@Param("datasetId") long datasetId, @Param("trainCode") String trainCode);
 
     /**
      * Keep pairs independent of the date. The shared calendar distinguishes absence of a

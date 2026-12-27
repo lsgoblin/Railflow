@@ -86,8 +86,15 @@ class LiveTrack {
         var pairs = trips.findSegmentPairs(datasetId,train.fromCode(),train.toCode());
         var sameCode = pairs.stream().filter(p -> train.trainCode().equals(
                 TripService.trainName(p.tripShortName,p.routeShortName,p.tripId))).toList();
-        if (sameCode.isEmpty() && trips.hasTrainCode(datasetId,train.trainCode()))
-            return new Detail(segment,source,null,"ROUTE_CONFLICT","L2");
+        if (sameCode.isEmpty()) {
+            // L2.5 compares the full stops response, not the passenger's segment.
+            for (var route : trips.findTrainEndpoints(datasetId,train.trainCode())) {
+                if (route.origin()==null || route.origin().isBlank()
+                        || route.destination()==null || route.destination().isBlank()
+                        || (route.origin().equals(names.get(0)) && route.destination().equals(names.get(names.size()-1))))
+                    return new Detail(segment,source,null,"ROUTE_CONFLICT","L2");
+            }
+        }
 
         List<Candidate> full = new ArrayList<>(), sections = new ArrayList<>();
         for (var pair : sameCode.isEmpty() ? pairs : sameCode) {
@@ -115,7 +122,8 @@ class LiveTrack {
             if (!usable(line)) return new Detail(segment,source,null,"UNVERIFIED_GEOMETRY",level);
             if (reference!=null && !sameDirection(reference.points(),line.points()))
                 return new Detail(segment,source,null,"AMBIGUOUS_GEOMETRY",level);
-            if (reference==null) reference=line;
+            // The shared pair query orders by timetable. Give identical geometry a stable source instead.
+            if (reference==null || line.tripId().compareTo(reference.tripId())<0) reference=line;
         }
         return new Detail(segment,source,reference,reference==null ? "NO_REFERENCE_ROUTE" : null,level);
     }
