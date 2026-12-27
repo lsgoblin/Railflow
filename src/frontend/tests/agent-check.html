@@ -141,6 +141,12 @@ try {
   const second = await ask("12月28日");
   check(second.conversationId === chat && second.baseVersion === 3 && second.requestId !== first.requestId, "续轮关联");
   const tool = { type: "tool", name: "search_trains", callId: "x" };
+  for (const [outcome, label] of [["DATE_REQUIRED", "出发日，未查车"], ["DESTINATION_REQUIRED", "终点，未查车"], ["ALREADY_REQUESTED", "未重复查询"]]) {
+    stream({ ...tool, callId: outcome, phase: "start" });
+    stream({ ...tool, callId: outcome, phase: "end", outcome });
+    await until(() => status.textContent.includes(label), outcome);
+    check(!status.textContent.includes("已完成"), "缺项与重复请求不得误报完成");
+  }
   stream({ ...tool, phase: "start" });
   await until(() => status.textContent.includes("查询车次与票价"), "工具开始");
   stream({ ...tool, phase: "end", outcome: "MATCHED" });

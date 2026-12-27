@@ -5,6 +5,8 @@ const local = { mode: "same-origin", credentials: "same-origin", redirect: "erro
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const tools = new Map([["search_city", "查询城市"], ["search_station", "核对车站"], ["search_trains", "查询车次与票价"]]);
 const outcomes = new Map([["NO_MATCH", "没有匹配项"], ["PENDING_DATE", "日期未开放"],
+  ["DATE_REQUIRED", "待确认出发日，未查车"], ["DESTINATION_REQUIRED", "待确认终点，未查车"],
+  ["ALREADY_REQUESTED", "本轮已请求，未重复查询"],
   ["CONNECTION_FAILED", "无法衔接"], ["UPSTREAM_ERROR", "数据暂不可用"]]);
 
 export function cancelAgent(requestId, owner) {
