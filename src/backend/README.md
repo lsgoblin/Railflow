@@ -141,6 +141,10 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 
 `RAILFLOW_AGENT_DIR` 仍指向 `agent`，当前协议只读 `v2/` 下的系统提示、铁路 Skill 和扩展；根目录旧资源仅供已启动的首版进程读取。新协议不回退到旧决策。`RAILFLOW_TEST_CHATS=1` 仅在确认数据库为 `railflow_mvp_test` 并完成 V7 后使用，`-Dtest=ChatDatabaseTest,TripMemoryTest,AgentBoundaryTest,AgentInventoryTest,AgentRailServiceTest` 测试账号隔离、修订、结构化上下文及票态。浏览器离线复验入口为 `src/frontend/tests/agent-check.html?map=offline&terrainPilot=off`，使用模拟数据，不请求真实铁路或云模型。
 
+每轮会重新读取资源，部署和回退必须将对应版本的后端与 `agent/v2` 成套隔离。串行复验[核心对话](../../docs/design/railflow-agent.md#6-核心复验对话)时，检查 `AgentController` 的 INFO 摘要：`outcome` 是终态，`checkpoint` 定位 `model.*` 输出、`receipt.*` 引用、`business.*` 业务条件或 `state.*` 提交；`tool_arguments` 是传入工具的条件无效。`models`、`tools` 为本轮计入预算的派发次数，`bytes` 为累计模型请求字节（不是 token 数），`batches` 是查车回执数。铁路上游调用另按 `rail ... call` 及共享计数核对，缓存命中不等于上游调用。不要开启请求体、模型原文、RPC、认证头或数据库参数日志。失败轮原话只在有界上下文中供续聊，不自动重试；实测要核对历史中实际提交的条件与区间，不能仅统计 result。
+
+`DATE_REQUIRED` / `DESTINATION_REQUIRED` 表示缺出发日依据 / 缺停留后的终点，`ALREADY_REQUESTED` 表示未重复查询。这些通知消耗工具预算，但没有此次铁路调用或新回执。更新后同时部署原生前端并刷新页面，核对工具进度和历史焦点；过期后分别检查单段、方案和全批刷新，订单写入不在此入口范围内。
+
 准备已核验的 Node v24.10.0 和 `@earendil-works/pi-coding-agent` 1.6.1；不使用包装脚本、不读取个人配置。不安装依赖。以功能树根目录为工作目录，按上文设置 JDK17、数据库与铁路环境、打包，然后在 PowerShell 中指定已安装的绝对路径：
 
 ```powershell

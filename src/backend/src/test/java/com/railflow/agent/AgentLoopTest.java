@@ -46,9 +46,9 @@ class AgentLoopTest {
                     """);
             case 2 -> Map.of("tool_calls", List.of(tool(0,"search_city",query),tool(1,"search_station",query)));
             case 3 -> Map.of("tool_calls", List.of(tool(0,"search_trains", """
-                    {"travelDate":"2026-12-28","nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}]}
+                    {"travelDate":"2026-12-28","dateQuote":"2026年12月28日","pricePreference":"省钱","compareSeat":"二等座","limit":1,"nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2},{"cityId":"C"}]}
                     """)));
-            case 4 -> Map.of("content", "{\"changes\":{\"travelDate\":\"2026-12-28\",\"pending\":null},\"reply\":\"可以先看看这些组合。\",\"candidateIds\":[\""+id+"\"]}");
+            case 4 -> Map.of("content", "{\"changes\":{\"travelDate\":\"2026-12-28\",\"pending\":null},\"reply\":\"可以先看看这些组合。\",\"receipt\":\"R1\",\"candidateIds\":[\"R1-1\"]}");
             default -> throw new AssertionError();
         };
         String finish = delta.containsKey("content") ? "stop" : "tool_calls";
@@ -99,6 +99,7 @@ class AgentLoopTest {
                         "results",List.of(Map.of("matches",List.of(Map.of("cityId","A"),Map.of("cityId","B"),Map.of("cityId","C")))));
                 JsonNode args = inv.getArgument(1);
                 assertEquals(2, args.at("/nodes/1/stayDays").intValue());
+                assertFalse(args.has("dateQuote") || args.has("limit") || args.has("pricePreference") || args.has("compareSeat"));
                 return Map.of("status","MATCHED","datasetVersion","fixture", "candidates",List.of(
                         Map.of("id",id,"plan",Map.of("status","MATCHED","legs",List.of(),"trains",List.of(
                                 Map.of("tickets",Map.of("queriedAt",java.time.OffsetDateTime.now().toString())))))));
@@ -106,13 +107,26 @@ class AgentLoopTest {
             var first = turn("帮我规划一下从厦门到杭州的旅行，中途经过福州，停留两天，尽量便宜。", null);
             assertEquals("出发日期",first.at("/task/pending").asText());
             verifyNoInteractions(railway);
-            var second = turn("12月28日",first.path("conversationId").asText());
+            var second = turn("2026年12月28日，优先省钱",first.path("conversationId").asText());
+            assertEquals("省钱",second.at("/task/pricePreference").asText());
             assertEquals(id, second.at("/candidates/0/id").textValue());
             assertEquals(4, sent.size());
             assertTrue(sent.get(1).contains("福州"));
-            for (var body : sent) {
+            var last=json.readTree(sent.get(3));
+            assertEquals("none",last.path("tool_choice").asText());
+            assertTrue(last.at("/messages/0/content").asText().contains("uncommitted"));
+            assertTrue(last.at("/messages/0/content").asText().contains("# 铁路旅行"));
+            assertTrue(last.path("tools").toString().contains("dateQuote"));
+            assertTrue(last.path("messages").toString().contains("R1-1"));
+            assertFalse(last.toString().contains(id));
+            for (int i=0;i<sent.size();i++) {
+                var body=sent.get(i);
                 assertFalse(body.contains("<cwd>") || body.contains("probe-only-key"));
-                assertEquals(3,json.readTree(body).path("tools").size());
+                var offered=json.readTree(body).path("tools");
+                var names=new HashSet<String>();
+                offered.forEach(tool->names.add(tool.at("/function/name").asText()));
+                assertEquals(i==0 ? Set.of("search_city","search_station") : AgentTurn.TOOLS,names);
+                assertEquals(names.size(),offered.size());
             }
         } finally { server.stop(0); }
     }

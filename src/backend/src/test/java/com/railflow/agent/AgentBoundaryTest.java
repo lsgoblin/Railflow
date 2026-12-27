@@ -132,7 +132,7 @@ class AgentBoundaryTest {
         memory.apply(json.createObjectNode());
         for (String claim:java.util.List.of("G5204 全程 19 元","有票","全网最低","已保存","剩余三张","Ｇ１２３",
                 "这班车票很充足，要选它吗？","这趟车比其他方案便宜，要选它吗？","要选票量充足的这班车吗？","要选比其他方案便宜的这班车吗？",
-                "要选余票很多的这班车吗？","要选更舒适的该趟列车吗？",
+                "要选余票很多的这班车吗？","要选更舒适的该趟列车吗？","车票都卖完了要换日期吗？",
                 "二等座已经卖光了，首选方案最划算。","这班列车座席全部订满。","建议选第二个，因为更省钱。","建议选早班，商务座还剩很多空位。"))
             assertThrows(ApiException.class,()->AgentResult.resolve(json,json.createObjectNode().put("reply",claim),null,memory));
         assertThrows(ApiException.class,()->memory.apply(json.readTree("{\"changes\":{\"pending\":\"G5204 有票，19 元\"}}")));
@@ -151,6 +151,11 @@ class AgentBoundaryTest {
         var result=AgentResult.resolve(json,answer,batch,memory);
         assertEquals("c",result.at("/candidates/0/id").asText());
         assertTrue(result.get("reply").asText().contains("方案 2") && result.get("reply").asText().contains("10.00"));
+        var withComparison=(com.fasterxml.jackson.databind.node.ObjectNode)batch.deepCopy();
+        withComparison.set("compareSeat",answer.remove("compareSeat"));
+        assertEquals(result,AgentResult.resolve(json,answer,withComparison,memory));
+        assertFalse(memory.current().has("seatType"));
+        answer.put("compareSeat","二等座");
         answer.put("receipt","forged");
         assertThrows(ApiException.class,()->AgentResult.resolve(json,answer,batch,memory));
         answer.remove("receipt");
@@ -179,6 +184,57 @@ class AgentBoundaryTest {
         }
         assertThrows(ApiException.class,()->turn.batch(json.createObjectNode()));
         assertEquals("MATCHED",turn.batch(json.createObjectNode().put("receipt","alternative")).get("status").textValue());
+    }
+
+    @Test void shortReferencesRemainScopedAndDoNotExpandTheRequestedCount() throws Exception {
+        var turn=turn(OutputStream.nullOutputStream());
+        var memory=new TripMemory(json,"{}",1);
+        memory.apply(json.createObjectNode());
+        var batch=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
+            {"datasetVersion":"test","status":"MATCHED","candidates":[
+              {"id":"abc","plan":{"status":"MATCHED"}}, {"id":"def","plan":{"status":"MATCHED"}}]}
+            """);
+        turn.register(batch,json.createObjectNode(),1);
+        var view=AgentResult.summary(batch);
+        assertEquals("R1-2",view.at("/candidates/1/id").asText());
+        assertFalse(view.toString().contains("def"));
+        var answer=json.createObjectNode().put("reply","请核对行程。").put("receipt","R1");
+        var ids=answer.putArray("candidateIds").add("R1-2").add("R1-1");
+        var out=AgentResult.resolve(json,answer,turn.batch(answer),memory);
+        assertEquals(1,out.path("candidates").size());
+        assertEquals("def",out.at("/candidates/0/id").asText());
+        ids.add("R2-1");
+        assertEquals("receipt.candidate",assertThrows(AgentRejection.class,()->AgentResult.resolve(json,answer,batch,memory)).checkpoint);
+        answer.put("receipt","bad-secret");
+        assertEquals("receipt.unknown",assertThrows(AgentRejection.class,()->turn.batch(answer)).checkpoint);
+        assertFalse(turn.duplicate("search_city",json.readTree("{\"queries\":[\"厦门\"]}")));
+        assertTrue(turn.duplicate("search_city",json.readTree("{\"queries\":[\"厦门\"]}")));
+        assertFalse(turn.duplicate("search_station",json.readTree("{\"queries\":[\"厦门\"]}")));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void incompleteQuerySpendsToolBudgetButNeverCallsRailway(boolean dated) throws Exception {
+        var rpc=mock(PiRpcClient.class);
+        var capability=new AtomicReference<String>();
+        when(manager.start(anyString(),anyString(),anyString())).thenAnswer(inv->{capability.set(inv.getArgument(1));return rpc;});
+        when(rpc.prompt(anyString(),any())).thenAnswer(inv->{
+            java.util.function.Consumer<JsonNode> events=inv.getArgument(1);
+            events.accept(json.createObjectNode().put("type","tool_execution_start").put("toolCallId","test").put("toolName","search_trains"));
+            var callback=request("""
+                    {"callId":"test","args":{"travelDate":"2026-12-29","nodes":[{"cityId":"A"},{"cityId":"B","stayDays":2}]}}
+                    """);
+            callback.removeHeader("Origin");
+            callback.addHeader("Authorization","Bearer "+capability.get());
+            JsonNode result=json.valueToTree(controller.tool("search_trains",callback,new MockHttpServletResponse()));
+            assertEquals(dated ? "DESTINATION_REQUIRED" : "DATE_REQUIRED",result.path("outcome").asText());
+            assertFalse(result.path("data").has("receipt"));
+            return dated ? "{\"changes\":{\"pending\":\"destination\"}}" : "{\"changes\":{\"pending\":\"travelDate\"}}";
+        });
+        var response=new MockHttpServletResponse();
+        controller.turn(request(body.replace("厦门到杭州",(dated ? "2026年12月29日" : "")+"厦门出发，杭州停两天")),response);
+        assertTrue(response.getContentAsString().contains("\"type\":\"result\""));
+        verifyNoInteractions(rail);
     }
 
     @Test void sameSessionSingleFlightAndOnlyItsCancellationStopsTheProcess() throws Exception {

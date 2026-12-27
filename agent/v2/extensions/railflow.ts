@@ -9,7 +9,9 @@ const directory = {
 const trains = {
   type: "object", additionalProperties: false, required: ["travelDate", "nodes"],
   properties: {
-    travelDate: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    travelDate: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", description: "旅客明确给出的出发日；缺少时补问，不调用。" },
+    dateQuote: { ...term, description: "新增或改日期时必须逐字引用用户日期片段，例如 明天、29号、12月29日，不含出发等其他字。继承任务日期可省略。" },
+    limit: { type: "integer", minimum: 1, maximum: 4, description: "用户要求几个方案就填几，未指定可省略。" },
     nodes: {
       type: "array", minItems: 2, maxItems: 6,
       items: {
@@ -20,7 +22,9 @@ const trains = {
         },
       },
     },
-    seatType: { type: "string", minLength: 1, maxLength: 16 },
+    pricePreference: { type: "string", minLength: 1, maxLength: 100, description: "本轮明确的价格偏好，逐字引用旅客原话。仅为偏好，不是预算。" },
+    compareSeat: { type: "string", minLength: 1, maxLength: 16, description: "要比较公布价的席别。仅比较不限定时只填本字段，不填 seatType。" },
+    seatType: { type: "string", minLength: 1, maxLength: 16, description: "旅客限定只看某席别时填写；仅比较价格请省略。" },
     availableOnly: { type: "boolean" },
     minimumTransferMinutes: { type: "integer", minimum: 1, maximum: 2147483647 },
     earliest: time, latest: time,
@@ -32,7 +36,7 @@ const tools = [
   ["search_station", "有指定站或需要消歧时，批量核对站名、站码及所属城市。", {
     ...directory, properties: { ...directory.properties, cityId: term },
   }],
-  ["search_trains", "按日期和已知目录 ID 查有序全程。返回 receipt、候选 id、区间、衔接及分席公布价。可复用 task.last.query 的有效目录 ID。", trains],
+  ["search_trains", "查车或重新规划。改时段、增删途经均需用更新后的条件查全程。可复用 task.last.query 的有效 cityId。比较公布价用 compareSeat，限定席别才用 seatType，数量用 limit。返回本轮 receipt 和候选 id，满足需求即引用作答。", trains],
 ] as const;
 
 export default function railflow(pi: ExtensionAPI) {

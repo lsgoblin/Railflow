@@ -3,8 +3,6 @@ package com.railflow.agent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.railflow.common.ApiException;
-import com.railflow.common.ErrorCode;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.*;
@@ -13,10 +11,10 @@ import java.util.regex.Pattern;
 
 /** Pi supplies conversational prose and references, never executable commands or raw railway facts. */
 final class AgentResult {
-    private static final Set<String> FIELDS = Set.of("trip","changes","reply","receipt","candidateIds","focus","missing","compareSeat");
+    private static final Set<String> FIELDS = Set.of("trip","tripQuote","changes","clear","reply","receipt","candidateIds","focus","missing","compareSeat","dateQuote");
     // Validate the output channel, never classify the user's input or decide what to ask.
     private static final Pattern CLAIM = Pattern.compile("[\\p{N}¥￥$折{}<>]|[零〇一二三四五六七八九十百千万两半]+(?:点|时|分|秒|席|趟|班|座|列|块|角|张|元)|"
-            + "有票|无票|票量|票源|库存|充足|富余|[售卖抢订]光|售罄|余量|有座|售完|可购|可买|停运|开行|准点|全网|最[早晚快慢低高省划便]|更[省快早低便贵]|已[经保修写预购]|还剩|空位|订满|售出|余下|仅剩|比.+(?:便宜|省钱|划算|低|贵|快)");
+            + "有票|无票|没票|票量|票源|库存|充足|富余|[售卖抢订][光完空]|售罄|余量|有座|可购|可买|停运|开行|准点|全网|最[早晚快慢低高省划便]|更[省快早低便贵]|已[经保修写预购]|还剩|空位|订满|售出|余下|仅剩|比.+(?:便宜|省钱|划算|低|贵|快)");
     // A question may ask for passenger preferences, not qualify a specific train or a ranked option.
     private static final Pattern QUESTION = Pattern.compile("(?!.*(?:[这那该此本][班趟列]|本次列车|该车|第.+方案|余票))(?:请问[，,]?)?[^。！？!?；;：:，,、\\r\\n]+[?？]");
     // Advice can describe a next step or trade-off, not assert a property of a specific journey.
@@ -35,31 +33,39 @@ final class AgentResult {
     static JsonNode summary(JsonNode data) {
         if (!data.has("candidates")) return data;
         ObjectNode copy = data.deepCopy();
+        int number=0;
+        var ids=copy.putArray("candidateIds");
         for (var candidate : copy.path("candidates")) {
+            if (candidate.hasNonNull("id")) {
+                String id=copy.path("receipt").asText()+"-"+(++number);
+                ((ObjectNode)candidate).put("id",id);
+                ids.add(id);
+            }
             var plan = (ObjectNode)candidate.get("plan");
             plan.remove(List.of("trains", "bookingDates", "sources"));
         }
+        copy.put("note","请核对本轮 message：changes 记录全部增量，特别是撤销及价格偏好原话 pricePreference。仅比较席别时用 compareSeat，不要把偏好改为硬限制。");
         return copy;
     }
 
-    private static ApiException invalid() { return new ApiException(ErrorCode.AI_INVALID_RESPONSE); }
-
     static ObjectNode resolve(ObjectMapper json, ObjectNode answer, JsonNode batch, TripMemory memory) {
-        answer.fieldNames().forEachRemaining(k -> { if (!FIELDS.contains(k)) throw invalid(); });
+        answer.fieldNames().forEachRemaining(k -> { if (!FIELDS.contains(k)) throw new AgentRejection("model.unknownField"); });
         var result = json.createObjectNode();
         var selected = result.putArray("candidates");
         String prose=answer.path("reply").textValue();
-        if (prose==null || prose.isBlank() || prose.length()>600) throw invalid();
+        var pending=answer.at("/changes/pending");
+        if (prose==null && !answer.has("reply") && (batch!=null || answer.has("focus") || answer.has("missing") || pending.isTextual())) prose="";
+        if (prose==null || prose.length()>600) throw new AgentRejection("model.reply");
         // Numeric and railway assertions have no free-text channel. Keep verified cards if commentary fails closed.
         var out=new StringJoiner("\n");
         for (var sentence:prose.strip().split("(?<=[。！？!?])")) {
             if (safeText(sentence) && (QUESTION.matcher(sentence.strip()).matches() || ADVICE.matcher(sentence.strip()).matches())) out.add(sentence.strip());
         }
         if (answer.has("missing")) {
-            if (batch!=null || answer.has("focus")) throw invalid();
+            if (batch!=null || answer.has("focus")) throw new AgentRejection("receipt.historyConflict");
             var ref=answer.get("missing");
             int count=memory.optionCount(ref);
-            if (ref.path("number").intValue()<=count) throw invalid();
+            if (ref.path("number").intValue()<=count) throw new AgentRejection("receipt.notMissing");
             out.add("历史批次 "+ref.get("batch").asText()+" 共有 "+count+" 个方案，没有第 "+ref.get("number").asText()+" 个方案。");
         }
         if (answer.has("focus")) {
@@ -69,35 +75,57 @@ final class AgentResult {
             for (var t:option.path("segments")) route.add(t.path("trainCode").asText()+" "+t.path("from").asText()+" → "+t.path("to").asText()
                     +"（"+t.path("departureAt").asText()+" 至 "+t.path("arrivalAt").asText()+"）");
             out.add("历史批次 "+ref.path("batch").asText()+" 的方案 "+ref.path("number").asText()+"："+route+"。余票以刷新为准。");
+            var fares=new StringJoiner("、");
+            JsonNode lowest=null;
+            for (var fare:option.path("fares")) {
+                if (fare.path("missingPrices").asInt(-1)!=0 || !fare.path("total").isTextual()) continue;
+                fares.add(fare.path("seatType").asText()+" ¥"+fare.path("total").asText());
+                if (lowest==null || new BigDecimal(fare.path("total").asText()).compareTo(new BigDecimal(lowest.path("total").asText()))<0) lowest=fare;
+            }
+            out.add(fares.length()==0 ? "该项没有完整的历史公布价。" : "该项历史全程公布价："+fares+"。");
+            if (lowest!=null && memory.current().has("pricePreference"))
+                out.add("历史比价："+compare(memory.options(ref),lowest.path("seatType").asText()));
             result.set("focus",ref);
         }
         var ids=answer.path("candidateIds");
         if (batch==null) {
-            if (!ids.isMissingNode() || answer.has("receipt") || answer.has("compareSeat")) throw invalid();
+            if (!ids.isMissingNode() || answer.has("receipt") || answer.has("compareSeat")) throw new AgentRejection("receipt.absent");
         } else {
             for (String field:List.of("status","datasetVersion","serverTime","query")) if (batch.has(field)) result.set(field,batch.get(field));
-            if (answer.has("receipt") && !answer.get("receipt").equals(batch.get("receipt"))) throw invalid();
+            if (answer.has("receipt") && !answer.get("receipt").equals(batch.get("receipt"))) throw new AgentRejection("receipt.mismatch");
             if ("MATCHED".equals(batch.path("status").asText())) {
                 var budget=memory.current().path("budget");
                 String seat=memory.current().path("seatType").textValue();
                 if (budget.isTextual() && (ids.isMissingNode() || ids.isArray() && ids.isEmpty()) && !answer.has("compareSeat")) {
-                    for (var c:batch.path("candidates")) if (withinBudget(c,budget.asText(),seat)) throw invalid();
+                    for (var c:batch.path("candidates")) if (withinBudget(c,budget.asText(),seat)) throw new AgentRejection("business.omittedAffordable");
                     return result.put("status","NO_MATCH").put("reply",out.add("本批没有可核实的预算内全程报价，缺价不视为符合预算。").toString());
                 }
-                if (!ids.isArray() || ids.isEmpty() || ids.size()>4) throw invalid();
+                if (!ids.isArray() || ids.isEmpty() || ids.size()>4) throw new AgentRejection("model.selection");
                 var seen = new HashSet<String>();
                 for (var id:ids) {
-                    if (!id.isTextual() || !seen.add(id.textValue())) throw invalid();
+                    if (!id.isTextual()) throw new AgentRejection("model.candidateId");
                     JsonNode found=null;
-                    for (var c:batch.path("candidates")) if (id.equals(c.get("id")) && "MATCHED".equals(c.at("/plan/status").asText())) found=c;
-                    if (found==null) throw invalid();
-                    if (budget.isTextual() && !withinBudget(found,budget.asText(),seat)) throw invalid();
-                    selected.add(found);
+                    int number=0;
+                    for (var c:batch.path("candidates")) {
+                        String ref=batch.path("receipt").asText()+"-"+(++number);
+                        if ((id.equals(c.get("id")) || batch.has("receipt") && ref.equals(id.textValue()))
+                                && c.hasNonNull("id") && "MATCHED".equals(c.at("/plan/status").asText())) found=c;
+                    }
+                    if (found==null) throw new AgentRejection("receipt.candidate");
+                    if (!seen.add(found.path("id").asText())) throw new AgentRejection("model.candidateId");
+                    if (budget.isTextual() && !withinBudget(found,budget.asText(),seat)) throw new AgentRejection("business.budget");
+                    if (selected.size()<batch.path("limit").asInt(4)) selected.add(found);
                 }
-                if (answer.has("compareSeat")) out.add(compare(selected,answer.path("compareSeat").textValue()));
+                var comparison=answer.has("compareSeat") ? answer.get("compareSeat") : batch.get("compareSeat");
+                if (comparison!=null && selected.size()>1) out.add(compare(selected,comparison.textValue()));
+                if (memory.priorFocus()!=null) {
+                    var ref=memory.priorFocus();
+                    out.add("上一焦点为批次 "+ref.path("batch").asText()+" 的方案 "+ref.path("number").asText()+"，以下为重新核验的方案。");
+                    result.set("priorFocus",ref);
+                }
                 if (out.length()==0) out.add("请核对下列区间与公布价。");
             } else {
-                if (!ids.isMissingNode() || answer.has("compareSeat")) throw invalid();
+                if (!ids.isMissingNode() || answer.has("compareSeat")) throw new AgentRejection("receipt.incomplete");
                 var prefix=batch.path("candidates").path(0);
                 String reason=prefix.at("/plan/reason").asText();
                 out.add(switch (batch.path("status").asText()) {
@@ -110,12 +138,25 @@ final class AgentResult {
                         case "TIMEOUT", "SEARCH_TIMEOUT" -> "铁路查询超时，请重试。";
                         default -> "铁路数据暂不可用，无法核实全程。";
                     };
-                    default -> throw invalid();
+                    default -> throw new AgentRejection("receipt.status");
                 });
                 if (!prefix.at("/plan/trains").isEmpty()) selected.add(prefix);
             }
         }
-        if (out.length()==0) throw invalid();
+        if (out.length()==0 && pending.isTextual()) {
+            // Pi chooses the question. Only render known field references, never discarded model prose.
+            String question=switch (TripMemory.pendingKey(pending)) {
+                case "destination" -> "接下来想去哪里？";
+                case "origin" -> "准备从哪里出发？";
+                case "travelDate" -> "您打算哪天出发？";
+                case "via" -> "途经和停留安排还保留吗？";
+                default -> "";
+            };
+            if (!question.isEmpty()) out.add(question);
+        }
+        if (out.length()==0 && memory.revised() && !memory.current().has("pending"))
+            out.add("已更新出行条件，本轮未查车。");
+        if (out.length()==0) throw new AgentRejection(pending.isTextual() ? "model.questionFiltered" : "model.proseFiltered");
         return result.put("reply",out.toString());
     }
 
@@ -127,7 +168,7 @@ final class AgentResult {
     }
 
     private static String compare(JsonNode candidates,String seat) {
-        if (seat==null || seat.isBlank()) throw invalid();
+        if (seat==null || seat.isBlank()) throw new AgentRejection("model.compareSeat");
         var costs=new TreeMap<BigDecimal,List<Integer>>();
         int i=0, count=0;
         for (var c:candidates) {
@@ -175,6 +216,7 @@ final class AgentResult {
             case "dataset_changed" -> "车站目录已更新，请重新查询。";
             case "expired" -> "余票信息已过期，请重新查询。";
             case "tool_failure" -> "查询工具暂时无法完成请求，请核对条件或手动查车。";
+            case "tool_arguments" -> "查询条件格式不正确，请核对条件或手动查车。";
             default -> "未能核实规划结果，请稍后重试或手动查车。";
         };
     }

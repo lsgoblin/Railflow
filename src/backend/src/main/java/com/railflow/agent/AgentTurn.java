@@ -32,7 +32,9 @@ final class AgentTurn {
     private final Set<String> calls = new HashSet<>();
     private final Map<String,String> started = new HashMap<>();
     private final Map<String,JsonNode> batches = new java.util.LinkedHashMap<>();
-    private int dispatched, inputBytes;
+    private final Map<String,Set<JsonNode>> queries = new HashMap<>();
+    private JsonNode context;
+    private int dispatched, models, inputBytes;
     private String dataset;
     private final AtomicReference<String> stopped = new AtomicReference<>();
     private final AtomicReference<Runnable> cancelModel = new AtomicReference<>();
@@ -51,6 +53,21 @@ final class AgentTurn {
     }
 
     String reason() { return stopped.get(); }
+
+    synchronized void context(JsonNode input) { context = input; }
+
+    synchronized int remaining() { return 6 - dispatched; }
+
+    synchronized boolean hasDateSource() { return context!=null && TripMemory.hasDateSource(context); }
+    synchronized boolean hasFocus() { return context!=null && context.at("/task/focusedPlan").isObject(); }
+
+    synchronized boolean dateSupported(JsonNode day, JsonNode quote) {
+        return TripMemory.dateSupported(context, day, quote);
+    }
+
+    synchronized String usage() {
+        return "models=" + models + " tools=" + (dispatched - models) + " bytes=" + inputBytes + " batches=" + batches.size();
+    }
 
     void attach(PiRpcClient rpc) {
         client = rpc;
@@ -92,6 +109,7 @@ final class AgentTurn {
             throw new ApiException(ErrorCode.AI_TOOL_NOT_ALLOWED);
         }
         dispatch();
+        models++;
         inputBytes += bytes;
         cancelModel.set(cancel);
     }
@@ -136,12 +154,24 @@ final class AgentTurn {
         if (name.equals("search_trains")) batches.put(result.path("receipt").asText(),result);
     }
 
+    synchronized void register(ObjectNode batch, ObjectNode args, int limit) {
+        String ref = "R" + (batches.size()+1);
+        batch.put("receipt",ref);
+        batch.set("query",args);
+        batch.put("limit",limit);
+        receipt("search_trains",batch);
+    }
+
+    synchronized boolean duplicate(String name, JsonNode args) {
+        return !queries.computeIfAbsent(name, ignored -> new HashSet<>()).add(args);
+    }
+
     synchronized String dataset() { return dataset; }
 
     synchronized JsonNode batch(JsonNode answer) {
         if (!answer.has("receipt") && batches.size()<2) return batches.values().stream().findFirst().orElse(null);
         var batch=batches.get(answer.path("receipt").textValue());
-        if (batch==null) throw new ApiException(ErrorCode.AI_INVALID_RESPONSE);
+        if (batch==null) throw new AgentRejection(answer.has("receipt") ? "receipt.unknown" : "receipt.ambiguous");
         return batch;
     }
 

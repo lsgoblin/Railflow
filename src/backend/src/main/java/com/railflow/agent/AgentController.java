@@ -17,7 +17,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
-import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.context.annotation.Profile;
@@ -27,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 @Profile("web")
 @RequestMapping("/api/agent")
 class AgentController {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AgentController.class);
     private final ObjectMapper json;
     private final AgentModel model;
     private final PiProcessManager manager;
@@ -199,6 +199,7 @@ class AgentController {
         try { round = history.begin(state,turn,expected,message); }
         catch (RuntimeException ex) { processes.release(); throw ex; }
         boolean saved = false;
+        String stage = "pi.start";
         ScheduledFuture<?> alarm = null, heartbeat = null;
         try {
             alarm = timer.schedule(() -> turn.stop("time_budget"), 75, TimeUnit.SECONDS);
@@ -211,26 +212,42 @@ class AgentController {
                 heartbeat = timer.scheduleWithFixedDelay(() -> turn.emit("progress",
                         json.createObjectNode().put("message", "仍在核对本轮请求…")), 5, 5, TimeUnit.SECONDS);
                 running.put(turn.token, turn);
+                stage = "state.context";
                 var memory = new TripMemory(json,round.chat().memory(),round.user().seq());
                 var input = memory.input(json,round);
+                turn.context(input);
                 turn.emit("progress", json.createObjectNode().put("message", "正在核对出行条件…"));
+                stage = "pi.rpc";
                 String raw = rpc.prompt(json.writeValueAsString(input), turn::event);
                 running.remove(turn.token);
                 turn.check();
+                stage = "model.json";
                 var answer = json.readTree(raw);
                 if (!(answer instanceof ObjectNode payload)) throw invalid();
-                memory.apply(answer);
+                for (String optional:List.of("trip","changes","focus","missing","compareSeat","receipt","candidateIds","dateQuote"))
+                    if (payload.path(optional).isNull()) payload.remove(optional);
+                stage = "receipt.batch";
                 var batch = turn.batch(payload);
+                stage = "model.changes";
+                if (batch!=null) memory.bindQuery(payload,batch,railway);
+                memory.prepare(input,payload);
+                memory.apply(answer);
+                memory.checkSources(input,payload,batch);
+                stage = "business.query";
                 if (batch!=null) railway.verifyConditions(memory.current(),batch.path("query"),batch.path("datasetVersion").asText());
+                stage = "model.result";
                 var result = AgentResult.resolve(json,payload,batch,memory);
+                stage = "receipt.projection";
                 if (result.has("datasetVersion")) {
                     railway.verifyVersion(result.path("datasetVersion").asText());
                     AgentInventory.expose(result,java.time.OffsetDateTime.now(TripMemory.ZONE));
                     if (!result.path("candidates").isEmpty()) result.put("batch",round.user().seq());
                 }
+                stage = "state.commit";
                 memory.remember(result);
                 var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),memory.state.toString());
                 saved = true;
+                stage = "delivered";
                 result.set("task",memory.current());
                 result.set("item",json.valueToTree(item));
                 turn.emit("text", json.createObjectNode().put("text", result.get("reply").textValue()));
@@ -239,6 +256,8 @@ class AgentController {
         } catch (UncheckedIOException disconnected) {
             turn.stop("disconnected");
         } catch (IOException | RuntimeException ex) {
+            if (ex instanceof AgentRejection rejection) stage = rejection.checkpoint;
+            if (stage.equals("state.commit")) LOG.warn("Agent state.commit failed");
             if (ex instanceof ApiException error && error.code()==ErrorCode.CHAT_CONFLICT) turn.stop("conflict");
             if (!response.isCommitted()) throw new ApiException(ErrorCode.AI_NOT_CONFIGURED, "旅行智能体暂不可用，请使用手动查车");
             if (ex instanceof ApiException error && error.code() == ErrorCode.DATASET_NOT_ACTIVE) turn.stop("dataset_changed");
@@ -256,7 +275,9 @@ class AgentController {
                 }
             } catch (RuntimeException ignored) {
                 // Deleted, superseded or unavailable: the durable interruption is already safe to recover.
+                LOG.warn("Agent state.interruption not committed");
             } finally {
+                LOG.info("Agent turn outcome={} checkpoint={} {}", saved ? "result" : Objects.toString(turn.reason(),"invalid_response"), stage, turn.usage());
                 turn.stop("finished");
                 history.release(state,turn);
                 processes.release();
@@ -299,20 +320,50 @@ class AgentController {
         var event = json.createObjectNode().put("callId", id).put("name", name);
         turn.emit("tool", event.put("phase", "start"));
         try {
-            JsonNode data = json.valueToTree(railway.execute(name, body.get("args"), turn::check, turn.dataset()));
+            var args = (ObjectNode)body.get("args");
+            int limit = 4;
+            var selection=json.createObjectNode();
             if (name.equals("search_trains")) {
-                var batch = (ObjectNode)data;
-                batch.put("receipt",UUID.randomUUID().toString());
-                batch.set("query",body.get("args"));
+                for (String key:List.of("pricePreference","compareSeat")) {
+                    var value=args.remove(key);
+                    if (value==null) continue;
+                    if (!value.isTextual() || value.asText().isBlank() || value.asText().length()>(key.equals("compareSeat")?16:100)) throw invalid();
+                    selection.set(key,value);
+                }
+                var quote = args.remove("dateQuote");
+                if (!turn.dateSupported(args.path("travelDate"),quote))
+                    return notice(turn,event,id,"DATE_REQUIRED");
+                var nodes=args.path("nodes");
+                if (nodes.isArray() && !nodes.isEmpty() && nodes.get(nodes.size()-1).has("stayDays"))
+                    return notice(turn,event,id,"DESTINATION_REQUIRED");
+                if (args.has("limit")) {
+                    limit = index(args,"limit");
+                    if (limit<1 || limit>4) throw invalid();
+                    args.remove("limit");
+                }
             }
-            turn.receipt(name, data);
+            if (turn.duplicate(name,args)) return notice(turn,event,id,"ALREADY_REQUESTED");
+            JsonNode data = json.valueToTree(railway.execute(name, args, turn::check, turn.dataset()));
+            if (name.equals("search_trains")) {
+                ((ObjectNode)data).setAll(selection);
+                turn.register((ObjectNode)data,args,limit);
+            }
+            else turn.receipt(name, data);
             String outcome = data.path("status").asText("OK");
             turn.emit("tool", event.put("phase", "end").put("outcome", outcome));
             return Map.of("callId", id, "outcome", outcome, "data", AgentResult.summary(data));
         } catch (RuntimeException ex) {
-            turn.stop(ex instanceof ApiException error && error.code() == ErrorCode.DATASET_NOT_ACTIVE
-                    ? "dataset_changed" : "tool_failure");
+            turn.stop(ex instanceof ApiException error ? switch (error.code()) {
+                case DATASET_NOT_ACTIVE -> "dataset_changed";
+                case VALIDATION_FAILED -> "tool_arguments";
+                default -> "tool_failure";
+            } : "tool_failure");
             throw new ApiException(ErrorCode.AI_UNAVAILABLE);
         }
+    }
+
+    private Object notice(AgentTurn turn,ObjectNode event,String id,String outcome) {
+        turn.emit("tool",event.put("phase","end").put("outcome",outcome));
+        return Map.of("callId",id,"outcome",outcome,"data",Map.of("status",outcome));
     }
 }

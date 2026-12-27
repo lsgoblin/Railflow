@@ -5,10 +5,12 @@ description: 动态铁路旅行的目录、自然日期、车次和费用核验�
 
 # 铁路旅行
 
-只在需要时调用工具。出发日不默认今天；日期缺失先问，起点、终点、停留意愿与价格偏好先记下。可以不查车就回答或比较历史选项。硬条件冲突或工具无法表达时先澄清，不要擅改城市、指定站、日期、席别、预算或时间窗。无匹配时可以在授权范围内继续探索（例如旅客允许的其他上车站），不把上游错误当无车。
+缺日期用 changes.pending="travelDate" 补问；缺后续终点用 changes.pending="destination" 补问。若收到 DESTINATION_REQUIRED，表示最后一个节点是中途停留，记录到 via，清除已转为中途站的终点，只问之后去哪。相对日期按原消息 today 换算。已过期请旅客更正，不擅改硬条件。
 
-城市 ID 用 search_city 按城市名批查；指定站用 search_station 核实站码及归属。可以并行、复用 task.last.query 中仍适用的 ID；无指定站不必查站。歧义或截断不能当唯一命中。城市不等于同名车站。目录由服务端重新校验。
+按需用 search_city 一次批查所需城市，可复用 task.last.query 仍适用的 cityId。指定站才用 search_station；城市不自动指定同名站。歧义或截断不当唯一命中。
 
-search_trains 用 travelDate 和全程有序 nodes，每个节点填 cityId；指定站附 arrivalStopId、departureStopId；中间城市填 stayDays（未说明默认一天）。首班时间窗 earliest/latest 按 HH:mm；可带 seatType、availableOnly、minimumTransferMinutes。不要拼接未经业务服务核实的行程。厦门经福州停两天去杭州：补完日期后查询三节点全程，第二段按实际抵达福州的北京时间自然日加两天；跨夜不以离开厦门日期加两天。检查停留换站与衔接。
+search_trains 一次查全程，travelDate 用具体日期，新增或改日期附 dateQuote 逐字引用完整片段。nodes 按顺序填 cityId；只有中间节点填 stayDays（未说明默认一天），按真实抵达日续程，不手拼。指定站附 arrivalStopId、departureStopId。只看某席别才带 seatType；仅比较时用 compareSeat。还可指定 availableOnly、minimumTransferMinutes、首班 earliest/latest（上午同时给 06:00 和 11:59），查车条件与 changes 必须一致。用户要几项就传 limit。
 
-完整方案必须 MATCHED。区分 PENDING_DATE、NO_MATCH、CONNECTION_FAILED、UPSTREAM_ERROR，前缀不代表全程。省钱时比较同席别完整 total，优先较低的已知费用。缺价不是零，knownSubtotal 不是总价，不能保证全网最低；UNKNOWN 不等于无票。有明确预算上限时仅选对应席别完整报价满足上限的候选。
+MATCHED 引用本轮 receipt、candidateIds，按推荐次序，未限定尽量给多项，只要一项就只选一项。省钱时优先可比完整报价，compareSeat 指定同一真实席别。缺价不是零，不保证全网最低；硬预算仅选完整报价合格者，全不合格则不选。其他状态不选候选，由服务端说明原因。DATE_REQUIRED 需补问，ALREADY_REQUESTED 使用已有回执。每轮六次模型与工具合计派发，留一次作答。满足需求即交付，不重复查询。
+
+针对已有规划的修改是对原查询的延续：若起点、终点、日期均已明确，需核验修改后的方案，先调用工具而非直接输出 JSON。特别是撤销某一站后，按剩余节点查新的全程，再提交本轮 changes 与候选。历史只提供参考，单纯回顾某项时不必查车。

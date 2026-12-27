@@ -64,11 +64,18 @@ class AgentModel {
         String prompt = system.path("content").asText("").replaceFirst("(?s)\\s*<cwd>.*?</cwd>\\s*$", "");
         if (prompt.isBlank() || prompt.contains("<cwd>")) throw denied();
         system.put("content", prompt);
-        ObjectNode body = json.createObjectNode().put("model", MODEL).put("stream", true).put("max_tokens", 1024);
+        ObjectNode body = json.createObjectNode().put("model", MODEL).put("stream", true).put("max_tokens", 1024).put("temperature",0);
         body.putObject("thinking").put("type", "disabled");
         body.putObject("stream_options").put("include_usage", true);
         body.set("messages", messages);
-        body.set("tools", tools);
+        // Keep the Pi allowlist intact. Do not advertise a search the date guard cannot authorize.
+        boolean canSearch=turn.hasDateSource();
+        if (!canSearch) system.put("content",prompt+"\n本轮权限：无可核验的出发日，仅可核对目录。规划时先记录旅客已给的条件、停留和偏好，补问出发日期，不尝试查车。");
+        else if (turn.hasFocus()) system.put("content",prompt+"\n当前焦点：task.focusedPlan 是上一方案和原查询参数，不是本轮回执。旅客要修改方案时，直接将 query 按新要求修改后调用 search_trains，取得回执才能交付。不要仅更新 changes。仅回顾、咨询时不必查车。");
+        var offered=body.putArray("tools");
+        for (var tool:tools) if (canSearch || !"search_trains".equals(tool.at("/function/name").textValue())) offered.add(tool);
+        // A tool would require another model dispatch to consume its result.
+        if (turn.remaining() <= 2) body.put("tool_choice", "none");
         byte[] encoded = json.writeValueAsBytes(body);
         String text = new String(encoded, StandardCharsets.UTF_8);
         if (!configured() || text.contains(turn.token) || text.contains(key)) throw denied();
