@@ -18,7 +18,9 @@ import { diagnose } from "./ai-diagnosis.js";
 import { railNodes, travelSummary } from "./ai-travel.js";
 import { requestAiRailTurn } from "./ai-rail-turn.js";
 
-import { mountAccount } from "./auth.js?v=20261220-map";
+import { mountAccount } from "./auth.js?v=agent1";
+import { agentCandidates, cancelAgent, requestAgent } from "./agent.js";
+import { mountHistory } from "./agent-history.js";
 
 const $ = (selector) => document.querySelector(selector);
 const api = createApi({ live: true });
@@ -85,6 +87,7 @@ let searchTimer;
 let composingSearch = false;
 let selectedTrain;
 let aiTurn;
+let agentTurn, chats, travelTask;
 let aiDraft;
 let aiQueryDraft;
 let aiPreview;
@@ -113,8 +116,8 @@ const attractions = createAttractions({
   },
   getRoute: () => ({ trip: visibleTrip, version: routeVersion, nodes, plan, entry: trips.get(visibleTrip) }),
   say: (text, extra) => addAiMessage("assistant", text, extra),
-  busy: () => aiTurn?.state.status === "processing",
-  run: (message, forced) => { showTab("ai"); runAi(message, undefined, forced); },
+  busy: () => Boolean(agentTurn),
+  run: message => { showTab("ai"); runAgent(message); },
   fit: points => {
     if (window.matchMedia("(max-width: 767px)").matches) setCollapsed(true);
     map?.fit(mapPadding(), points);
@@ -769,18 +772,19 @@ function showTab(name, focus = false) {
 }
 
 function syncAiInput() {
-  const processing = aiTurn?.state.status === "processing";
-  aiSend.disabled = !catalogStations.length || processing || !aiInput.value.trim();
+  const processing = Boolean(agentTurn);
+  aiSend.disabled = processing || chats?.busy || !aiInput.value.trim();
+  aiInput.disabled = $("#chat-new").disabled = $("#chat-history").disabled = !chats || chats.busy;
   aiCancel.hidden = !processing;
 }
 
 function renderAiTurn(state, retry) {
   savedUi?.render();
   const labels = {
-    processing: state?.phase === "attraction" ? "正在核对停留景点…"
-      : state?.phase === "rail" ? "正在匹配铁路行程…" : "AI 正在理解行程…",
+    processing: state?.message ?? (state?.phase === "attraction" ? "正在核对停留景点…"
+      : state?.phase === "rail" ? "正在匹配铁路行程…" : "AI 正在理解行程…"),
     needs_input: "待补充行程条件。",
-    completed: "本轮已完成。",
+    completed: "",
     failed: state?.message,
     cancelled: state?.reason === "route_changed" ? "行程已手动修改，已结束本轮。" : "已取消本轮。",
   };
@@ -788,8 +792,9 @@ function renderAiTurn(state, retry) {
   aiStatus.dataset.reason = state?.reason ?? "";
   aiStatus.dataset.calls = state?.calls ?? 0;
   aiStatus.dataset.routeVersion = routeVersion;
+  delete aiStatus.dataset.persistedFailure;
   aiStatus.textContent = labels[state?.status] ?? "";
-  const canRecover = state?.status === "failed" || state?.status === "cancelled";
+  const canRecover = retry && (state?.status === "failed" || state?.status === "cancelled");
   aiRecovery.replaceChildren();
   aiRecovery.hidden = !canRecover;
   if (canRecover) {
@@ -802,6 +807,135 @@ function renderAiTurn(state, retry) {
   }
   syncAiInput();
   renderAiSummary();
+}
+
+function resetAgent() {
+  agentTurn?.cancel();
+  travelTask = undefined;
+  lastUnanswered = undefined;
+  aiLog.replaceChildren();
+  aiInput.value = "";
+  renderAiTurn();
+}
+
+async function refreshTickets(batch, option, segment) {
+  if (agentTurn || chats.busy) throw new Error("请等本轮结束后刷新。");
+  const chat = chats.item;
+  const data = await chats.request(`/${chat.id}/batches/${batch}/tickets`, "POST", {
+    baseVersion: chat.version, option, segment,
+  }).catch(e => {
+    if (chats.item === chat && [401,404].includes(e.status)) chats.error(e, chat.id);
+    throw e;
+  });
+  if (chats.item !== chat || data.item.id !== chat.id || data.batch !== batch) return;
+  chats.select(data.item);
+  return data;
+}
+
+function restoreMessages(page, before, earlier) {
+  if (!before) { travelTask = page.task; renderAiSummary(); }
+  const height = aiLog.scrollHeight, top = aiLog.scrollTop;
+  aiLog.querySelector(".chat-earlier")?.remove();
+  const anchor = aiLog.firstChild;
+  if (earlier) {
+    earlier.classList.add("chat-earlier");
+    aiLog.prepend(earlier);
+  }
+  for (const row of page.messages) {
+    const user = addAiMessage("user", row.message);
+    const reply = addAiMessage(row.result?.notice || (row.outcome && row.outcome !== "result") ? "system" : "assistant", row.reply);
+    if (row.result?.candidates?.length) {
+      const cards = agentCandidates(row.result, liveNow, refreshTickets);
+      if (cards) reply.append(cards);
+    }
+    if (anchor) anchor.before(user, reply);
+  }
+  aiLog.scrollTop = before ? top + aiLog.scrollHeight - height : aiLog.scrollHeight;
+}
+
+async function runAgent(message) {
+  if (agentTurn || chats.busy || !message || message.length > aiInput.maxLength) return;
+  const input = aiInput.value;
+  const controller = new AbortController();
+  const owner = chats.owner, conversationId = chats.item?.id;
+  const body = { requestId: crypto.randomUUID(), conversationId, baseVersion: chats.item?.version, routeVersion, message };
+  const state = { status: "processing", calls: 0, message: "正在连接旅行智能体…" };
+  let draft, sent = false;
+  const turn = agentTurn = { cancel };
+  const timer = setTimeout(() => cancel("timeout"), 80000);
+  const current = () => agentTurn === turn && routeVersion === body.routeVersion;
+  const retry = () => runAgent(aiInput.value.trim() || message);
+  function finish(status, reason, message) {
+    clearTimeout(timer);
+    agentTurn = undefined;
+    if (status !== "completed") draft?.remove();
+    renderAiTurn({ ...state, status, reason, message }, retry);
+  }
+  function cancel(reason = "user_cancelled") {
+    if (agentTurn !== turn) return;
+    controller.abort();
+    if (sent) void cancelAgent(body.requestId, owner);
+    if (reason === "timeout") finish("failed", reason, "本轮请求超时，请重试或手动查车。");
+    else if (reason === "disconnected") finish("failed", reason, "对话连接中断，请重试或手动查车。");
+    else finish("cancelled", reason);
+  }
+  function progress(update) {
+    if (!current()) return;
+    if (update.item) return chats.select(update.item);
+    if (update.text != null) {
+      draft ??= addAiMessage("assistant", "");
+      draft.firstElementChild.append(update.text);
+      aiLog.scrollTop = aiLog.scrollHeight;
+    } else {
+      Object.assign(state, update);
+      aiStatus.dataset.calls = state.calls;
+      aiStatus.textContent = state.message;
+    }
+  }
+  // The status line is about to be reused. Keep the server's terminal notice beside its question,
+  // just as restoring this chat would; don't turn a client disconnect into a stored reply.
+  if (aiStatus.dataset.persistedFailure === "true") {
+    addAiMessage("system", aiStatus.textContent);
+    lastUnanswered = undefined;
+  }
+  if (lastUnanswered !== message) addAiMessage("user", message);
+  lastUnanswered = message;
+  renderAiTurn(state);
+  try {
+    const session = await accountUi.refresh();
+    if (!current()) return;
+    if (!session.ok && session.httpStatus !== 401) return finish("failed", "session", "无法核对登录状态，请重试。");
+    sent = true;
+    const result = await requestAgent(body, controller.signal, progress, owner);
+    if (!current()) return;
+    if (result.type === "cancelled") return finish("cancelled", "user_cancelled");
+    if (result.type === "failed") {
+      if (result.httpStatus === 401 || (conversationId && result.httpStatus === 404) || ["deleted","session_expired"].includes(result.error?.code)) {
+        chats.reset();
+        void accountUi.refresh();
+        return renderAiTurn({ status: "failed", message: "对话已失效，请重新输入出行条件。" });
+      }
+      finish("failed", result.error?.code, result.error?.message || "旅行智能体暂不可用，请重试或手动查车。");
+      if (result.conversationId) aiStatus.dataset.persistedFailure = "true";
+      return;
+    }
+    if (result.datasetVersion && context && result.datasetVersion !== context.dataset.version) {
+      return finish("failed", "dataset_changed", "铁路目录已更新，请刷新页面后重查。");
+    }
+    const cards = agentCandidates(result, liveNow, refreshTickets);
+    chats.select(result.item ?? { id: result.conversationId });
+    travelTask = result.task;
+    lastUnanswered = undefined;
+    draft ??= addAiMessage("assistant", "");
+    draft.firstElementChild.textContent = result.reply;
+    if (result.notice) draft.dataset.role = "system";
+    if (cards) draft.append(cards);
+    if (aiInput.value === input) aiInput.value = "";
+    finish("completed");
+    aiLog.scrollTop = Math.min(aiLog.scrollHeight, draft.offsetTop - aiLog.offsetTop);
+  } catch {
+    cancel("disconnected");
+  }
 }
 
 function editAiNode(node, field) {
@@ -839,7 +973,8 @@ function invalidateAi(changes, { patchQuery = false } = {}) {
       for (const control of aiLog.querySelectorAll("[data-ai-suggestion]")) control.remove();
     }
   }
-  if (!aiTurn?.cancel("route_changed")) {
+  if (agentTurn) agentTurn.cancel("route_changed");
+  else if (!aiTurn?.cancel("route_changed")) {
     aiTurn = undefined;
     renderAiTurn();
   }
@@ -915,8 +1050,21 @@ function describeAiNode(node) {
 }
 
 function renderAiSummary() {
-  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const summary = $("#ai-summary");
+  if (travelTask) {
+    const t = travelTask;
+    const route = [t.origin, ...(t.via || []).map(v => `${v.city}停${v.stayDays}天`), t.destination].filter(Boolean).join(" → ");
+    const labels = [route, t.fromStation, t.toStation, t.travelDate, t.earliest && `不早于 ${t.earliest}`,
+      t.latest && `不晚于 ${t.latest}`, t.seatType, t.availableOnly && "仅看有票", t.budget && `预算 ¥${t.budget}`,
+      t.minimumTransferMinutes && `换乘至少 ${t.minimumTransferMinutes} 分钟`,
+      t.pricePreference && "有费用偏好", t.timePreference && "有时间偏好", t.constraints && "有其他要求",
+      t.pending && "有待确认条件"].filter(Boolean);
+    summary.hidden = !labels.length;
+    summary.querySelector("summary").textContent = `本趟条件${route ? "：" + route : ""}`;
+    summary.querySelector("p").textContent = labels.join(" · ");
+    return;
+  }
+  const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
     `${node.suggested ? "建议" : ""}${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
   const labels = [trips.size > 1 && `第 ${targetTrip} 趟`, route, draft.departureDate && `出发 ${draft.departureDate}`,
@@ -928,7 +1076,7 @@ function renderAiSummary() {
     draft.preference && `偏好 ${draft.preference}`,
     draft.suggestion?.node && `建议目的城市 ${draft.suggestion.node.city.name}`].filter(Boolean);
   summary.hidden = !labels.length;
-  summary.querySelector("summary").textContent = aiQueryDraft ? "待查询条件" : aiDraft ? "待规划条件" : "已知行程条件";
+  summary.querySelector("summary").textContent = aiQueryDraft ? "待查询条件" : aiDraft ? "待规划条件" : "手动行程（不会发送给助手）";
   summary.querySelector("p").textContent = labels.join(" · ");
 }
 
@@ -1308,6 +1456,7 @@ function settleAiRailResult(turn,draft,result) {
   return () => turn.complete();
 }
 
+// Legacy planner retained for migration comparisons only; no UI entry or fallback.
 async function runAi(message, acceptedDraft, forced) {
   if (aiTurn?.state.status === "processing" || !catalogStations.length || (!message && !acceptedDraft)) return;
   const inputValue = aiInput.value;
@@ -1484,6 +1633,7 @@ const liveNow = () => serverTime ? serverTime + performance.now() - contextLoade
 const live = mountLive(liveInput, () => [visibleTrip, routeVersion], () => { renderMap(); savedUi?.render(); },
   liveNow,
   (id,result,body) => {
+    agentTurn?.cancel("route_changed");
     const trip = trips.get(visibleTrip);
     plan=undefined;
     results.replaceChildren();
@@ -1687,11 +1837,13 @@ for (const name of ["route", "ai"]) {
 }
 aiInput.addEventListener("input", syncAiInput);
 aiCancel.addEventListener("click", () => {
-  if (aiTurn?.cancel()) aiInput.focus();
+  agentTurn?.cancel();
+  aiInput.focus();
 });
+window.addEventListener("pagehide", () => agentTurn?.cancel());
 $("#ai-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  runAi(aiInput.value.trim());
+  runAgent(aiInput.value.trim());
 });
 for (const input of [railStart, railEnd, railRank]) {
   input.addEventListener("change", () => {
@@ -1879,18 +2031,24 @@ const favorites = mountFavorites({
 
 const inspectPlace = createPlaceInspector({ api, favorites, cities });
 
+chats = mountHistory({ clear: resetAgent, restore: restoreMessages, stop: () => agentTurn?.cancel(), sync: syncAiInput,
+  recheck: () => accountUi.refresh() });
+syncAiInput();
 const accountUi = mountAccount({
-  onAccount(owner) {
+  onAccount(owner, expired) {
+    if (expired) chats.reset();
+    else chats.identify(owner);
     inspectPlace.reset();
     favorites.setAccount(owner);
   },
   api,
   entry: $("#account-entry"),
-  hasChanges: () => persistenceState().dirty || aiLog.childElementCount > 0 || aiInput.value.length > 0
+  hasChanges: () => persistenceState().dirty || aiInput.value.length > 0
     || [...trips.values()].some((entry) => entry.revision !== entry.savedRevision),
   beforeLogout: (proceed) => savedUi.guard(proceed),
   discardChanges: discardAccountWorkspace,
   identityChanging: () => invalidateAi(),
+  sessionChanged: chats.reset,
 });
 
 accountUi.ready.then(() => { $("#my-favorites").disabled = false; });

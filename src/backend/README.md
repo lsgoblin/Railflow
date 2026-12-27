@@ -27,6 +27,8 @@ src/backend/
         ├── db/migration/V3__saved_itineraries.sql  # 行程与请求回执
         ├── db/migration/V4__rail_geometry_supplement.sql  # 版本化补充轨迹
         ├── db/migration/V5__attraction_favorite.sql  # 账号收藏关系
+        ├── db/migration/V6__rail_budget.sql         # 共享铁路额度
+        ├── db/migration/V7__agent_history.sql       # 账号会话与逐轮消息
         └── logback-spring.xml                 # 日志走 stderr，stdout 只留 JSON 摘要
 ```
 
@@ -131,9 +133,36 @@ java -jar src/backend/target/railflow-backend.jar --spring.profiles.active=calen
 
 ### 前端与 AI 联调
 
-在已核验包上打开同源 `/tests/service-calendar-check.html` 可测试日期、模拟和改期。前端与后端需使用同一版本。更新自然对话功能后请重新打包并启动 Web 服务，旧进程缺少 `POST /api/ai/question`。浏览器打开同源 `/tests/ai-turn-check.html` 可用固定响应检查多轮补问、取消和纠正。真实对话需配置下述模型服务，缺少必要条件时会额外调用一次模型生成补问。
+前后端需使用同一版本。`/tests/service-calendar-check.html` 检查日期与回放；`/tests/agent-check.html` 用真实页面和模拟请求检查只读对话。旧 `/tests/ai-turn-check.html` 和 `/api/ai/*` 只供迁移核对或未迁出的业务使用，不是对话回退入口。
 
-AI 助手使用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 配置模型服务。`web` 从仓库根目录启动时读取本机 `.env` 的 `KEY=VALUE`，进程环境变量优先。开发启动时加 `--server.address=127.0.0.1`，保持预览仅在本机可访问。AI 请求会把输入和当前行程条件发给配置的服务，密钥保存在服务端。部署其他入口时需保留同等访问控制，避免通过本地反向代理公开 AI 路由。参见 [AI 会话接口](../../docs/design/ai-intent.md)。
+#### Pi 只读对话（可选）
+
+有具体推荐且预算允许时，同一隔离 Pi 在选择核实后增加一次无工具的建议生成，计入原有六次总派发和 128 KiB 请求上限。表达失败不重试、不改条件。离线验证使用 `RAILFLOW_TEST_PI=1` 和 `AgentLoopTest`，只连接回环模拟模型，检查无工具表达、预算耗尽的同次正文及超时。实际云端调用另需授权与限量。
+
+正文由 Pi 生成，服务端核对候选和行内事实，再将同一正文发给页面并保存。同步部署 `agent/v2`、后端和原生页面，回退也应成套恢复。不要把新旧资源混用。`delivered.model.claim.*` 表示有未核准句子被删除，需人工检查语意是否仍完整；只留有方案不代表回答合格。验收时新访客分场，串行走真实入口，先核对共享额度及模型预留槽，再看用户可见原话、卡片站对和来源、真实派发及历史重开，别仅以终态统计判定质量。提醒：当前对话没有实时景点查询能力。
+
+使用「旅行智能体」前在目标测试库用新版 `schema` 确认 `SCHEMA_READY`、`migration=7`。V7 只新增 `agent_chat` 和 `agent_message`，账号历史保存至删除，访客仅存于当前 Session，登录前不自动迁移。页面打开最近会话，点击「历史会话」检索、改名、删除和切换；冲突时重新打开最新会话，不自动重放。超期余票可按区间、方案、批次刷新，不调用 Pi。旧服务仍在使用已有 jar 时，不要在该目录 `package` 或 `clean`；测试可用 `test`，另行构建需使用独立产物路径和回环端口、不同 Cookie 名。两个实例共用同一 Key 时不得再为第三实例配置该 Key。
+
+`RAILFLOW_AGENT_DIR` 仍指向 `agent`，当前协议只读 `v2/` 下的系统提示、铁路 Skill 和扩展；根目录旧资源仅供已启动的首版进程读取。新协议不回退到旧决策。`RAILFLOW_TEST_CHATS=1` 仅在确认数据库为 `railflow_mvp_test` 并完成 V7 后使用，`-Dtest=ChatDatabaseTest,TripMemoryTest,AgentBoundaryTest,AgentInventoryTest,AgentRailServiceTest` 测试账号隔离、修订、结构化上下文及票态。浏览器离线复验入口为 `src/frontend/tests/agent-check.html?map=offline&terrainPilot=off`，使用模拟数据，不请求真实铁路或云模型。
+
+每轮会重新读取资源，部署和回退必须将对应版本的后端与 `agent/v2` 成套隔离。串行复验[核心对话](../../docs/design/railflow-agent.md#6-核心复验对话)时，检查 `AgentController` 的 INFO 摘要：`outcome` 是终态，`checkpoint` 定位 `model.*` 输出、`receipt.*` 引用、`business.*` 业务条件或 `state.*` 提交；`tool_arguments` 是传入工具的条件无效。`models`、`tools` 为本轮计入预算的派发次数，`bytes` 为累计模型请求字节（不是 token 数），`batches` 是查车回执数。铁路上游调用另按 `rail ... call` 及共享计数核对，缓存命中不等于上游调用。不要开启请求体、模型原文、RPC、认证头或数据库参数日志。失败轮原话只在有界上下文中供续聊，不自动重试；实测要核对历史中实际提交的条件与区间，不能仅统计 result。
+
+`DATE_REQUIRED` / `DESTINATION_REQUIRED` 表示缺出发日依据 / 缺停留后的终点，`ALREADY_REQUESTED` 表示未重复查询。这些通知消耗工具预算，但没有此次铁路调用或新回执。更新后同时部署原生前端并刷新页面，核对工具进度和历史焦点；过期后分别检查单段、方案和全批刷新，订单写入不在此入口范围内。
+
+准备已核验的 Node v24.10.0 和 `@earendil-works/pi-coding-agent` 1.6.1；不使用包装脚本、不读取个人配置。不安装依赖。以功能树根目录为工作目录，按上文设置 JDK17、数据库与铁路环境、打包，然后在 PowerShell 中指定已安装的绝对路径：
+
+```powershell
+$jar = (Resolve-Path .\src\backend\target\railflow-backend.jar).Path
+$env:RAILFLOW_PI_NODE = (Get-Command node.exe).Source
+$env:RAILFLOW_PI_CLI = "$env:APPDATA\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js"
+$env:RAILFLOW_AGENT_DIR = (Resolve-Path .\agent).Path
+$env:RAILFLOW_PI_WORK = "$pwd\output\pi-work"
+& $java -jar $jar --spring.profiles.active=web --server.address=127.0.0.1 --server.port=0
+```
+
+只在本人可写的私有目录运行；隔离目录不得置于静态资源目录。按启动日志端口访问 `http://127.0.0.1:<端口>/`，不要用代理公开。Spring 从进程环境或工作目录 `.env` 读取 `DEEPSEEK_API_KEY`，环境优先；若另有本机受信配置可用 Spring `--spring.config.additional-location=file:<本机绝对路径>/.env[.properties]` 指向原文件，不复制凭据。Pi 对话只走官方 `https://api.deepseek.com/chat/completions` 与 `deepseek-flash`；`DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` 仅影响[迁移旧入口](../../docs/design/ai-intent.md)。一个服务实例内全部模型调用共享 2 个并发名额，勿用同 Key 并行启动第二个实例或其他客户端。Pi 进程只持有本轮回环令牌。云端接收本次输入、有限历史问答、铁路规则和必要工具结果，不发送手动行程、登录信息或密钥正文。请勿在对话输入隐私或凭据。
+
+缺少上述配置或版本不符只会停用对话，普通业务仍可用。先试不带日期的跨城请求，再补出发日。结果只展示，不采用或保存，手动查车独立。`RAILFLOW_TEST_PI=1` 配合上述四个路径运行 Maven `-Dtest=AgentLoopTest test` 可验证真实 Pi、模拟模型/铁路与卡流超时，无需真实 API 或 DB；未设置时跳过。详见[接口与安全契约](../../docs/design/pi-agent.md)。
 
 普通地点查询为 `GET /api/places?q=地点名`。启动 Web 进程前在环境中设置 `AMAP_WEB_SERVICE_KEY`，使用有 v3 关键字搜索权限的高德 Web 服务 Key。已有底图用的 JS API Key 配置与此独立。根据账户配置核对服务端出口 IP 白名单和调用额度。缺少 Web 服务 Key 时返回 `PLACE_SEARCH_NOT_CONFIGURED`，本地城市、站点和历史行程仍可用。字段与错误见[普通地点查询接口](../../docs/design/design-spec.md#普通地点查询接口)。
 

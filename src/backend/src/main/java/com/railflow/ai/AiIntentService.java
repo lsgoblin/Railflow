@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
+import com.railflow.common.ModelSlots;
 import com.railflow.rail.CityPlanner.Plan;
 import com.railflow.common.Params;
 import com.railflow.rail.AiRailTools.Receipt;
@@ -374,15 +375,18 @@ public class AiIntentService {
             var request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
                     .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
-            beforeDispatch.run();
-            var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
-            HttpResponse<byte[]> response;
+            var slot = ModelSlots.acquire();
+            CompletableFuture<HttpResponse<byte[]>> pending;
             try {
-                response = awaitResponse(pending, requestTimeout, checkActive);
-            } catch (TimeoutException | InterruptedException | AiRailTurnBudget.Stopped | ApiException ex) {
-                pending.cancel(true);
+                beforeDispatch.run();
+                pending = client.sendAsync(request, ModelSlots.boundedBody(requestTimeout));
+            } catch (RuntimeException ex) {
+                slot.close();
                 throw ex;
             }
+            // A caller can stop waiting before the provider finishes. Only the transport releases its slot.
+            pending.whenComplete((ignored, error) -> slot.close());
+            HttpResponse<byte[]> response = awaitResponse(pending, requestTimeout, checkActive);
             return switch (response.statusCode()) {
                 case 200 -> response.body();
                 case 408, 504 -> throw new ApiException(ErrorCode.AI_TIMEOUT);

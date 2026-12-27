@@ -38,9 +38,9 @@ export const ERROR_MESSAGES = {
   RESULT_UNKNOWN: "正在核对保存结果",
   HISTORICAL_DATA_UNAVAILABLE: "历史数据暂不可用",
   GEOMETRY_UNAVAILABLE: "铁路轨迹暂不可用",
-  AI_NOT_CONFIGURED: "AI 助手尚未配置",
-  AI_LOCAL_ONLY: "AI 助手当前仅供本机访问",
-  AI_BUSY: "AI 助手正在处理其他请求，请稍后重试",
+  AI_NOT_CONFIGURED: "旅行智能体尚未配置",
+  AI_LOCAL_ONLY: "旅行智能体当前仅供本机访问",
+  AI_BUSY: "旅行智能体正在处理其他请求，请稍后重试",
   AI_TIMEOUT: "AI 请求超时，请重试",
   AI_INVALID_RESPONSE: "AI 未返回完整有效的行程条件，请重试",
   AI_UNAVAILABLE: "AI 服务暂不可用",
@@ -203,17 +203,20 @@ export function createApi({ live = false } = {}) {
         return null;
       });
       signal.throwIfAborted();
+      const generation = response.headers?.get?.("X-RailFlow-Generation");
       if (!response.ok) {
         throw {
+          generation,
           httpStatus: response.status,
           code: payload?.error?.code,
           message: payload?.error?.message,
         };
       }
-      return { ok: true, data: payload };
+      return generation ? { ok: true, data: payload, generation } : { ok: true, data: payload };
     } catch (error) {
       if (error && typeof error === "object" && "httpStatus" in error) {
-        return { ok: false, error: normalizeError(error), httpStatus: error.httpStatus, offline: false };
+        return { ok: false, error: normalizeError(error), httpStatus: error.httpStatus, offline: false,
+          ...(error.generation ? { generation: error.generation } : {}) };
       }
       if (signal.aborted) {
         return { ok: false, error: normalizeError({ code: "REQUEST_TIMEOUT" }), offline: false };

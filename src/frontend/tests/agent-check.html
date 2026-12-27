@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>只读规划师 · 隔离模拟检查</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../atlas.css">
+<script type="importmap">{"imports":{"../config.js":"data:text/javascript,export default {}"}}</script>
+<link rel="modulepreload" href="../app.js">
+<body>
+<script type="module">
+const report = document.createElement("pre");
+report.id = "report";
+report.style.cssText = "position:fixed;right:0;top:0;z-index:5000;background:white;white-space:pre-wrap";
+document.body.append(report);
+const $ = selector => document.querySelector(selector);
+let count = 0;
+const check = (ok, reason) => { if (!ok) throw new Error(reason); count++; };
+const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+async function until(test, label) {
+  for (let i = 0; i < 150; i++) { if (test()) return; await tick(); }
+  throw new Error(label);
+}
+const cities = ["厦门", "杭州"].map((name, i) => ({ name, cityId: String(i), stationCount: 1,
+  longitude: 118 + i, latitude: 25 + i, administration: name }));
+const now = "2026-12-27T09:00:00+08:00";
+const datasetVersion = "mock-directory";
+const chat = crypto.randomUUID(), posts = [], deletes = [], manual = [], unexpected = [];
+const json = (data, status = 200) => Response.json(data, { status });
+let member, stream, offline = false;
+let chats = [], revision = 1;
+let updatedBatch, historyStatus, refreshStatus, lists = 0;
+const refreshes = [];
+function mock(path, init = {}) {
+  const url = new URL(path, "https://mock.invalid");
+  if (url.pathname === "/api/auth/session") return member ? json(member) : json({}, 401);
+  if (url.pathname === "/api/auth/login") return json(member = { id: 42, account: "mock" });
+  if (url.pathname === "/api/agent/chats") {
+    lists++;
+    if (historyStatus) { const code = historyStatus; historyStatus = null; return json({}, code); }
+    if (init.method === "POST") {
+      const item = { id: crypto.randomUUID(), version: 1, updatedAt: Date.now() };
+      chats.unshift(item);
+      return json(item);
+    }
+    const q = url.searchParams.get("q") || "";
+    return json({ items: chats.filter(c => !q || c.title?.includes(q)) });
+  }
+  if (url.pathname.startsWith("/api/agent/chats/")) {
+    if (url.pathname.endsWith("/tickets")) {
+      if (refreshStatus) { const code = refreshStatus; refreshStatus = null; return json({}, code); }
+      refreshes.push(JSON.parse(init.body));
+      return json({ ...updatedBatch, item:{ id: chat, version: ++revision } });
+    }
+    const item = chats.find(row => path.includes(row.id));
+    if (!item) return json({}, 404);
+    if (init.method === "PATCH") {
+      item.title = JSON.parse(init.body).title;
+      item.version++;
+      return json(item);
+    }
+    if (init.method === "DELETE") {
+      chats = chats.filter(c => c !== item);
+      return new Response(null, { status: 204 });
+    }
+    return json({ item, messages: [{ message: "历史问题", reply: "历史答复", seq: 2 }] });
+  }
+  if (url.pathname === "/api/rail/context") return json({ serverTime: now, dateMode: "NATURAL_DATE",
+    defaultMinimumTransferMinutes: 30, dataset: { version: datasetVersion } });
+  if (url.pathname === "/api/replay/cities") return json({ items: cities });
+  if (url.pathname === "/api/replay/stations") return json({ items: [] });
+  if (url.pathname.startsWith("/api/replay/cities/")) return json({ item: { stations: [] } });
+  if (url.pathname === "/api/replay/locations") return json({ items: [{ type: "CITY",
+    city: cities.find(c => c.name === url.searchParams.get("q")) }] });
+  if (url.pathname === "/api/live/options") {
+    manual.push(JSON.parse(init.body));
+    return json({ datasetVersion, candidates: [{ id: null, plan: { status: "NO_MATCH", legs: [], trains: [] } }] });
+  }
+  if (path.startsWith("/api/agent/turns/") && init.method === "DELETE") {
+    deletes.push(path.split("/").pop());
+    return new Response(null, { status: 204 });
+  }
+  if (path === "/api/agent/turns" && init.method === "POST") {
+    const body = JSON.parse(init.body);
+    posts.push({ body, init });
+    if (offline) return json({ error: { code: "AI_NOT_CONFIGURED", message: "规划师不可用" } }, 503);
+    const data = new ReadableStream({ start(controller) { stream = (event, close = false) => {
+      const bytes = new TextEncoder().encode(JSON.stringify({ requestId: body.requestId, routeVersion: body.routeVersion,
+        conversationId: chat, item: ["started", "result"].includes(event.type)
+          ? { id: chat, version: ++revision, title: "厦门经福州去杭州" } : undefined, ...event }) + "\r\n");
+      const split = bytes.findIndex(x => x > 127) + 1;
+      controller.enqueue(bytes.slice(0, split));
+      controller.enqueue(bytes.slice(split));
+      if (close) controller.close();
+    }; } });
+    stream({ type: "started" });
+    return new Response(data, { headers: { "Content-Type": "application/x-ndjson;charset=UTF-8" } });
+  }
+  unexpected.push(path);
+  return json({}, 500);
+}
+
+try {
+  // Load the real workspace markup without executing its scripts or loading local credentials.
+  const source = new XMLHttpRequest();
+  source.open("GET", "../index.html", false);
+  source.send();
+  const template = document.createElement("template");
+  template.innerHTML = source.responseText.split("<body>")[1].split("<script")[0];
+  document.body.append(template.content);
+  window.fetch = async (...args) => mock(...args);
+  window.addEventListener("error", e => unexpected.push(e.message));
+  window.addEventListener("unhandledrejection", e => unexpected.push(String(e.reason)));
+  report.textContent = "Loading workspace";
+  await import("../app.js");
+  report.textContent = "Checking turns";
+  const input = $("#ai-input"), log = $("#ai-log"), status = $("#ai-status");
+  const edit = (el, value) => { el.value = value; el.dispatchEvent(new Event("input")); };
+  async function ask(text) {
+    const n = posts.length;
+    await until(() => !input.disabled, "身份就绪");
+    edit(input, text);
+    await until(() => !$("#ai-send").disabled, "恢复完成");
+    $("#ai-send").click();
+    await until(() => posts.length > n, "发送失败：" + status.textContent);
+    return posts.at(-1).body;
+  }
+  const wait = name => until(() => status.dataset.state === name, name + ": " + status.textContent);
+  $("#ai-tab").click();
+  const first = await ask(" 从厦门到杭州，中途在福州停两天，尽量便宜。 ");
+  check(Object.keys(first).sort().join() === "message,requestId,routeVersion" && first.message.startsWith("从厦门") &&
+    Number.isInteger(first.routeVersion) && posts[0].init.mode === "same-origin", "首轮字段或同源策略");
+  stream({ type: "progress", message: "正在核对条件" });
+  await until(() => status.textContent === "正在核对条件", "进度");
+  stream({ type: "text", text: "<img>还需补充" });
+  await until(() => log.textContent.includes("<img>还需补充"), "分片文本");
+  check(!log.querySelector("img") && $("#ai-send").disabled, "文本转义与单飞");
+  const natural = "想逛老街，可以留个下午。\n回到这趟行程，你打算哪天出发？";
+  stream({ type: "result", reply: natural, candidates: [] }, true);
+  await wait("completed");
+  check(!input.value && !log.textContent.includes("<img>") && log.textContent.includes("哪天"), "终稿替换");
+  check(log.lastElementChild.querySelector(".ai-bubble").textContent === natural && !status.textContent,
+    "多句换行原样呈现且不追加正常完成话术");
+  const second = await ask("12月28日");
+  check(second.conversationId === chat && second.baseVersion === 3 && second.requestId !== first.requestId, "续轮关联");
+  const tool = { type: "tool", name: "search_trains", callId: "x" };
+  for (const [outcome, label] of [["DATE_REQUIRED", "出发日，未查车"], ["DESTINATION_REQUIRED", "终点，未查车"], ["ALREADY_REQUESTED", "未重复查询"]]) {
+    stream({ ...tool, callId: outcome, phase: "start" });
+    stream({ ...tool, callId: outcome, phase: "end", outcome });
+    await until(() => status.textContent.includes(label), outcome);
+    check(!status.textContent.includes("已完成"), "缺项与重复请求不得误报完成");
+  }
+  stream({ ...tool, phase: "start" });
+  await until(() => status.textContent.includes("查询车次与票价"), "工具开始");
+  stream({ ...tool, phase: "end", outcome: "MATCHED" });
+  await until(() => status.textContent.includes("已完成"), "工具结束");
+  edit(input, "编辑中的下一条");
+  const stamp = { queriedAt: now, source: "模拟铁路" };
+  const trains = ["D1", "D2"].map((trainCode, i) => ({ trainCode, from: i ? "福州" : "厦门", to: i ? "杭州" : "福州",
+    departureAt: i ? "2026-12-31T08:00:00+08:00" : "2026-12-28T23:00:00+08:00",
+    arrivalAt: i ? "2026-12-31T11:00:00+08:00" : "2026-12-29T01:00:00+08:00", tickets: stamp, price: stamp,
+    seats: [{ seatType: "二等座", availability: "COUNT", count: 3, publishedPrice: "51.00" },
+      { seatType: "一等座", availability: i ? "UNKNOWN" : "AVAILABLE", publishedPrice: i ? null : "80.00" },
+      { seatType: "商务座", availability: "NONE", publishedPrice: null }] }));
+  const plan = { status: "MATCHED", trains, legs: trains.map((t, index) => ({ index, travelDate: t.departureAt.slice(0, 10), trains: [t], connections: [] })) };
+  const fares = [{ seatType: "二等座", total: "102.00", missingPrices: 0 },
+    { seatType: "一等座", knownSubtotal: "80.00", missingPrices: 1 }, { seatType: "商务座", missingPrices: 2 }];
+  const result = { type: "result", serverTime: now, datasetVersion, batch: 2, reply: "本次候选", candidates: [{ id: crypto.randomUUID(), plan, fares }] };
+  stream(result, true);
+  await wait("completed");
+  const cards = $(".agent-candidates");
+  for (const token of ["D1", "D2", "12-29 01:00", "12-31 续程", "模拟铁路", datasetVersion,
+    "合计 ¥102.00", "已知小计 ¥80.00", "缺价 1 段", "缺价 2 段", "3 张", "有票", "无票", "余票未知"]) {
+    check(cards.textContent.includes(token), "缺少：" + token);
+  }
+  check(!cards.textContent.includes("¥0.00") && [...cards.querySelectorAll("button")].every(b=>b.textContent.startsWith("刷新")) && !$("#itinerary").childElementCount &&
+    !manual.length && input.value === "编辑中的下一条", "只读边界或输入覆盖");
+  await ask("复查");
+  stream({ ...result, serverTime: "2026-12-27T09:00:31+08:00" }, true);
+  await wait("completed");
+  const expired = log.lastElementChild.textContent;
+  check(expired.includes("已过期") && !expired.includes("3 张") && expired.includes("¥102.00"), "过期库存");
+  updatedBatch = structuredClone(result);
+  updatedBatch.candidates[0].plan.legs[0].trains[0].inventoryState = "EXPIRED";
+  const turnsBefore = posts.length;
+  for (const [i, selector] of [".agent-train button", ".agent-option-head button", ".agent-candidates > button"].entries()) {
+    log.lastElementChild.querySelector(selector).click();
+    await until(() => refreshes.length > i && log.lastElementChild.textContent.includes("顺序不变"), "库存刷新");
+    const rows = log.lastElementChild.querySelectorAll(".agent-train");
+    check(rows[0].textContent.includes("已过期") && rows[1].textContent.includes("3 张"), "逐段错时失效");
+  }
+  check(posts.length === turnsBefore && refreshes[0].segment === 0 && refreshes[1].option === 0 &&
+    refreshes[1].segment == null && refreshes[2].option == null, "三种刷新不调用模型");
+  await ask("后段无车");
+  stream({ ...result, reply: "没有完整方案", status: "NO_MATCH", candidates: [{ id: null,
+    plan: { ...plan, status: "NO_MATCH", legs: plan.legs.slice(0, 1), trains: trains.slice(0, 1) }, fares: [] }] }, true);
+  await wait("completed");
+  check(log.lastElementChild.textContent.includes("非完整方案") && !log.lastElementChild.textContent.includes("D2"), "可信前缀");
+  await ask("超时请求");
+  stream({ type: "failed", error: { code: "time_budget", message: "本轮超时" } }, true);
+  await wait("failed");
+  check(status.textContent === "本轮超时" && input.value === "超时请求", "失败保留输入");
+  await ask("断流");
+  check(log.lastElementChild.previousElementSibling?.dataset.role === "system" &&
+    log.lastElementChild.previousElementSibling.querySelector(".ai-bubble")?.textContent === "本轮超时", "继续发言时保留上轮已确认的系统失败");
+  stream({ type: "text", text: "不完整" }, true);
+  await wait("failed");
+  check(!log.textContent.includes("不完整"), "无终态断流");
+  await ask("拒绝串话");
+  stream({ ...result, conversationId: crypto.randomUUID(), reply: "越权结果" }, true);
+  await wait("failed");
+  check(!log.textContent.includes("越权结果"), "错误会话");
+  for (const trigger of [() => $("#ai-cancel").click(), () => edit($("#departure-date"), "2026-12-29")]) {
+    const body = await ask("新查询");
+    trigger();
+    stream({ ...result, reply: "迟到结果" }, true);
+    await tick();
+    check(deletes.includes(body.requestId) && posts.at(-1).init.signal.aborted && !log.textContent.includes("迟到结果") &&
+      input.value === "新查询", "取消或手改后迟到");
+  }
+  const loginTurn = await ask("访客内容");
+  check(loginTurn.routeVersion > first.routeVersion, "版本未递增");
+  $("#account-entry").click();
+  await until(() => $(".auth-dialog").open, "登录框");
+  edit($(".auth-dialog [name=account]"), "mock");
+  edit($(".auth-dialog [name=password]"), "fixture-only");
+  $(".auth-dialog form").requestSubmit();
+  await until(() => !$(".auth-dialog").open, "模拟登录");
+  stream({ ...result, reply: "访客迟到" }, true);
+  await tick();
+  check(!log.textContent && !input.value && deletes.includes(loginTurn.requestId), "登录轮换");
+  const memberTurn = await ask("登录后");
+  check(!memberTurn.conversationId, "访客会话串入登录");
+  const other = new BroadcastChannel("railflow-session");
+  other.postMessage("rotated");
+  await until(() => !log.textContent, "跨标签轮换");
+  other.close();
+  stream({ ...result, reply: "跨标签迟到" }, true);
+  await tick();
+  check(!log.textContent && deletes.includes(memberTurn.requestId), "跨标签迟到");
+  chats = [{id:chat,title:"出差",version:5,updatedAt:Date.now()}];
+  $("#chat-new").click();
+  await until(() => chats.length === 2 && !$("#chat-history").disabled, "新建会话");
+  $("#chat-history").click();
+  await until(() => document.querySelectorAll(".chat-line").length === 2, "列举历史");
+  edit($("#chat-search"), "出差");
+  await until(() => document.querySelectorAll(".chat-line").length === 1, "搜索");
+  window.prompt = () => "上海出差";
+  $(".chat-line button:nth-child(2)").click();
+  await until(() => $("#chat-list").textContent.includes("上海出差"), "改名");
+  $(".chat-line button").click();
+  await until(() => log.textContent.includes("历史答复"), "恢复消息");
+  check($("#chat-title").textContent === "上海出差" && !$("#chat-drawer").open, "标题和切换");
+  $("#chat-history").click();
+  await until(() => $(".chat-line [aria-current]"), "选中历史");
+  window.confirm = () => false;
+  $(".chat-line [aria-current]").parentElement.lastChild.click();
+  check(chats.length === 2, "撤销删除");
+  window.confirm = () => true;
+  $(".chat-line [aria-current]").parentElement.lastChild.click();
+  await until(() => !log.textContent && chats.length === 1, "删除清屏");
+  $("#chat-close").click();
+  await until(() => document.activeElement === $("#chat-history"), "抽屉焦点");
+  chats = [];
+  historyStatus = 401;
+  $("#chat-history").click();
+  await until(() => !$("#chat-drawer").open && !input.disabled, "历史身份恢复");
+  for (const code of [404,401]) {
+    await ask("恢复后查车"); stream(result, true); await wait("completed");
+    refreshStatus = code;
+    log.querySelector(".agent-train button").click();
+    await until(() => !log.textContent && !input.disabled, "余票身份与删除失效");
+    check(!$("#chat-history").disabled, "身份失效后可新建");
+  }
+  await ask("其他设备删除");
+  stream({ type: "failed", error: { code:"deleted", message:"已删除" } }, true);
+  await until(() => !log.textContent && !input.disabled, "删除中断清屏");
+  offline = true;
+  await ask("服务关闭");
+  await wait("failed");
+  check(input.value === "服务关闭" && status.textContent === "规划师不可用", "服务离线");
+  $("#ai-recovery button:last-child").click();
+  const before = posts.length;
+  for (const city of cities) {
+    edit($("#location-search"), city.name);
+    await until(() => $("#location-results .replay-match"), "城市检索");
+    $("#location-results .replay-match").click();
+  }
+  await until(() => $("#live-output").textContent.includes("暂未查到"), "手动查车");
+  check(manual.at(-1).nodes.length === 2 && posts.length === before, "手动入口受影响");
+  const beforeSwitch = lists;
+  member = { id: 43, account: "other" };
+  window.dispatchEvent(new Event("focus"));
+  await until(() => $("#account-entry").textContent === "重新登录", "跨账号重核");
+  await tick();
+  check(lists === beforeSwitch && !log.textContent && input.disabled, "旧账号不以 guest 回环读取会话");
+  check(!unexpected.length, "意外请求或脚本错误：" + unexpected.join(","));
+  report.textContent = `PASS ${count} assertions; ${posts.length} turns; ${deletes.length} DELETE; ${manual.length} manual; 0 unexpected`;
+} catch (error) {
+  report.textContent = `FAIL after ${count}: ${error.stack} ${unexpected.join(",")}`;
+}
+</script>
+</body>
+</html>

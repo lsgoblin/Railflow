@@ -210,6 +210,18 @@ public final class SchemaGuard {
                         "(point_count >= 2) and json_valid(geometry_geojson)"))));
     }
 
+    static List<TableSpec> agentTables() {
+        var owner = col("owner_id", "bigint", false);
+        return List.of(new TableSpec("agent_chat", List.of(owner, bin("id", "char(36)", "ascii_bin"),
+                col("version", "bigint", false), textNullable("title", "varchar(80)"),
+                col("updated_at", "bigint", false), text("memory", "longtext")), List.of("owner_id", "id"),
+                List.of(new IndexSpec(false, List.of("owner_id", "updated_at", "id"))), List.of()),
+                new TableSpec("agent_message", List.of(owner, bin("chat_id", "char(36)", "ascii_bin"),
+                        col("seq", "bigint", false), col("sent_at", "bigint", false), text("message", "text"),
+                        text("reply", "text"), text("outcome", "varchar(32)"), text("evidence", "longtext")),
+                        List.of("owner_id", "chat_id", "seq"), List.of(), List.of()));
+    }
+
     static List<TableSpec> budgetTables() {
         return List.of(new TableSpec("rail_budget", List.of(col("slot", "int", false),
                 col("budget_day", "date", false), col("calls", "int", false),

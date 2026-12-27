@@ -2,13 +2,22 @@ import { errorText } from "./api.js";
 import { createAccountRecovery } from "./account-recovery.js";
 import { el } from "./ui.js";
 
-export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging, beforeLogout, onAccount }) {
+export function mountAccount({ api, entry, hasChanges, discardChanges, identityChanging, sessionChanged, beforeLogout, onAccount }) {
   let identity;
   let expired = false;
   let submitting = false;
   let check;
   let identityRevision = 0;
+  let observedOwner, generation;
+  const sessions = typeof BroadcastChannel === "function" ? new BroadcastChannel("railflow-session") : null;
+  sessions?.addEventListener("message", () => {
+    identityRevision++;
+    check = undefined;
+    sessionChanged?.();
+    void refresh();
+  });
   const recovery = createAccountRecovery({ expired: (label) => {
+    if (identity && !expired) sessionChanged?.();
     expired = Boolean(identity);
     renderEntry();
     showLogin();
@@ -35,7 +44,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
   function renderEntry() {
     entry.textContent = expired ? "重新登录" : identity?.account ?? "登录";
     entry.disabled = false;
-    onAccount?.(expired ? undefined : identity?.id);
+    onAccount?.(expired ? undefined : identity?.id, expired);
   }
 
   function confirmDiscard() {
@@ -73,6 +82,13 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
     const revision = identityRevision;
     check = api.authSession().then((result) => {
       if (revision !== identityRevision) return result;
+      if (result.ok || result.httpStatus === 401) {
+        const owner = result.ok ? result.data.id : null;
+        if ((observedOwner !== undefined && observedOwner !== owner) ||
+            (generation && result.generation && result.generation !== generation)) sessionChanged?.();
+        generation = result.generation;
+        observedOwner = owner;
+      }
       if (result.ok) {
         if (identity && identity.id !== result.data.id) {
           expired = true;
@@ -87,7 +103,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
       }
       renderEntry();
       return result;
-    }).finally(() => { check = undefined; });
+    }).finally(() => { if (revision === identityRevision) check = undefined; });
     return check;
   }
 
@@ -115,6 +131,7 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
     }
     submitting = close.disabled = submit.disabled = true;
     identityRevision++;
+    check = undefined;
     account.readOnly = password.readOnly = true;
     if (!loggingIn || (identity && name !== identity.account)) identityChanging();
     try {
@@ -126,6 +143,11 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
         (loggingIn ? password : submit).focus();
         return;
       }
+      // A successful login rotates the Session even for a visitor or the same account.
+      sessionChanged?.();
+      sessions?.postMessage("rotated");
+      observedOwner = loggingIn ? result.data.id : null;
+      generation = undefined;
       if (!loggingIn || (identity && identity.id !== result.data.id)) {
         discardChanges();
         recovery.clear();
@@ -154,10 +176,11 @@ export function mountAccount({ api, entry, hasChanges, discardChanges, identityC
     else showLogin(result.ok || result.httpStatus === 401 ? undefined : errorText(result.error));
   });
   window.addEventListener("focus", () => {
-    if (identity && !submitting && !dialog.open) void refresh();
+    if (!submitting && !dialog.open) void refresh();
   });
 
   function expireSession() {
+    sessionChanged?.();
     expired = Boolean(identity);
     recovery.expire();
     renderEntry();
