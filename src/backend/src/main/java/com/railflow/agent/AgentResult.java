@@ -148,15 +148,9 @@ final class AgentResult {
         for (var candidate : result.path("candidates")) {
             var trains = candidate.path("plan").path("trains");
             if (!trains.isArray() || trains.isEmpty()) return false;
-            for (var train : trains) if (!freshTrain(train,now)) return false;
+            for (var train : trains) if (!com.railflow.rail.AgentInventory.fresh(train,now)) return false;
         }
         return true;
-    }
-
-    static boolean freshTrain(JsonNode train,OffsetDateTime now) {
-        var stamp = OffsetDateTime.parse(train.at("/tickets/queriedAt").asText());
-        return !stamp.isAfter(now) && stamp.plusSeconds(30).isAfter(now)
-                && stamp.atZoneSameInstant(TripMemory.ZONE).toLocalDate().equals(now.atZoneSameInstant(TripMemory.ZONE).toLocalDate());
     }
 
     static void failure(ObjectMapper json, AgentTurn turn) {

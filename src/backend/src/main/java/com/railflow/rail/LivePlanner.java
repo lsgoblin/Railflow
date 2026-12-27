@@ -49,10 +49,11 @@ class LivePlanner {
     }
 
     List<Plan> choices(Request request, boolean compare) {
-        return choices(request, compare, direct.datasets.resolveActive());
+        return choices(request, compare, direct.datasets.resolveActive(), false);
     }
 
-    List<Plan> choices(Request request, boolean compare, DatasetResolver.Resolved dataset) {
+    // Agent cards retain schedule/price evidence after ticket expiry and deduplicate before applying their own cap.
+    List<Plan> choices(Request request, boolean compare, DatasetResolver.Resolved dataset, boolean history) {
         var directory = direct.catalog.load(dataset.row());
         var day = request.validate(directory);
         var search = new Search(request,directory,CrossStationTransfers.load(dataset,directory));
@@ -60,7 +61,7 @@ class LivePlanner {
         var best = search.solve(0,day);
         var now = OffsetDateTime.now(LiveRail.ZONE);
         for (var leg : best.legs) {
-            if (leg.trains.stream().anyMatch(t -> !t.tickets().queriedAt().plusSeconds(30).isAfter(now)
+            if (!history && leg.trains.stream().anyMatch(t -> !t.tickets().queriedAt().plusSeconds(30).isAfter(now)
                     || !t.tickets().queriedAt().toLocalDate().equals(now.toLocalDate()))) {
                 best = new Path(best.legs.subList(0,leg.index),"UPSTREAM_ERROR",leg.travelDate,"EXPIRED");
                 break;
@@ -75,20 +76,20 @@ class LivePlanner {
             for (var suffix : search.transfers.getOrDefault(step,List.of())) {
                 var legs = new ArrayList<>(best.legs.subList(0,leg.index));
                 legs.addAll(suffix.legs);
-                if (results.stream().anyMatch(p -> p.legs.equals(legs)) || legs.stream().flatMap(l -> l.trains.stream())
+                if (results.stream().anyMatch(p -> p.legs.equals(legs)) || !history && legs.stream().flatMap(l -> l.trains.stream())
                         .anyMatch(t -> !t.tickets().queriedAt().plusSeconds(30).isAfter(now))) continue;
                 results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources,search.dates));
-                if (results.size()==4) return results;
+                if (!history && results.size()==4) return results;
             }
             if (leg.trains.size()!=1) continue;
             var chosen = leg.trains.get(0);
             for (var other : search.directOptions.getOrDefault(new Step(leg.index,leg.travelDate),List.of())) {
-                if (other.equals(chosen) || !other.tickets().queriedAt().plusSeconds(30).isAfter(now)) continue;
+                if (other.equals(chosen) || !history && !other.tickets().queriedAt().plusSeconds(30).isAfter(now)) continue;
                 if (leg.index+1<best.legs.size() && !other.arrivalAt().toLocalDate().equals(chosen.arrivalAt().toLocalDate())) continue;
                 var legs = new ArrayList<>(best.legs);
                 legs.set(leg.index,new Leg(leg.index,leg.travelDate,List.of(other),List.of(),true));
                 results.add(summarize(new Path(legs,"MATCHED",null,null),request.seatType(),search.limits,search.sources,search.dates));
-                if (best.legs.size()>1 && results.size()==4) return results;
+                if (!history && best.legs.size()>1 && results.size()==4) return results;
             }
         }
         return results;

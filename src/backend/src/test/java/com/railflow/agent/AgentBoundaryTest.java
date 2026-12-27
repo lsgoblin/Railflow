@@ -25,7 +25,7 @@ class AgentBoundaryTest {
     private final MockHttpSession session = new MockHttpSession();
     private final PiProcessManager manager = mock(PiProcessManager.class);
     private final AgentRailService rail = mock(AgentRailService.class);
-    private final AgentController controller = new AgentController(json, new AgentModel(json,"fixture-key"), manager, rail, new ChatHistory(null,null));
+    private final AgentController controller = new AgentController(json, new AgentModel(json,"fixture-key"), manager, rail, new ChatHistory(null,null),null);
     private final UUID id = UUID.randomUUID();
     private final String body = "{\"message\":\"厦门到杭州\",\"routeVersion\":1,\"requestId\":\""+id+"\"}";
 

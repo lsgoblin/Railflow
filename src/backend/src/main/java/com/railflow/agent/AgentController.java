@@ -9,6 +9,8 @@ import com.railflow.common.ApiException;
 import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
 import com.railflow.rail.AgentRailService;
+import com.railflow.rail.AgentInventory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -30,6 +32,7 @@ class AgentController {
     private final PiProcessManager manager;
     private final AgentRailService railway;
     private final ChatHistory history;
+    private final AgentInventory inventory;
     private final Map<String, AgentTurn> running = new ConcurrentHashMap<>();
     private final Semaphore processes = new Semaphore(2);
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(2, r -> {
@@ -38,13 +41,14 @@ class AgentController {
         return thread;
     });
 
-    AgentController(ObjectMapper mapper, AgentModel model, PiProcessManager manager, AgentRailService railway, ChatHistory history) {
+    AgentController(ObjectMapper mapper, AgentModel model, PiProcessManager manager, AgentRailService railway, ChatHistory history, AgentInventory inventory) {
         json = mapper.copy().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
         this.model = model;
         this.manager = manager;
         this.railway = railway;
         this.history = history;
+        this.inventory = inventory;
         timer.setRemoveOnCancelPolicy(true);
     }
 
@@ -105,7 +109,9 @@ class AgentController {
             var m = page.messages().get(i);
             var row = messages.addObject().put("seq",m.seq()).put("message",m.message()).put("reply",m.reply())
                     .put("outcome",m.outcome()).put("sentAt",m.sentAt());
-            row.set("result",json.readTree(m.evidence()));
+            var result=(ObjectNode)json.readTree(m.evidence());
+            AgentInventory.expose(result,java.time.OffsetDateTime.now(TripMemory.ZONE));
+            row.set("result",result);
         }
         s.check();
         if (before==null) s.current = id;
@@ -136,6 +142,37 @@ class AgentController {
         SameOrigin.require(request);
         history.delete(ChatHistory.scope(request),uuid(id).toString(),baseVersion);
         response.setStatus(204);
+    }
+
+    private static Integer index(JsonNode body,String field) {
+        if (!body.has(field)) return null;
+        var v=body.get(field);
+        if (!v.isIntegralNumber() || !v.canConvertToInt() || v.intValue()<0) throw invalid();
+        return v.intValue();
+    }
+
+    @PostMapping(path="/chats/{id}/batches/{seq}/tickets",consumes="application/json")
+    Object refresh(@PathVariable String id, @PathVariable long seq, HttpServletRequest request,
+                   HttpServletResponse response) throws IOException {
+        local(request,response);
+        SameOrigin.require(request);
+        var s=ChatHistory.scope(request);
+        var body=read(request,1024);
+        body.fieldNames().forEachRemaining(k -> {
+            if (!Set.of("baseVersion","option","segment").contains(k)) throw invalid();
+        });
+        var m=history.evidence(s,uuid(id).toString(),base(body),seq);
+        var result=(ObjectNode)json.readTree(m.evidence());
+        if (result.path("batch").asLong()!=seq) throw invalid();
+        var deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(75);
+        inventory.refresh(result,index(body,"option"),index(body,"segment"),()->{
+            history.checkRefresh(s,id,base(body));
+            if (System.nanoTime()>=deadline) throw new ApiException(ErrorCode.AI_TIMEOUT);
+        },java.time.OffsetDateTime.now(TripMemory.ZONE));
+        AgentInventory.expose(result,java.time.OffsetDateTime.now(TripMemory.ZONE));
+        var item=history.inventory(s,id,base(body),m,result.toString());
+        result.set("item",json.valueToTree(item));
+        return result;
     }
 
     @PostMapping(path="/turns", consumes="application/json")
@@ -181,20 +218,15 @@ class AgentController {
                 running.remove(turn.token);
                 turn.check();
                 var answer = json.readTree(raw);
-                if (!(answer instanceof com.fasterxml.jackson.databind.node.ObjectNode payload)) throw invalid();
+                if (!(answer instanceof ObjectNode payload)) throw invalid();
                 memory.apply(answer);
                 var batch = turn.batch(payload);
                 if (batch!=null) railway.verifyConditions(memory.current(),batch.path("query"),batch.path("datasetVersion").asText());
                 var result = AgentResult.resolve(json,payload,batch,memory);
                 if (result.has("datasetVersion")) {
                     railway.verifyVersion(result.path("datasetVersion").asText());
-                    var now = java.time.OffsetDateTime.now(ZoneId.of("Asia/Shanghai"));
-                    if (!AgentResult.fresh(result, now)) {
-                        turn.stop("expired");
-                        AgentResult.failure(json, turn);
-                        return;
-                    }
-                    result.put("serverTime", now.toString());
+                    AgentInventory.expose(result,java.time.OffsetDateTime.now(TripMemory.ZONE));
+                    if (!result.path("candidates").isEmpty()) result.put("batch",round.user().seq());
                 }
                 memory.remember(result);
                 var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),memory.state.toString());
@@ -269,7 +301,7 @@ class AgentController {
         try {
             JsonNode data = json.valueToTree(railway.execute(name, body.get("args"), turn::check, turn.dataset()));
             if (name.equals("search_trains")) {
-                var batch = (com.fasterxml.jackson.databind.node.ObjectNode)data;
+                var batch = (ObjectNode)data;
                 batch.put("receipt",UUID.randomUUID().toString());
                 batch.set("query",body.get("args"));
             }

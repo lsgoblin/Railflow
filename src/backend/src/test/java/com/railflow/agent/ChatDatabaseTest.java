@@ -30,6 +30,7 @@ class ChatDatabaseTest {
     @Autowired ObjectMapper json;
     @MockBean AgentModel model;
     @MockBean PiProcessManager processes;
+    @MockBean com.railflow.rail.AgentInventory inventory;
     static final String API = "/api/agent/chats";
     final List<Long> owners = new ArrayList<>();
     final String secret = UUID.randomUUID().toString();
@@ -75,7 +76,7 @@ class ChatDatabaseTest {
                 .put("routeVersion",0).put("requestId",UUID.randomUUID().toString()).put("message","厦门经福州去杭州").toString());
     }
 
-    @Test @Timeout(20) void deleteDuringPiRevokesFurtherDispatchAndNeverResurrects() throws Exception {
+    @Test @Timeout(20) void deleteDuringPiAndStockRevokesFurtherDispatchAndNeverResurrects() throws Exception {
         var name=createUser();
         var device=login(name,new MockHttpSession());
         var other=login(name,new MockHttpSession());
@@ -99,6 +100,24 @@ class ChatDatabaseTest {
         assertEquals(404,call(device,get(API+"/"+id)).status);
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM agent_message WHERE chat_id=?",Integer.class,id));
 
+        String second=ok(device,post(API)).get("id").asText();
+        db.update("INSERT INTO agent_message VALUES(?,?,1,1,'test','test','result',?)",device.id,second,"{\"batch\":1}");
+        var first=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var dispatched=new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv->{
+            Runnable guard=inv.getArgument(3);
+            guard.run(); dispatched.incrementAndGet(); first.countDown();
+            assertTrue(release.await(5,TimeUnit.SECONDS));
+            guard.run(); dispatched.incrementAndGet(); return null;
+        }).when(inventory).refresh(any(),isNull(),isNull(),any(),any());
+        var refresh=CompletableFuture.supplyAsync(()->call(device,post(API+"/"+second+"/batches/1/tickets").content("{\"baseVersion\":1}")));
+        assertTrue(first.await(5,TimeUnit.SECONDS));
+        try { assertEquals(204,call(other,delete(API+"/"+second+"?baseVersion=1")).status); }
+        finally { release.countDown(); }
+        assertEquals(404,refresh.get(5,TimeUnit.SECONDS).status);
+        assertEquals(1,dispatched.get());
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM agent_message WHERE chat_id=?",Integer.class,second));
     }
 
     @Test void guestLoginReloginSearchRaceAndDelete() throws Exception {

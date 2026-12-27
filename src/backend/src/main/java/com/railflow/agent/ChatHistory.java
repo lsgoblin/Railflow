@@ -123,6 +123,32 @@ class ChatHistory {
         return atomic(s, () -> new Page(get(s,id), recent(s,id,before,21)));
     }
 
+    Message evidence(Scope s, String id, long base, long seq) {
+        return atomic(s, () -> {
+            checked(s,id,base);
+            if (active.containsKey(id)) throw conflict();
+            var rows=recent(s,id,seq+1,1);
+            if (rows.isEmpty() || rows.get(0).seq()!=seq || !rows.get(0).outcome().equals("result"))
+                throw new ApiException(ErrorCode.NOT_FOUND);
+            return rows.get(0);
+        });
+    }
+
+    void checkRefresh(Scope s,String id,long base) {
+        atomic(s, () -> checked(s,id,base));
+    }
+
+    Item inventory(Scope s,String id,long base,Message old,String evidence) {
+        return atomic(s, () -> {
+            Chat c=checked(s,id,base);
+            var next=update(s,c,c.title(),c.memory());
+            var m=new Message(old.seq(),old.sentAt(),old.message(),old.reply(),old.outcome(),evidence);
+            if (s.account==null) s.messages.get(id).put(m.seq(),m);
+            else if (db.replace(s.account,id,m)!=1) throw conflict();
+            return item(next);
+        });
+    }
+
     private Chat insert(Scope s, String id) {
         var c = new Chat(id,1,null,System.currentTimeMillis(),"{}");
         if (s.account != null) db.insert(s.account,c);

@@ -122,6 +122,14 @@
 .agent-candidates summary { cursor: pointer; color: var(--color-primary); font-weight: 600; padding: 5px 0; }
 .agent-train { margin: 8px 0; border-left: 2px solid var(--color-primary); padding-left: 10px; }
 .agent-train strong { color: var(--color-primary); }
+.agent-option { padding-block: 8px; border-top: 1px solid var(--color-control-border); }
+.agent-option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-option-head strong { font-size: 16px; }
+.agent-seat { display: grid; grid-template-columns: minmax(0, 1fr) 1fr 1fr; gap: 4px; padding-block: 2px; }
+.agent-seat span:not(:first-child) { text-align: right; }
+.agent-train [role="status"] { color: var(--color-warning); }
+.agent-candidates button:disabled { color: var(--color-text-muted); cursor: wait; }
+.agent-candidates details > strong { display: block; margin-top: 6px; }
 #ai-status[data-state="failed"] { color: var(--color-danger); }
 #ai-form { padding: 4px 0; border: none; max-height: 33vh; overflow: auto; }
 #prompts { display: flex; gap: 8px; margin-bottom: 9px; }

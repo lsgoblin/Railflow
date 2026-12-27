@@ -142,9 +142,15 @@ public class AgentRailService {
     record Result(String status, List<Candidate> candidates, OffsetDateTime serverTime, String datasetVersion) {}
 
     private Result search(LiveDirect.Request request, DatasetResolver.Resolved dataset) {
-        var plans = planner.choices(request, true, dataset);
-        var items = plans.stream().limit(4).map(p -> candidate(p, request.seatType())).toList();
+        var plans = planner.choices(request, true, dataset, true);
+        var items = candidates(plans,request.seatType());
         return new Result(plans.get(0).status(), items, OffsetDateTime.now(LiveRail.ZONE), dataset.row().versionName);
+    }
+
+    static List<Candidate> candidates(List<LivePlanner.Plan> plans,String seat) {
+        var seen = new HashSet<List<AgentInventory.Segment>>();
+        return plans.stream().filter(p -> seen.add(p.trains().stream().map(AgentInventory.Segment::of).toList()))
+                .limit(4).map(p -> candidate(p,seat)).toList();
     }
 
     static Candidate candidate(LivePlanner.Plan plan, String seat) {

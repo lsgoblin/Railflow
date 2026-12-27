@@ -89,8 +89,9 @@ export async function requestAgent(body, signal, progress, owner) {
   }
 }
 
-const stamp = s => `${s.source} ${s.queriedAt.slice(0, 19).replace("T", " ")}`;
-const time = s => s.slice(5, 16).replace("T", " ");
+const beijing = s => new Date(Date.parse(s) + 28800000).toISOString().replace("T", " ");
+const stamp = s => `${s.source} ${beijing(s.queriedAt).slice(0, 19)}`;
+const time = s => beijing(s).slice(5, 16);
 const money = amount => typeof amount === "string" && /^\d+\.\d{2}$/.test(amount);
 
 function fareLabel(fare, complete) {
@@ -100,35 +101,77 @@ function fareLabel(fare, complete) {
   return `${seatType}　${known}${missingPrices ? `，缺价 ${missingPrices} 段` : ""}，总价未知`;
 }
 
-function trainRow(train, inventory) {
+function trainRow(train, now, onlyAvailable, refresh) {
+  const minutes = Math.round((Date.parse(train.arrivalAt) - Date.parse(train.departureAt)) / 60000);
+  const duration = `${minutes >= 60 ? `${Math.floor(minutes / 60)} 小时 ` : ""}${minutes % 60} 分钟`;
   const row = el("section", { class: "agent-train" },
     el("strong", { text: `${train.trainCode}　${train.from} → ${train.to}` }),
-    el("div", { text: `${time(train.departureAt)} 发 → ${time(train.arrivalAt)} 到` }));
+    el("div", { text: `${time(train.departureAt)} 发 → ${time(train.arrivalAt)} 到` }),
+    el("small", { text: `历时 ${duration} · ${beijing(train.departureAt).slice(0, 10)} 乘车` }));
+  const queried = train.tickets.queriedAt;
+  const midnight = Date.parse(beijing(queried).slice(0, 10) + "T00:00:00+08:00") + 86400000;
+  const expiry = Math.min(Date.parse(queried) + 30000, midnight);
+  const stock = [];
   for (const seat of train.seats) {
     const status = { COUNT: `${seat.count} 张`, AVAILABLE: "有票", NONE: "无票", UNKNOWN: "余票未知" }[seat.availability];
-    const stock = el("span", { text: ` · ${status ?? "余票未知"}` });
-    inventory.push(stock);
-    const price = money(seat.publishedPrice) ? `¥${seat.publishedPrice}` : "价格未知";
-    row.append(el("div", {}, seat.seatType, stock, ` · ${price}`));
+    const value = el("span", { text: status ?? "余票未知" });
+    stock.push(value);
+    row.append(el("div", { class: "agent-seat" }, el("span", { text: seat.seatType }),
+      el("span", { text: money(seat.publishedPrice) ? `¥${seat.publishedPrice}` : "价格未知" }), value));
   }
-  row.append(el("small", { text: `余票来源：${stamp(train.tickets)}` }));
-  if (train.price) row.append(el("small", { text: `公布价来源：${stamp(train.price)}` }));
+  if (!stock.length) row.append(el("small", { text: "席别与余票未知" }));
+  const notice = el("div", { attrs: { role: "status" } });
+  row.append(notice, el("small", { text: `余票查询 ${time(queried)}:${beijing(queried).slice(17,19)}` }));
+  if (refresh) row.append(refresh);
+  function expire() {
+    for (const value of stock) value.textContent = "—";
+    const reason = { QUOTA: "查询额度已用尽", RATE_LIMIT: "查询过于频繁", TIMEOUT: "查询超时", RECHECK: "车次或站对未能核实，请重新查车" }[train.inventoryError];
+    notice.textContent = (train.inventoryError ? `余票查询失败：${reason ?? "请稍后重试"}` : "余票已过期，待刷新")
+      + (onlyAvailable ? "，暂不能确认有票" : "");
+  }
+  const left = expiry - now();
+  if (train.inventoryError || train.inventoryState === "EXPIRED" || !(left > 0 && left <= 30000)) expire();
+  else setTimeout(expire, left);
   return row;
 }
 
-export function agentCandidates(result, now) {
+export function agentCandidates(result, now, update) {
   if (!result.candidates.length) return;
-  const box = el("div", { class: "agent-candidates" },
-    el("small", { text: "北京时间，公布价仅供参考。仅展示本次核实的车次，未修改行程。" }));
-  const inventory = [];
-  let until = Infinity;
+  const box = el("div", { class: "agent-candidates" });
+  const status = el("div", { attrs: { role: "status" } });
+  const at = performance.now(), server = Date.parse(result.serverTime);
+  const clock = () => Math.max(now(), (server || 0) + performance.now() - at);
+  function refresh(text, option, segment) {
+    if (!result.batch || !update) return null;
+    const button = el("button", { text, attrs: { type: "button" } });
+    button.onclick = async () => {
+      const controls = box.querySelectorAll("button");
+      controls.forEach(b => b.disabled = true);
+      status.textContent = "正在核对过期区间…";
+      try {
+        const latest = await update(result.batch, option, segment);
+        if (!latest || !box.isConnected) return;
+        const next = agentCandidates(latest, now, update);
+        const index = [...controls].indexOf(button);
+        box.replaceWith(next);
+        next.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+        next.firstChild.textContent = "已核对过期区间，方案顺序不变。";
+      } catch (e) { status.textContent = e.message || "刷新失败，请稍后重试。"; }
+      finally { controls.forEach(b => b.disabled = false); }
+    };
+    return button;
+  }
+  box.append(status, el("small", { text: "北京时间 · 历史公布价仅供参考，未修改行程。" }));
+  if (result.batch && update) box.append(refresh("刷新全部余票"));
   result.candidates.forEach(({ id, plan, fares }, index) => {
     const complete = plan.status === "MATCHED";
     check(complete ? uuid.test(id) : !id && outcomes.has(plan.status));
     check(!result.status || plan.status === result.status);
     const label = complete ? `方案 ${index + 1}` : "仅核实以下区间，非完整方案";
-    const card = el("details", { attrs: { open: index === 0 } },
-      el("summary", { text: `${label}　${plan.trains.map(t => t.trainCode).join(" / ")}` }));
+    const card = el("section", { class: "agent-option" }, el("div", { class: "agent-option-head" },
+      el("strong", { text: label }), refresh("刷新方案余票", index)));
+    const details = el("details", {}, el("summary", { text: "来源与衔接" }));
+    let segment = 0;
     check(plan.trains.length && plan.legs.length);
     for (const fare of fares) card.append(el("div", { text: fareLabel(fare, complete) }));
     if (!fares.length) card.append(el("div", { text: "公布价未知" }));
@@ -138,22 +181,22 @@ export function agentCandidates(result, now) {
         const change = leg.connections[i - 1];
         if (change) card.append(el("div", { text: `换乘 ${change.waitSeconds / 60} 分钟` +
           (change.crossSeconds ? `，跨站接驳至少 ${Math.ceil(change.crossSeconds / 60)} 分钟` : "，同站") }));
-        const queried = train.tickets.queriedAt;
-        const midnight = Date.parse(queried.slice(0, 10) + "T00:00:00+08:00") + 86400000;
-        until = Math.min(until, Date.parse(queried) + 30000, midnight);
-        card.append(trainRow(train, inventory));
+        if (leg.index && !i) {
+          const previous = plan.legs[leg.index-1].trains.at(-1);
+          if (previous.to !== train.from) card.append(el("div", { text: `停留期间需换站：${previous.to} → ${train.from}` }));
+        }
+        card.append(trainRow(train, clock, result.query?.availableOnly, refresh("刷新区间余票", index, segment++)));
+        details.append(el("strong", { text: `${train.trainCode} ${train.from} → ${train.to}` }),
+          el("small", { text: `时刻查询：${beijing(train.scheduleAt || train.tickets.queriedAt).slice(0,19)}` }),
+          el("small", { text: `余票来源：${stamp(train.tickets)}` }),
+          el("small", { text: train.price ? `公布价来源：${stamp(train.price)}` : "未取得公布价，缺价不计为零" }));
+        if (change) details.append(el("small", { text: `衔接 ${Math.floor(change.waitSeconds/60)} 分钟` }));
       });
     }
     if (plan.nextDate) card.append(el("div", { text: `待续查日期：${plan.nextDate}` }));
+    card.append(details);
     box.append(card);
   });
   if (result.datasetVersion) box.append(el("small", { text: `铁路目录：${result.datasetVersion}` }));
-  const expire = () => {
-    for (const stock of inventory) stock.remove();
-    box.prepend(el("strong", { text: "余票已过期，请重新查询。" }));
-  };
-  const left = until - Math.max(now(), Date.parse(result.serverTime) || 0);
-  if (left > 0 && left <= 30000) setTimeout(expire, left);
-  else expire();
   return box;
 }

@@ -817,6 +817,20 @@ function resetAgent() {
   renderAiTurn();
 }
 
+async function refreshTickets(batch, option, segment) {
+  if (agentTurn || chats.busy) throw new Error("请等本轮结束后刷新。");
+  const chat = chats.item;
+  const data = await chats.request(`/${chat.id}/batches/${batch}/tickets`, "POST", {
+    baseVersion: chat.version, option, segment,
+  }).catch(e => {
+    if (chats.item === chat && [401,404].includes(e.status)) chats.error(e, chat.id);
+    throw e;
+  });
+  if (chats.item !== chat || data.item.id !== chat.id || data.batch !== batch) return;
+  chats.select(data.item);
+  return data;
+}
+
 function restoreMessages(page, before, earlier) {
   if (!before) { travelTask = page.task; renderAiSummary(); }
   const height = aiLog.scrollHeight, top = aiLog.scrollTop;
@@ -830,7 +844,7 @@ function restoreMessages(page, before, earlier) {
     const user = addAiMessage("user", row.message);
     const reply = addAiMessage("assistant", row.reply);
     if (row.result?.candidates?.length) {
-      const cards = agentCandidates(row.result, liveNow);
+      const cards = agentCandidates(row.result, liveNow, refreshTickets);
       if (cards) reply.append(cards);
     }
     if (anchor) anchor.before(user, reply);
@@ -899,7 +913,7 @@ async function runAgent(message) {
     if (result.datasetVersion && context && result.datasetVersion !== context.dataset.version) {
       return finish("failed", "dataset_changed", "铁路目录已更新，请刷新页面后重查。");
     }
-    const cards = agentCandidates(result, liveNow);
+    const cards = agentCandidates(result, liveNow, refreshTickets);
     chats.select(result.item ?? { id: result.conversationId });
     travelTask = result.task;
     lastUnanswered = undefined;

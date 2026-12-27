@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="../app.css">
 <link rel="stylesheet" href="../atlas.css">
 <script type="importmap">{"imports":{"../config.js":"data:text/javascript,export default {}"}}</script>
+<link rel="modulepreload" href="../app.js">
 <body>
 <script type="module">
 const report = document.createElement("pre");
@@ -28,11 +29,15 @@ const chat = crypto.randomUUID(), posts = [], deletes = [], manual = [], unexpec
 const json = (data, status = 200) => Response.json(data, { status });
 let member, stream, offline = false;
 let chats = [], revision = 1;
+let updatedBatch, historyStatus, refreshStatus, lists = 0;
+const refreshes = [];
 function mock(path, init = {}) {
   const url = new URL(path, "https://mock.invalid");
   if (url.pathname === "/api/auth/session") return member ? json(member) : json({}, 401);
   if (url.pathname === "/api/auth/login") return json(member = { id: 42, account: "mock" });
   if (url.pathname === "/api/agent/chats") {
+    lists++;
+    if (historyStatus) { const code = historyStatus; historyStatus = null; return json({}, code); }
     if (init.method === "POST") {
       const item = { id: crypto.randomUUID(), version: 1, updatedAt: Date.now() };
       chats.unshift(item);
@@ -42,6 +47,11 @@ function mock(path, init = {}) {
     return json({ items: chats.filter(c => !q || c.title?.includes(q)) });
   }
   if (url.pathname.startsWith("/api/agent/chats/")) {
+    if (url.pathname.endsWith("/tickets")) {
+      if (refreshStatus) { const code = refreshStatus; refreshStatus = null; return json({}, code); }
+      refreshes.push(JSON.parse(init.body));
+      return json({ ...updatedBatch, item:{ id: chat, version: ++revision } });
+    }
     const item = chats.find(row => path.includes(row.id));
     if (!item) return json({}, 404);
     if (init.method === "PATCH") {
@@ -101,7 +111,9 @@ try {
   window.fetch = async (...args) => mock(...args);
   window.addEventListener("error", e => unexpected.push(e.message));
   window.addEventListener("unhandledrejection", e => unexpected.push(String(e.reason)));
+  report.textContent = "Loading workspace";
   await import("../app.js");
+  report.textContent = "Checking turns";
   const input = $("#ai-input"), log = $("#ai-log"), status = $("#ai-status");
   const edit = (el, value) => { el.value = value; el.dispatchEvent(new Event("input")); };
   async function ask(text) {
@@ -144,7 +156,7 @@ try {
   const plan = { status: "MATCHED", trains, legs: trains.map((t, index) => ({ index, travelDate: t.departureAt.slice(0, 10), trains: [t], connections: [] })) };
   const fares = [{ seatType: "二等座", total: "102.00", missingPrices: 0 },
     { seatType: "一等座", knownSubtotal: "80.00", missingPrices: 1 }, { seatType: "商务座", missingPrices: 2 }];
-  const result = { type: "result", serverTime: now, datasetVersion, reply: "本次候选", candidates: [{ id: crypto.randomUUID(), plan, fares }] };
+  const result = { type: "result", serverTime: now, datasetVersion, batch: 2, reply: "本次候选", candidates: [{ id: crypto.randomUUID(), plan, fares }] };
   stream(result, true);
   await wait("completed");
   const cards = $(".agent-candidates");
@@ -152,13 +164,24 @@ try {
     "合计 ¥102.00", "已知小计 ¥80.00", "缺价 1 段", "缺价 2 段", "3 张", "有票", "无票", "余票未知"]) {
     check(cards.textContent.includes(token), "缺少：" + token);
   }
-  check(!cards.textContent.includes("¥0.00") && !cards.querySelector("button") && !$("#itinerary").childElementCount &&
+  check(!cards.textContent.includes("¥0.00") && [...cards.querySelectorAll("button")].every(b=>b.textContent.startsWith("刷新")) && !$("#itinerary").childElementCount &&
     !manual.length && input.value === "编辑中的下一条", "只读边界或输入覆盖");
   await ask("复查");
   stream({ ...result, serverTime: "2026-12-27T09:00:31+08:00" }, true);
   await wait("completed");
   const expired = log.lastElementChild.textContent;
   check(expired.includes("已过期") && !expired.includes("3 张") && expired.includes("¥102.00"), "过期库存");
+  updatedBatch = structuredClone(result);
+  updatedBatch.candidates[0].plan.legs[0].trains[0].inventoryState = "EXPIRED";
+  const turnsBefore = posts.length;
+  for (const [i, selector] of [".agent-train button", ".agent-option-head button", ".agent-candidates > button"].entries()) {
+    log.lastElementChild.querySelector(selector).click();
+    await until(() => refreshes.length > i && log.lastElementChild.textContent.includes("顺序不变"), "库存刷新");
+    const rows = log.lastElementChild.querySelectorAll(".agent-train");
+    check(rows[0].textContent.includes("已过期") && rows[1].textContent.includes("3 张"), "逐段错时失效");
+  }
+  check(posts.length === turnsBefore && refreshes[0].segment === 0 && refreshes[1].option === 0 &&
+    refreshes[1].segment == null && refreshes[2].option == null, "三种刷新不调用模型");
   await ask("后段无车");
   stream({ ...result, reply: "没有完整方案", status: "NO_MATCH", candidates: [{ id: null,
     plan: { ...plan, status: "NO_MATCH", legs: plan.legs.slice(0, 1), trains: trains.slice(0, 1) }, fares: [] }] }, true);
@@ -227,6 +250,20 @@ try {
   await until(() => !log.textContent && chats.length === 1, "删除清屏");
   $("#chat-close").click();
   await until(() => document.activeElement === $("#chat-history"), "抽屉焦点");
+  chats = [];
+  historyStatus = 401;
+  $("#chat-history").click();
+  await until(() => !$("#chat-drawer").open && !input.disabled, "历史身份恢复");
+  for (const code of [404,401]) {
+    await ask("恢复后查车"); stream(result, true); await wait("completed");
+    refreshStatus = code;
+    log.querySelector(".agent-train button").click();
+    await until(() => !log.textContent && !input.disabled, "余票身份与删除失效");
+    check(!$("#chat-history").disabled, "身份失效后可新建");
+  }
+  await ask("其他设备删除");
+  stream({ type: "failed", error: { code:"deleted", message:"已删除" } }, true);
+  await until(() => !log.textContent && !input.disabled, "删除中断清屏");
   offline = true;
   await ask("服务关闭");
   await wait("failed");
@@ -240,6 +277,12 @@ try {
   }
   await until(() => $("#live-output").textContent.includes("暂未查到"), "手动查车");
   check(manual.at(-1).nodes.length === 2 && posts.length === before, "手动入口受影响");
+  const beforeSwitch = lists;
+  member = { id: 43, account: "other" };
+  window.dispatchEvent(new Event("focus"));
+  await until(() => $("#account-entry").textContent === "重新登录", "跨账号重核");
+  await tick();
+  check(lists === beforeSwitch && !log.textContent && input.disabled, "旧账号不以 guest 回环读取会话");
   check(!unexpected.length, "意外请求或脚本错误：" + unexpected.join(","));
   report.textContent = `PASS ${count} assertions; ${posts.length} turns; ${deletes.length} DELETE; ${manual.length} manual; 0 unexpected`;
 } catch (error) {
