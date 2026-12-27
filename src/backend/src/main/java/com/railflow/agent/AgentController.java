@@ -15,7 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
@@ -100,6 +99,7 @@ class AgentController {
         var page = history.page(s,uuid(id).toString(),before==null ? Long.MAX_VALUE : before);
         var body = json.createObjectNode().put("more",page.messages().size()>20).put("serverTime",System.currentTimeMillis());
         body.set("item",json.valueToTree(ChatHistory.item(page.chat())));
+        body.set("task",new TripMemory(json,page.chat().memory(),page.chat().version()).trip().path("conditions"));
         var messages = body.putArray("messages");
         for (int i=Math.min(20,page.messages().size())-1;i>=0;i--) {
             var m = page.messages().get(i);
@@ -174,18 +174,17 @@ class AgentController {
                 heartbeat = timer.scheduleWithFixedDelay(() -> turn.emit("progress",
                         json.createObjectNode().put("message", "仍在核对本轮请求…")), 5, 5, TimeUnit.SECONDS);
                 running.put(turn.token, turn);
-                var input = json.createObjectNode().put("today", LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
-                        .put("message", message);
-                var recent = input.putArray("history");
-                for (int i=round.recent().size()-1;i>=0;i--) {
-                    var m = round.recent().get(i);
-                    if (m.outcome().equals("result")) recent.addObject().put("message",m.message()).put("reply",m.reply());
-                }
+                var memory = new TripMemory(json,round.chat().memory(),round.user().seq());
+                var input = memory.input(json,round);
                 turn.emit("progress", json.createObjectNode().put("message", "正在核对出行条件…"));
                 String raw = rpc.prompt(json.writeValueAsString(input), turn::event);
                 running.remove(turn.token);
                 turn.check();
-                var result = AgentResult.resolve(json, raw, turn.batch());
+                var answer = json.readTree(raw);
+                if (!(answer instanceof com.fasterxml.jackson.databind.node.ObjectNode payload)) throw invalid();
+                memory.apply(answer);
+                payload.remove(List.of("trip","changes"));
+                var result = AgentResult.resolve(json, payload.toString(), turn.batch());
                 if (result.has("datasetVersion")) {
                     railway.verifyVersion(result.path("datasetVersion").asText());
                     var now = java.time.OffsetDateTime.now(ZoneId.of("Asia/Shanghai"));
@@ -196,8 +195,10 @@ class AgentController {
                     }
                     result.put("serverTime", now.toString());
                 }
-                var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),round.chat().memory());
+                memory.remember(result);
+                var item = history.finish(state,round,turn,"result",result.path("reply").asText(),result.toString(),memory.state.toString());
                 saved = true;
+                result.set("task",memory.current());
                 result.set("item",json.valueToTree(item));
                 turn.emit("text", json.createObjectNode().put("text", result.get("reply").textValue()));
                 turn.emit("result", result);

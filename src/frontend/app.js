@@ -87,7 +87,7 @@ let searchTimer;
 let composingSearch = false;
 let selectedTrain;
 let aiTurn;
-let agentTurn, chats;
+let agentTurn, chats, travelTask;
 let aiDraft;
 let aiQueryDraft;
 let aiPreview;
@@ -810,6 +810,7 @@ function renderAiTurn(state, retry) {
 
 function resetAgent() {
   agentTurn?.cancel();
+  travelTask = undefined;
   lastUnanswered = undefined;
   aiLog.replaceChildren();
   aiInput.value = "";
@@ -817,6 +818,7 @@ function resetAgent() {
 }
 
 function restoreMessages(page, before, earlier) {
+  if (!before) { travelTask = page.task; renderAiSummary(); }
   const height = aiLog.scrollHeight, top = aiLog.scrollTop;
   aiLog.querySelector(".chat-earlier")?.remove();
   const anchor = aiLog.firstChild;
@@ -899,6 +901,7 @@ async function runAgent(message) {
     }
     const cards = agentCandidates(result, liveNow);
     chats.select(result.item ?? { id: result.conversationId });
+    travelTask = result.task;
     lastUnanswered = undefined;
     draft ??= addAiMessage("assistant", "");
     draft.firstElementChild.textContent = result.reply;
@@ -1024,6 +1027,19 @@ function describeAiNode(node) {
 
 function renderAiSummary() {
   const summary = $("#ai-summary");
+  if (travelTask) {
+    const t = travelTask;
+    const route = [t.origin, ...(t.via || []).map(v => `${v.city}停${v.stayDays}天`), t.destination].filter(Boolean).join(" → ");
+    const labels = [route, t.fromStation, t.toStation, t.travelDate, t.earliest && `不早于 ${t.earliest}`,
+      t.latest && `不晚于 ${t.latest}`, t.seatType, t.availableOnly && "仅看有票", t.budget && `预算 ¥${t.budget}`,
+      t.minimumTransferMinutes && `换乘至少 ${t.minimumTransferMinutes} 分钟`,
+      t.pricePreference && "有费用偏好", t.timePreference && "有时间偏好", t.constraints && "有其他要求",
+      t.pending && "有待确认条件"].filter(Boolean);
+    summary.hidden = !labels.length;
+    summary.querySelector("summary").textContent = `本趟条件${route ? "：" + route : ""}`;
+    summary.querySelector("p").textContent = labels.join(" · ");
+    return;
+  }
   const draft = aiQueryDraft ?? aiDraft ?? currentAiDraft(false, targetTrip);
   const route = [describeAiNode(draft.origin), ...draft.stops.map((node) =>
     `${node.suggested ? "建议" : ""}${describeAiNode(node)}停留 ${node.stayDays ?? 1} 天`), describeAiNode(draft.destination)].filter(Boolean).join(" → ");
