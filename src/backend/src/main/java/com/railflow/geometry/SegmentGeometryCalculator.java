@@ -1,6 +1,7 @@
 package com.railflow.geometry;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -9,9 +10,8 @@ import java.util.List;
  * <p>The fixed package has no {@code shape_dist_traveled}, so station boundaries are located by
  * projecting every stop coordinate onto the shape polyline and keeping the local minima of the
  * along-line distance function. Candidates are then filtered by a non-decreasing chain over the
- * whole trip stop order. Only a unique candidate at both ends yields {@code READY}; short
- * reversals, repeated passes and unresolvable ordering return {@code UNAVAILABLE} instead of
- * silently picking the nearest point.
+ * whole trip stop order. Nearby minima may represent one forward pass, but reversals, repeated
+ * passes and unresolvable ordering return {@code UNAVAILABLE} instead of an arbitrary clip.
  */
 public final class SegmentGeometryCalculator {
 
@@ -21,6 +21,8 @@ public final class SegmentGeometryCalculator {
 
     /** Candidates whose along-line distance differs by at most this are the same position. */
     static final double SAME_POSITION_METERS = 0.01;
+    private static final double LOCAL_PASS_METERS = 50.0;
+    private static final double ANGLE_EPSILON_RADIANS = 1e-9;
     /** Epsilon for the untruncated projection parameter u. */
     static final double U_EPSILON = 1e-9;
     /** Epsilon for monotone chain comparisons in metres. */
@@ -116,11 +118,12 @@ public final class SegmentGeometryCalculator {
         }
         List<Candidate> boardCandidates = feasible.get(boardIndex);
         List<Candidate> alightCandidates = feasible.get(alightIndex);
-        if (boardCandidates.size() > 1 || alightCandidates.size() > 1) {
+        Candidate from = boundary(shape, s, stops.get(boardIndex), boardCandidates);
+        Candidate to = boundary(shape, s, stops.get(alightIndex), alightCandidates);
+        boolean multiple = boardCandidates.size() > 1 || alightCandidates.size() > 1;
+        if (from == null || to == null || (multiple && !orderedPair(feasible, boardIndex, alightIndex, from, to))) {
             return Result.unavailable("BOUNDARY_AMBIGUOUS");
         }
-        Candidate from = boardCandidates.get(0);
-        Candidate to = alightCandidates.get(0);
         if (from.s() >= to.s()) {
             return Result.unavailable("BOUNDARY_UNRESOLVED");
         }
@@ -129,6 +132,55 @@ public final class SegmentGeometryCalculator {
             return Result.unavailable("BOUNDARY_UNRESOLVED");
         }
         return new Result("READY", null, points, round(from.distance(), 3), round(to.distance(), 3));
+    }
+
+    // Each end has a feasible prefix/suffix, but the nearest pair may not share a chain.
+    private static boolean orderedPair(List<List<Candidate>> feasible, int board, int alight, Candidate from, Candidate to) {
+        if (board >= alight || from.s() >= to.s()) return false;
+        double previous = from.s();
+        for (int i = board + 1; i < alight; i++) {
+            double lower = previous - CHAIN_EPSILON_METERS;
+            var next = feasible.get(i).stream().filter(c -> c.s() >= lower).findFirst();
+            if (next.isEmpty()) return false;
+            previous = next.get().s();
+        }
+        return previous <= to.s() + CHAIN_EPSILON_METERS;
+    }
+
+    private static Candidate boundary(List<Point> shape, double[] s, Point station, List<Candidate> options) {
+        Candidate first = options.get(0);
+        if (options.size() == 1) return first;
+        Candidate last = options.get(options.size() - 1);
+        if (last.s() - first.s() > LOCAL_PASS_METERS) return null;
+
+        // A short lateral offset can turn sharply. Compare the incoming and outgoing tangents,
+        // and require every intervening edge to advance along the chord (no loop or retracing).
+        double[] chord = direction(station, new Point(first.lat(), first.lon()), new Point(last.lat(), last.lon()));
+        double[] incoming = null, outgoing = null;
+        double minAngle = 0, maxAngle = 0;
+        for (int i = 1; i < s.length && s[i - 1] <= last.s(); i++) {
+            if (s[i] < first.s()) continue;
+            double[] edge = direction(station, shape.get(i - 1), shape.get(i));
+            if (incoming == null) incoming = edge;
+            outgoing = edge;
+            if (s[i] > first.s() && s[i - 1] < last.s() && !(dot(edge, chord) > 0)) return null;
+            // All edges, including both tangents, must share one strictly forward direction.
+            double angle = Math.atan2(incoming[0] * edge[1] - incoming[1] * edge[0], dot(incoming, edge));
+            minAngle = Math.min(minAngle, angle);
+            maxAngle = Math.max(maxAngle, angle);
+            if (!(maxAngle - minAngle < Math.PI - ANGLE_EPSILON_RADIANS)) return null;
+        }
+        if (incoming == null || !(dot(incoming, outgoing) > 0)) return null;
+        return options.stream().min(Comparator.comparingDouble(Candidate::distance)).orElseThrow();
+    }
+
+    private static double[] direction(Point station, Point from, Point to) {
+        double[] a = toPlane(station, from), b = toPlane(station, to);
+        return new double[]{b[0] - a[0], b[1] - a[1]};
+    }
+
+    private static double dot(double[] a, double[] b) {
+        return a[0] * b[0] + a[1] * b[1];
     }
 
     // ---------------------------------------------------------------- shape helpers
@@ -208,7 +260,7 @@ public final class SegmentGeometryCalculator {
             }
         }
         candidates.removeIf(candidate -> !(candidate.distance() <= MAX_DISTANCE_METERS));
-        candidates.sort(java.util.Comparator.comparingDouble(Candidate::s));
+        candidates.sort(Comparator.comparingDouble(Candidate::s));
         return dedupeSamePosition(candidates);
     }
     static List<Candidate> dedupeSamePosition(List<Candidate> sorted) {

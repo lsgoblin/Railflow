@@ -61,6 +61,9 @@ class FixedGeometryTest {
         }
 
         assertEquals(9195, trips.size());
+        // Full trips previously rejected due to multiple local projections at one boundary.
+        var localPasses = List.of("43000C895601", "43000C896802", "43000C897002", "4f000C896202", "6c000G62310W");
+        assertTrue(trips.keySet().containsAll(localPasses));
         var calculator = new SegmentGeometryCalculator();
         int original = 0, estimated = 0, osm = 0, ambiguous = 0, unresolved = 0, recovered = 0, disambiguated = 0;
         for (var trip : trips.entrySet()) {
@@ -69,6 +72,7 @@ class FixedGeometryTest {
             var positions = stops.stream().map(stations::get).toList();
             int last = stops.size() - 1;
             var before = calculator.compute(line, positions, 0, last);
+            if (localPasses.contains(trip.getKey())) assertTrue(before.ready(), trip.getKey());
             var attempt = StationProxies.retry(FixedPackage.RELEASE_NAME, line, stops, positions, 0, last, before);
             var schedule = schedules.get(trip.getKey());
             var result = LocalRail.retry(FixedPackage.RELEASE_NAME, trip.getKey(), trip.getValue(),
@@ -130,10 +134,10 @@ class FixedGeometryTest {
                 estimated++;
             }
         }
-        assertEquals(8218, original);
+        assertEquals(8223, original);
         assertEquals(553, estimated);
         assertEquals(217, osm);
-        assertEquals(75, ambiguous);
+        assertEquals(70, ambiguous);
         assertEquals(132, unresolved);
         assertEquals(134, recovered);
         assertEquals(34, disambiguated);

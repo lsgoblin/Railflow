@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.railflow.geometry.SegmentGeometryCalculator.Point;
 import com.railflow.geometry.SegmentGeometryCalculator.Result;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +107,125 @@ class SegmentGeometryCalculatorTest {
             points.add(metres(pair[0], pair[1]));
         }
         return points;
+    }
+
+    @Test
+    void localSideStepsSelectTheNearestActualProjectionAtEitherBoundary() {
+        // Local metre coordinates around the two stations on shape-2057. Each side step turns >90°.
+        var board = shape(new double[][]{
+                {-2001.10, -1133.85}, {17.61, -108.85}, {20.94, -116.70}, {1045.90, 403.05}});
+        var alight = shape(new double[][]{
+                {542.42, -1180.95}, {119.64, 52.01}, {89.99, 31.03}, {-95.54, 632.26}});
+        var station = metres(0, 0);
+        var calc = new SegmentGeometryCalculator();
+        var from = calc.compute(board, List.of(station, board.get(3)), 0, 1);
+        var to = calc.compute(alight, List.of(alight.get(0), station), 0, 1);
+        assertTrue(from.ready());
+        assertTrue(to.ready());
+        assertEquals(110.265, from.fromDistanceMeters(), 0.001);
+        assertEquals(95.190, to.toDistanceMeters(), 0.001);
+        assertEquals(17.61, east(from.points().get(0)), 0.01);
+        assertEquals(89.99, east(to.points().get(to.points().size() - 1)), 0.01);
+        assertEquals(3, from.points().size());
+        assertEquals(3, to.points().size());
+    }
+
+    @Test
+    void localSpanIncludesFiftyMetresButNotEvenOneExtraMillimetre() {
+        // Two 25 m legs, along the equator and a meridian, so cumulative mileage is exactly 50 m.
+        var calc = new SegmentGeometryCalculator();
+        double degree = Math.toDegrees(1 / SegmentGeometryCalculator.EARTH_RADIUS_METERS);
+        var end = new Point(1000 * degree, 1000 * degree);
+        var stops = List.of(new Point(40 * degree, -10 * degree), end);
+        for (double span : List.of(50.0, 50.001)) {
+            var line = List.of(new Point(-1000 * degree, -1000 * degree), new Point(0, 0),
+                    new Point(0, 25 * degree), new Point((span - 25) * degree, 25 * degree), end);
+            var options = SegmentGeometryCalculator.candidatesForStop(line,
+                    SegmentGeometryCalculator.cumulative(line), stops.get(0));
+            assertEquals(2, options.size());
+            assertEquals(span, options.get(1).s() - options.get(0).s(), 1e-9);
+            var result = calc.compute(line, stops, 0, 1);
+            if (span == 50) assertTrue(result.ready());
+            else assertEquals("BOUNDARY_AMBIGUOUS", result.reason());
+        }
+    }
+
+    @Test
+    void adjacentFortyMetreGapsDoNotMergeAnEightyMetreGroup() {
+        var line = shape(new double[][]{{-1000, 0}, {0, 0}, {12, 16}, {24, 0}, {36, 16}, {48, 0}, {1000, 0}});
+        var station = metres(24, -20);
+        var options = SegmentGeometryCalculator.candidatesForStop(line,
+                SegmentGeometryCalculator.cumulative(line), station);
+        assertEquals(3, options.size());
+        var calc = new SegmentGeometryCalculator();
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(line, List.of(station, line.get(6)), 0, 1).reason());
+        // A preceding stop rules out the first visit; only the last 40 m remain feasible.
+        var filtered = calc.compute(line, List.of(line.get(2), station, line.get(6)), 1, 2);
+        assertTrue(filtered.ready());
+        assertEquals(24, east(filtered.points().get(0)), 0.01);
+    }
+
+    @Test
+    void aShortReversalLoopOrBacktrackIsNotOnePass() {
+        var calc = new SegmentGeometryCalculator();
+        var turn = shape(new double[][]{{-1000, 0}, {0, 0}, {2, -8}, {10, 0}, {-1000, 0}});
+        var loop = shape(new double[][]{{-1000, 0}, {0, 0}, {8, 6}, {0, 0}, {1000, 0}});
+        var backtrack = shape(new double[][]{{-1000, 0}, {0, 0}, {12, 12}, {10, 12}, {25, 0}, {1000, 0}});
+        // The approach and departure head east but cross while the 30.7 m offset runs west.
+        var crossing = shape(new double[][]{{-1000, 0}, {0, 0}, {-15, 1}, {-29, 8}, {821, -522}});
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(turn, List.of(metres(20, 10), turn.get(4)), 0, 1).reason());
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(loop, List.of(metres(0, 0), loop.get(4)), 0, 1).reason());
+        assertEquals("BOUNDARY_AMBIGUOUS",
+                calc.compute(backtrack, List.of(metres(10, -20), backtrack.get(5)), 0, 1).reason());
+        assertEquals("BOUNDARY_AMBIGUOUS",
+                calc.compute(crossing, List.of(metres(8, 100), crossing.get(4)), 0, 1).reason());
+    }
+
+    @Test
+    void localOffsetCannotRetraceOrCrossTheApproachInEitherDirection() {
+        // At -4 the offset retraces 5.657 m; at -5 the next edge crosses the approach at (5, -5).
+        for (double north : List.of(-4.0, -5.0)) {
+            assertAmbiguousBothWays(shape(new double[][]{
+                    {100, -100}, {0, 0}, {4, north}, {11, -5}, {12, 0}, {512, 1000}}), metres(2, 3));
+        }
+        assertAmbiguousBothWays(shape(new double[][]{
+                {35, -105}, {4, -12}, {0, 0}, {3, -0.5}, {4, -12}, {6, -12}, {9, -8}, {12, 0}, {512, 1000}
+        }), metres(0.5, 5));
+    }
+
+    private static void assertAmbiguousBothWays(List<Point> line, Point station) {
+        var end = line.get(line.size() - 1);
+        var calc = new SegmentGeometryCalculator();
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(line, List.of(station, end), 0, 1).reason());
+        Collections.reverse(line);
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(line, List.of(end, station), 0, 1).reason());
+    }
+
+    @Test
+    void nearestBoundariesMustShareOneOrderedChainThroughIntermediateStops() {
+        var line = shape(new double[][]{{-1000, 0}, {0, 0}, {1, 6}, {18, 10}, {35, 6}, {36, 0}, {1000, 0}});
+        var from = metres(11, -2);
+        var to = metres(25, -2);
+        var calc = new SegmentGeometryCalculator();
+        var nearest = calc.compute(line, List.of(from, to), 0, 1);
+        assertTrue(nearest.ready());
+        assertEquals(8.69, east(nearest.points().get(0)), 0.01);
+        assertEquals(27.31, east(nearest.points().get(2)), 0.01);
+        // The middle stop can only project at x=0 or x=36, not between the selected pair.
+        var stops = List.of(from, metres(18, -160), to);
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(line, stops, 0, 2).reason());
+        assertEquals("BOUNDARY_AMBIGUOUS", calc.compute(line, List.of(from, from), 0, 1).reason());
+    }
+
+    @Test
+    void wholeTripOrderPreservesUniqueFartherVisitBeforeLocalSelection() {
+        var line = shape(new double[][]{{-1000, 0}, {0, 0}, {12, 16}, {24, 0}, {1000, 0}});
+        var stops = List.of(line.get(2), metres(8, -20), line.get(4));
+        var result = new SegmentGeometryCalculator().compute(line, stops, 1, 2);
+        assertTrue(result.ready());
+        assertEquals(24, east(result.points().get(0)), 0.01);
+        assertEquals(25.613, result.fromDistanceMeters());
+        assertEquals(2, result.points().size());
     }
 
     @Test

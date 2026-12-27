@@ -68,6 +68,32 @@ class ReferenceTrackDatabaseTest {
                     line.shapeId(),trips.findShapePoints(dataset.id,line.shapeId()).size(),line.points().size(),
                     line.fromDistanceMeters(),line.toDistanceMeters());
 
+            // Reuse the same full itinerary for the three subsegments, not their shorter stop lists.
+            assertEquals(329,line.points().size());
+            for (var from : List.of(0,1)) for (var to : List.of(3,4)) {
+                if (from==0 && to==4) continue;
+                var start = full.stops().get(from);
+                var end = full.stops().get(to);
+                var ride = new LiveDirect.Train(train.trainCode(),train.trainNo(),from==0?"XMS":"XKS",to==4?"FZS":"FYS",
+                        start.name(),end.name(),OffsetDateTime.parse("2026-12-28T"+start.departure()+"+08:00"),
+                        OffsetDateTime.parse("2026-12-28T"+end.arrival()+"+08:00"),true,List.of(),null,null,null);
+                when(api.get("stops",Map.of("date","2026-12-28","train_no",ride.trainNo(),
+                        "from",ride.fromCode(),"to",ride.toCode()))).thenReturn(new LiveRail.Reply(data,null));
+                var detail = service.track(ride);
+                assertEquals("L3",detail.matchLevel());
+                assertNull(detail.reason(),ride.fromCode()+"→"+ride.toCode());
+                assertEquals(full.stops().subList(from,to+1),detail.stops());
+                var segment = detail.geometry();
+                assertEquals(line.tripId(),segment.tripId());
+                assertEquals(line.shapeId(),segment.shapeId());
+                assertEquals(ride.fromCode(),segment.fromStopId());
+                assertEquals(ride.toCode(),segment.toStopId());
+                assertEquals("GTFS",segment.sourceType());
+                assertEquals(from==0?6.116:110.264,segment.fromDistanceMeters(),0.001);
+                assertEquals(to==4?9.139:95.187,segment.toDistanceMeters(),0.001);
+                assertTrue(segment.points().size()<line.points().size());
+            }
+
             // Hypothetical onward stop: the five stations are now only the passenger segment.
             data.withArray("stops").addObject().put("station_no",6).put("station_name","延伸站").put("is_enabled",false);
             var part = service.track(train);
