@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注册与待办检查</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="../auth.css">
+<button id="entry">登录</button>
+<button id="save">保存行程</button>
+<p id="report">正在检查</p>
+<script type="module">
+import { mountAccount } from "../auth.js";
+const $ = selector => document.querySelector(selector);
+const check = (value, reason) => { if (!value) throw new Error(reason); };
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+let calls = 0, writes = 0, cancelled = 0, resets = 0, finish, identity;
+const api = {
+  authSession: async () => identity ? { ok: true, data: identity } : { ok: false, httpStatus: 401 },
+  authRegister: () => { calls++; return new Promise(resolve => { finish = resolve; }); },
+  authLogin: async account => ({ ok: true, data: identity = { id: "7", account } }),
+  authLogout: async () => { identity = undefined; return { ok: true }; },
+};
+const ui = mountAccount({ api, entry: $("#entry"), hasChanges: () => true,
+  sessionChanged: () => resets++, discardChanges: () => resets++, identityChanging: () => resets++ });
+const save = () => ui.protectedAction({ label: "登录并保存", snapshot: 1, currentSnapshot: () => 1,
+  send: async (_, owner) => { check(owner === "7", "属主"); writes++; return { ok: true }; },
+  cancel: () => cancelled++, complete() {} });
+const form = $("form"), toggle = $(".auth-toggle"), submit = $("button[type=submit]");
+function closed() {
+  return new Promise(resolve => $("dialog").addEventListener("close", resolve, { once: true }));
+}
+const {account, password, confirmPassword} = form.elements;
+function fill() {
+  account.value = "旅行者_7";
+  password.value = confirmPassword.value = crypto.randomUUID();
+}
+async function logout() {
+  $("#entry").click(); await tick();
+  form.querySelector("[type=checkbox]").checked = true;
+  const done = closed();
+  submit.click(); await done;
+}
+try {
+  await ui.ready;
+  await save(); toggle.click(); fill(); toggle.click();
+  check(!password.value && !confirmPassword.value && submit.textContent === "登录并保存", "返回登录清密且保留待办");
+  toggle.click(); fill();
+  for (const [input, value] of [[account, "ab"], [password, "密".repeat(25)], [password, "😀".repeat(7)], [confirmPassword, "不同"]]) {
+    fill(); input.value = value; form.requestSubmit();
+    check(!calls && document.activeElement === input && input.getAttribute("aria-invalid") === "true", "错误定位");
+  }
+  fill(); form.requestSubmit(); form.requestSubmit();
+  check(calls === 1 && submit.disabled && toggle.disabled, "重复提交");
+  const dialog = $("dialog");
+  dialog.requestClose();
+  check(dialog.open && !cancelled, "提交中的 Esc 不得取消待办");
+  finish({ ok: false, httpStatus: 503, error: {code: "DATABASE_UNAVAILABLE", message: "private SQL"} }); await tick();
+  check(!writes && !resets && !password.value && !confirmPassword.value && account.value === "旅行者_7" &&
+    $("#auth-notice").textContent === "注册失败，请稍后再试。", "失败保留工作区与脱敏");
+  fill(); form.requestSubmit(); finish({ ok: true, data: { account: account.value } }); await tick();
+  check(!identity && !writes && !resets && !password.value && !confirmPassword.value &&
+    document.activeElement === password && submit.textContent === "登录并保存", "注册不自动登录或写入");
+  const loggedIn = closed();
+  password.value = crypto.randomUUID(); submit.click(); await loggedIn;
+  check(writes === 1 && !cancelled && resets === 1, "明确登录后仅恢复一次");
+  await logout();
+  const trigger = $("#save");
+  let dropped = 0;
+  for (const immediate of [true, false]) {
+    trigger.focus();
+    trigger.disabled = true; // Like the itinerary controls while a request is pending.
+    await ui.protectedAction({ trigger, label: "登录并保存", snapshot: 1, currentSnapshot: () => 1,
+      send: async () => { writes++; return { ok: true }; }, complete() {},
+      cancel: () => { dropped++; trigger.disabled = false; } });
+    toggle.click(); fill();
+    const previous = closed();
+    if (immediate) form.querySelector(".button-secondary").click();
+    else dialog.requestClose();
+    check(!dialog.open && !password.value && !confirmPassword.value && dropped === (immediate ? 1 : 2),
+      "关闭与 Esc 必须同步取消待办并清密");
+    check(document.activeElement === trigger, "取消后焦点回到重新启用的保存按钮");
+    if (!immediate) await previous;
+    ui.showLogin();
+    account.value = "旅行者_7";
+    const secret = password.value = crypto.randomUUID();
+    password.focus(); await previous;
+    check(dialog.open && password.value === secret && document.activeElement === password && submit.textContent === "登录",
+      "旧 close 事件不得清除新弹窗的内容或焦点");
+    const done = closed();
+    submit.click(); await done;
+    check(writes === 1, "普通登录不得执行已取消的保存");
+    await logout();
+  }
+  await save(); toggle.click(); fill();
+  identity = { id: "8", account: "另一窗口" };
+  const switched = closed();
+  await ui.refresh();
+  check(writes === 1 && cancelled === 1, "另一窗口登录不得执行本页访客待办");
+  check(!$("dialog").open, "另一窗口登录应关闭注册框");
+  await switched;
+  check(!password.value && !confirmPassword.value, "关闭后清空口令");
+  identity = undefined;
+  await ui.refresh();
+  await save(); toggle.click(); fill();
+  const before = resets;
+  form.requestSubmit(); finish({ ok: true, data: { account: account.value } }); await tick();
+  const discard = form.querySelector("[type=checkbox]");
+  check(before === resets && discard.required && !discard.checked && submit.textContent === "登录",
+    "失效账号注册后需明确处理未保存编辑");
+  password.value = crypto.randomUUID(); submit.click();
+  check(!identity && writes === 1, "未确认不得丢弃原编辑");
+  discard.checked = true;
+  const changed = closed();
+  submit.click(); await changed;
+  check(identity.id === "7" && writes === 1, "换账号不得续写原待办");
+  $("#report").textContent = "通过：注册校验、返回、失败、去重、显式登录并保存、关闭与 Esc、立即重开、焦点、跨窗口取消、失效后切换账号";
+} catch (error) {
+  $("#report").textContent = "失败：" + error.message;
+  throw error;
+}
+</script>
+</html>

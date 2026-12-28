@@ -11,6 +11,10 @@ public final class SessionAccess {
 
     private SessionAccess() {}
 
+    static void requireGuest(HttpServletRequest request) {
+        if (account(request.getSession(false)) != null) throw new ApiException(ErrorCode.FORBIDDEN);
+    }
+
     public static Account requireAccount(HttpServletRequest request) {
         Account account = account(request.getSession(false));
         if (account == null) throw new ApiException(ErrorCode.AUTH_REQUIRED);

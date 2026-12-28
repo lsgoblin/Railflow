@@ -1,5 +1,16 @@
 # MVP 数据与接口契约
 
+## 普通用户自主注册
+
+这是原始只读铁路 API 之外的身份扩展。访客可同源 `POST /api/auth/register`，`Content-Type: application/json`，请求为且仅为 `{"account":"旅行者_1","password":"<用户输入>"}` 两个字符串，不带查询参数。确认密码仅供界面比对。拒绝重复字段、额外字段（包括 id、role、管理员标志）、无效 JSON 和尾随内容。注册只创建普通用户，ID 由数据库生成。
+
+- 账号去除首尾 Unicode 空白后为 3～32 个 Unicode 码点；限汉字、A–Z、a–z、0–9、`_` 和 `-`，区分大小写。密码原样至少 8 个 Unicode 码点，最多 72 个 UTF-8 字节，不能全是空白，不强制字符组合。仅自主注册适用，不影响登录或管理员建号。
+- 成功 `201 Created`，只返回规范化的 `{"account":"旅行者_1"}`。不登录、不轮换 Session、不导入访客数据。保留原 `POST /api/auth/login`、`GET /api/auth/session`、`POST /api/auth/logout` 契约。[登录框](frontend-spec.md#43-账号登录与身份恢复)清空密码，由用户显式登录。
+- 注册响应 `Cache-Control: no-store`。错误体 `{"error":{"code":"…","message":"…"}}`：参数或 JSON 错误 422 `VALIDATION_FAILED`；Origin 缺失、不同源或已有登录身份 403 `FORBIDDEN`；重名 409 `ACCOUNT_EXISTS`；数据库不可用 503 `DATABASE_UNAVAILABLE`；其他内部异常 500 `INTERNAL_ERROR`。失败不改变身份。响应和日志不含口令、哈希或数据库内部详情。
+- 复用 BCrypt 和 V2 账号表。按 `uq_railflow_account_login` 唯一约束直接插入；同名竞争至多一次成功，不更新原凭据。行程、收藏与智能体历史仍按服务端 Session 隔离，不以客户端声明的用户 ID 授权。答辩访客入口不新增放行路径。
+
+## 历史铁路 MVP 契约
+
 开行日历、覆盖范围、直达、停站和轨迹校验的扩展，见[列车开行日历与自然日期规划](service-calendar.md)。
 
 - 契约版本：MVP-C1.2 / 2026-11-18 / Asia/Shanghai；接续 C1.1，按用户授权的任务15裁决新增固定源时刻异常的限定例外与公开警告。C1/C1.1 的审核和实现打回记录保留，不能视为本版已通过。

@@ -95,11 +95,13 @@ $java='C:\Program Files\Java\jdk-17\bin\java.exe'; $jar='D:\test\RailFlow\src\ba
 
 `web` profile 把 `src/frontend` 挂到同源静态路径（`/` 转发到 `index.html`），页面与 `/api/rail/**` 同源，保持 ES Modules 无构建。`schema`、`import`、`supplement` 和 `account-create` 均为非 Web 进程，不挂载静态文件。
 
-### 预建账户与身份接口
+<a id="预建账户与身份接口"></a>
 
-在已获授权的库运行 `schema`，它会在原命名锁下校验铁路结构、账号、行程、补充轨迹和收藏迁移，总计 19 张应用表，保留既有 active 数据版本。固定 GTFS 导入仍依赖迁移 1。管理员从可交互终端为每个用户单独预建账号。
+### 自主注册、预建账户与身份接口
 
-升级已有实例时先用新版 JAR 执行上面的 `schema`，确认 `SCHEMA_READY` 和 `migration=3` 后启动新版 Web 服务。[账号行程接口](../../docs/design/saved-itineraries.md)使用同源 Session。验证时在单独的 PowerShell 进程加载已激活固定 GTFS 的 `railflow_mvp_test` 测试库环境，设置 `$env:RAILFLOW_TEST_ITINERARIES='1'` 再运行 Maven 测试。测试创建临时账号并清理各自的数据，其他库名会在写入前被拒绝。
+访客可在登录框选择“注册账号”。按[注册契约](../../docs/design/mvp-contract.md#普通用户自主注册)，账号去首尾空白后 3～32 码点，仅汉字、英文字母、数字、`_`、`-`，区分大小写；密码原样至少 8 码点、至多 72 个 UTF-8 字节、非纯空白。界面确认密码，成功后只预填账号，需输入密码登录。注册复用 V2 的 BCrypt 哈希及账号名唯一索引，不新增迁移。以下 CLI 仍可预建账号，原登录规则不变。
+
+仅在已获授权的库按上面的 `schema` 初始化或升级，当前为 `migration=7`。Web 启动不执行迁移。[账号行程接口](../../docs/design/saved-itineraries.md)使用同源 Session。实库测试须在独立进程加载已激活固定 GTFS 的 `railflow_mvp_test` 环境。`RAILFLOW_TEST_REGISTER=1` 启用 `RegistrationDatabaseTest`（同名并发）和 `RegisteredFavoritesTest`（真实收藏表，模拟地点核验）；`RAILFLOW_TEST_ITINERARIES=1` 与 `RAILFLOW_TEST_CHATS=1` 分别启用行程与会话回归。测试仅清理自建数据。浏览器待办检查见 `tests/registration-check.html`，该页使用模拟认证，不代替实库联调。
 
 ```powershell
 $accountName = Read-Host '账号'
@@ -110,6 +112,7 @@ $accountName = Read-Host '账号'
 
 | HTTP 接口 | 成功 | 主要错误 |
 | --- | --- | --- |
+| `POST /api/auth/register`，同源 Origin，JSON `{ "account": "…", "password": "…" }` | 201，`{ "account": "…" }`，不改变 Session，禁止缓存 | 422 `VALIDATION_FAILED`、409 `ACCOUNT_EXISTS`、403 `FORBIDDEN`（非同源或已登录）、503 `DATABASE_UNAVAILABLE` |
 | `GET /api/auth/session` | 200，`{ "id": "…", "account": "…" }` | 401 `AUTH_REQUIRED`。为浏览器的访客回合建立独立 Session。 |
 | `POST /api/auth/login`，JSON `{ "account": "…", "password": "…" }` | 200，本人身份与新 Session Cookie | 401 `INVALID_CREDENTIALS`，422 `VALIDATION_FAILED`，403 `FORBIDDEN` |
 | `POST /api/auth/logout` | 204，服务端 Session 失效 | 403 `FORBIDDEN` |

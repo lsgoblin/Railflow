@@ -16,6 +16,7 @@ RailFlow 当前聚焦 **AI 铁路行程助手与实际铁路路线规划**：用
 
 ## 当前状态
 
+- 访客可在登录框[注册普通账号](docs/design/mvp-contract.md#普通用户自主注册)，注册后输入密码登录。保留管理员预建和访客浏览；注册本身不保存行程或迁移对话。
 - [旅行智能体](docs/design/railflow-agent.md)支持按趟续聊、搜索历史会话和刷新区间余票。登录后历史随账号保存，访客仅本次会话有效。对话不能修改正式行程，手动查车不依赖 Pi。运行前参见[迁移与启动说明](src/backend/README.md#pi-只读对话可选)。
 - 两站直达 MVP 包含固定 GTFS 整包导入、站点对直达车次查询与实际铁路区间轨迹。功能定义见 [功能清单](docs/design/feature-list.md)，设计口径见 [MVP 契约](docs/design/mvp-contract.md)。
 - 旧 `docs/design/`、`src/frontend/` 与后端初始化工程 `src/backend/` 已原样归档到 [archive/20261116/](archive/20261116/README.md)，不再作为新版默认实现依据。
