@@ -1,13 +1,21 @@
 package com.railflow.auth;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.railflow.common.ApiException;
 import com.railflow.common.ErrorBody;
 import com.railflow.common.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -23,9 +31,34 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 class AuthController {
     private final Accounts accounts;
+    private final ObjectReader registration;
 
-    AuthController(Accounts accounts) {
+    AuthController(Accounts accounts, ObjectMapper json) {
         this.accounts = accounts;
+        registration = json.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    @PostMapping("/register")
+    ResponseEntity<Map<String, String>> register(HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        SameOrigin.require(request);
+        SessionAccess.requireGuest(request);
+        JsonNode body;
+        try {
+            if (request.getQueryString() != null || request.getContentType() == null
+                    || !MediaType.APPLICATION_JSON.includes(MediaType.parseMediaType(request.getContentType()))) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED);
+            }
+            body = registration.readTree(request.getInputStream());
+        } catch (IOException | IllegalArgumentException invalid) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        }
+        if (body == null || body.size() != 2 || !body.path("account").isTextual() || !body.path("password").isTextual()) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        }
+        String name = accounts.register(body.get("account").textValue(), body.get("password").textValue());
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("account", name));
     }
 
     @PostMapping(path = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)

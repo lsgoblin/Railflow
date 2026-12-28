@@ -6,13 +6,16 @@ import com.railflow.common.ErrorCode;
 import com.railflow.common.Params;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
 @Profile({"web", "account-create"})
 public class Accounts {
+    private static final Pattern PUBLIC_NAME = Pattern.compile("[A-Za-z0-9_\\-[\\p{IsHan}&&\\p{L}]]{3,32}");
     private final AccountMapper mapper;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
     private final String missingAccountHash = encoder.encode(UUID.randomUUID().toString());
@@ -22,7 +25,26 @@ public class Accounts {
     }
 
     public void create(String name, String password) {
-        mapper.insert(loginName(name), encoder.encode(validPassword(password)));
+        create(name, password, false);
+    }
+
+    String register(String name, String password) {
+        try {
+            return create(name, password, true);
+        } catch (DuplicateKeyException duplicate) {
+            throw new ApiException(ErrorCode.ACCOUNT_EXISTS);
+        }
+    }
+
+    private String create(String name, String password, boolean selfService) {
+        String login = loginName(name);
+        String secret = validPassword(password);
+        if (selfService && (!PUBLIC_NAME.matcher(login).matches() || secret.codePointCount(0, secret.length()) < 8
+                || Params.trimUnicodeWhitespace(secret).isEmpty())) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED);
+        }
+        mapper.insert(login, encoder.encode(secret));
+        return login;
     }
 
     SessionAccess.Account authenticate(String name, String password) {

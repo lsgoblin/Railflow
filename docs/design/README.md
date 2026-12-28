@@ -1,5 +1,7 @@
 # 当前设计入口
 
+身份与账号见[普通用户自主注册契约](mvp-contract.md#普通用户自主注册)、[登录与身份恢复](frontend-spec.md#43-账号登录与身份恢复)和[账号行程接口](saved-itineraries.md)。
+
 动态车次缺录、同号异线分流和参考线来源见[历史参考轨迹](track-reference.md)。
 
 景点功能按[停留清单](stay-attractions.md)、[模块折叠与卡片](frontend-spec.md#83-停留景点)、[城市热门与个性化推荐](attraction-recommendation.md)和[个人景点收藏夹](attraction-favorites.md)查阅。功能编号与范围见[功能清单](feature-list.md#212-城市停留与景点)。

@@ -32,6 +32,32 @@
 
 .auth-dialog form {
   gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.auth-field small {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.auth-toggle {
+  margin-inline-end: auto;
+  min-height: var(--control-min-size);
+  background: transparent;
+  border: 0;
+  padding: 0 4px;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-error {
+  color: var(--color-danger);
+}
+
+.auth-field input[aria-invalid] {
+  border-color: var(--color-danger);
 }
 
 .auth-dialog [hidden] {
@@ -39,6 +65,7 @@
 }
 
 .auth-field input {
+  min-width: 0;
   font: inherit;
   width: 100%;
   padding: 8px;

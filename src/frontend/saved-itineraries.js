@@ -107,6 +107,8 @@ export function mountItineraries({ api, account, current, selection, restore, tr
 
   function run(job, send, complete) {
     if (busy) return;
+    const saving = job.command?.operation === "SAVE";
+    const trigger = saving ? saveButton : panel.hidden ? $("#my-trips") : document.activeElement;
     busy = job;
     render();
     const cancel = () => {
@@ -116,7 +118,8 @@ export function mountItineraries({ api, account, current, selection, restore, tr
       if (!panel.hidden) notice.textContent = "操作已取消";
     };
     void account.protectedAction({
-      label: job.command?.operation === "SAVE" ? "登录并保存" : "登录并查看",
+      trigger,
+      label: saving ? "登录并保存" : "登录并查看",
       snapshot: job,
       currentSnapshot: () => busy === job && (unknown === job || job.valid()) ? job : undefined,
       send: (_, owner) => send(owner),

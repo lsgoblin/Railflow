@@ -17,7 +17,7 @@ import {
 } from "./fixtures.js";
 
 export const ERROR_MESSAGES = {
-  INVALID_CREDENTIALS: "账号或密码错误",
+  ACCOUNT_EXISTS: "账号已存在，请更换账号或返回登录",
   AUTH_REQUIRED: "请登录",
   INVALID_CREDENTIALS: "账号或密码错误",
   FORBIDDEN: "无法访问此内容",
@@ -450,6 +450,9 @@ export function createApi({ live = false } = {}) {
     itineraries: (owner, path = "", body) => request(`/api/itineraries${path}`, {
       sameOrigin: true, headers: { "X-RailFlow-Account": owner },
       method: body ? "POST" : "GET", body, timeoutMs: body ? 30000 : 10000,
+    }),
+    authRegister: (account, password) => request("/api/auth/register", {
+      sameOrigin: true, method: "POST", body: { account, password },
     }),
     authLogin: (account, password) => request("/api/auth/login", {
       sameOrigin: true, method: "POST", body: { account, password },

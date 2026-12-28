@@ -17,6 +17,7 @@ public enum ErrorCode {
 
     AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "请登录"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "账号或密码错误"),
+    ACCOUNT_EXISTS(HttpStatus.CONFLICT, "账号已存在，请更换账号或返回登录"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "无法访问此内容"),
 
     DATASET_NOT_FOUND(HttpStatus.NOT_FOUND, "数据版本不存在"),

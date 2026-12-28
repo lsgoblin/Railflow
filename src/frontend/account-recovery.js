@@ -4,9 +4,9 @@ export function createAccountRecovery({ expired }) {
   let needsLogin = false;
   let revision = 0;
 
-  function requireLogin(label) {
+  function requireLogin(label, trigger) {
     needsLogin = true;
-    expired(label);
+    expired(label, trigger);
   }
 
   return {
@@ -15,10 +15,10 @@ export function createAccountRecovery({ expired }) {
       pending = undefined;
     },
 
-    async run({ snapshot, currentSnapshot, send, complete, cancel, label }) {
+    async run({ snapshot, currentSnapshot, send, complete, cancel, label, trigger }) {
       if (!account || needsLogin) {
         pending = { owner: account?.id, snapshot, currentSnapshot, send, complete, cancel };
-        requireLogin(label);
+        requireLogin(label, trigger);
         return;
       }
       const owner = account.id;
@@ -30,7 +30,7 @@ export function createAccountRecovery({ expired }) {
         return;
       }
       pending = { owner, snapshot, currentSnapshot, send, complete, cancel };
-      requireLogin(label);
+      requireLogin(label, trigger);
     },
 
     expire() {

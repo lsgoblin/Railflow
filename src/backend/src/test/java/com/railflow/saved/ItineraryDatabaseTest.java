@@ -73,6 +73,15 @@ class ItineraryDatabaseTest {
         return login(name, password);
     }
 
+    private User register(String name, String password) throws Exception {
+        var response = mvc.perform(post("/api/auth/register").header("Origin", "http://localhost")
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of("account", name, "password", password))))
+                .andReturn().getResponse();
+        assertEquals(201, response.getStatus());
+        created.add(db.queryForObject("SELECT id FROM railflow_account WHERE login_name=?", Long.class, name));
+        return login(name, password);
+    }
+
     private Response call(User user, MockHttpServletRequestBuilder request) {
         try {
             var response = mvc.perform(request.session(user.session()).header("X-RailFlow-Account", user.id()))
@@ -146,10 +155,10 @@ class ItineraryDatabaseTest {
 
     @Test
     void replayAndManageAcrossSessions() throws Exception {
-        String name = UUID.randomUUID().toString(), password = UUID.randomUUID().toString();
-        var a = create(name, password);
+        String name = UUID.randomUUID().toString().replace("-", ""), password = UUID.randomUUID().toString();
+        var a = register(name, password);
         var otherWindow = login(name, password);
-        var b = create(UUID.randomUUID().toString(), password);
+        var b = register(UUID.randomUUID().toString().replace("-", ""), password);
         assertEquals(401, mvc.perform(get(API)).andReturn().getResponse().getStatus());
         assertEquals(401, call(new User(b.session(), a.id()), get(API)).status());
         assertEquals(403, call(a, post(API).contentType("application/json").content("{}")).status());

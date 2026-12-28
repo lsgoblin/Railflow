@@ -125,7 +125,11 @@ class ChatDatabaseTest {
         String temp = ok(guest,post(API)).get("id").asText();
         assertEquals(temp,ok(guest,get(API)).at("/items/0/id").asText());
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM agent_chat WHERE id=?",Integer.class,temp));
-        String name=createUser();
+        String name="chat_" + UUID.randomUUID().toString().substring(0, 24);
+        var registration = call(guest, post("/api/auth/register").content(json.writeValueAsBytes(Map.of("account",name,"password",secret))));
+        assertEquals(201, registration.status);
+        owners.add(db.queryForObject("SELECT id FROM railflow_account WHERE login_name=?",Long.class,name));
+        assertEquals(temp,ok(guest,get(API)).at("/items/0/id").asText());
         var a=login(name,guest.session);
         assertTrue(guest.session.isInvalid());
         assertEquals(404,call(a,get(API+"/"+temp)).status);
