@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="338" viewBox="0 0 960 338" font-family="'Times New Roman', SimSun, '宋体', serif"><title>共用铁路服务，分开管理会话和行程</title><defs><marker id="ar01" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="338" fill="white"/>
+<rect x="4" y="4" width="448" height="83" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="228.0" y="40.5" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">路线工作区　LiveOptions</text>
+<text x="228.0" y="67.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">手动设置站点、日期与席别</text>
+<rect x="508" y="4" width="448" height="83" rx="4" fill="#705B83" fill-opacity="0.065" stroke="#705B83" stroke-width="1.8"/>
+<text x="732.0" y="40.5" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">旅行智能体　Pi</text>
+<text x="732.0" y="67.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">补问或调用工具，经 AgentRailService 查车</text>
+<path d="M228 87 V124" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<path d="M732 87 V124" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="4" y="127" width="952" height="81" rx="4" fill="#4E6279" fill-opacity="0.16" stroke="#4E6279" stroke-width="2.4"/>
+<text x="480.0" y="162.5" font-size="25" font-weight="700" fill="#000000" text-anchor="middle">铁路规划服务　LivePlanner</text>
+<text x="480.0" y="189.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">核对站点和乘车日　／　推算续程与换乘　／　汇总同席别报价</text>
+<path d="M228 208 V249" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<path d="M732 208 V249" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="4" y="252" width="448" height="82" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="228.0" y="288.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">路线候选</text>
+<text x="228.0" y="315.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">预览地图，采用后由用户确认保存</text>
+<rect x="508" y="252" width="448" height="82" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="732.0" y="288.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">对话候选</text>
+<text x="732.0" y="315.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">核对回执，解释方案并保留会话</text>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="346" viewBox="0 0 960 346" font-family="'Times New Roman', SimSun, '宋体', serif"><title>技术栈与进程边界</title><defs><marker id="ar03" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="346" fill="white"/>
+<rect x="3" y="3" width="138" height="84" rx="4" fill="#416B80" fill-opacity="0.16" stroke="#416B80" stroke-width="2.4"/>
+<text x="72.0" y="53.13" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">浏览器</text>
+<rect x="155" y="3" width="390" height="84" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="350.0" y="40.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">原生 ES Modules</text>
+<text x="350.0" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">路线与会话交互</text>
+<rect x="595" y="3" width="361" height="84" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="775.5" y="40.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">WebGL 2 与 Worker</text>
+<text x="775.5" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">地形分片与沿线绘制</text>
+<rect x="3" y="129" width="138" height="84" rx="4" fill="#456D68" fill-opacity="0.16" stroke="#456D68" stroke-width="2.4"/>
+<text x="72.0" y="179.13" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">服务端</text>
+<rect x="155" y="129" width="390" height="84" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="350.0" y="166.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">Java 17 与 Spring Boot 3</text>
+<text x="350.0" y="193.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">身份、规划与回执核验</text>
+<rect x="595" y="129" width="361" height="84" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="775.5" y="166.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">Node.js 与 Pi CLI</text>
+<text x="775.5" y="193.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">加载 agent/v2，按需选择工具</text>
+<rect x="3" y="255" width="138" height="84" rx="4" fill="#505E88" fill-opacity="0.16" stroke="#505E88" stroke-width="2.4"/>
+<text x="72.0" y="305.13" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">数据访问</text>
+<rect x="155" y="255" width="390" height="84" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="350.0" y="292.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">MyBatis 与 JDBC</text>
+<text x="350.0" y="319.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">持久化与额度预占</text>
+<rect x="595" y="255" width="361" height="84" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="775.5" y="292.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">Java HttpClient</text>
+<text x="775.5" y="319.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">请求外部铁路与模型服务</text>
+<path d="M350 88 V126" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar03)"/>
+<text x="365" y="114" font-size="19" font-weight="400" fill="#000000" text-anchor="start">同源请求</text>
+<path d="M350 214 V252" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar03)"/>
+<path d="M480 214 V233 H770 V252" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar03)"/>
+<path d="M545 171 H592" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar03)"/>
+<path d="M595 191 H548" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar03)"/>
+</svg>

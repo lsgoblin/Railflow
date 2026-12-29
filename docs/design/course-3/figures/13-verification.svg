@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="154" viewBox="0 0 960 154" font-family="'Times New Roman', SimSun, '宋体', serif"><title>反例返回开发上下文再验证</title><defs><marker id="ar13" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="154" fill="white"/>
+<rect x="4" y="4" width="193" height="76" rx="4" fill="#4E6279" fill-opacity="0.065" stroke="#4E6279" stroke-width="1.8"/>
+<text x="100.5" y="37.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">冻结输入</text>
+<text x="100.5" y="64.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">提交与样本</text>
+<rect x="252" y="4" width="193" height="76" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="348.5" y="37.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">开发自测</text>
+<text x="348.5" y="64.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">实现与复算</text>
+<path d="M197 42.0 H249" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<rect x="507" y="4" width="193" height="76" rx="4" fill="#87596E" fill-opacity="0.065" stroke="#87596E" stroke-width="1.8"/>
+<text x="603.5" y="37.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">独立复核</text>
+<text x="603.5" y="64.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">构造折返反例</text>
+<path d="M445 42.0 H504" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<rect x="762" y="4" width="193" height="76" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="858.5" y="37.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">确认结果</text>
+<text x="858.5" y="64.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">保留拒绝样本</text>
+<path d="M700 42.0 H759" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<path d="M604 81 V137 H348 V83" stroke="#8C3D4B" stroke-width="2.5" fill="none" marker-end="url(#ar13)" stroke-dasharray="8 6"/>
+<text x="476" y="125" font-size="19" font-weight="700" fill="#000000" text-anchor="middle">误接受：修订后复测</text>
+</svg>

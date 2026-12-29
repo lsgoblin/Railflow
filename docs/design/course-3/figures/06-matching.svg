@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="412" viewBox="0 0 960 412" font-family="'Times New Roman', SimSun, '宋体', serif"><title>区间轨迹的匹配层级与冲突分支</title><defs><marker id="ar06" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="412" fill="white"/>
+<rect x="4" y="4" width="258" height="80" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="133.0" y="39.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">核对动态经停</text>
+<text x="133.0" y="66.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">实例、时间与站序</text>
+<rect x="350" y="4" width="258" height="80" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="479.0" y="39.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">按内部编号核验</text>
+<text x="479.0" y="66.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">L1　命中即止</text>
+<rect x="696" y="4" width="258" height="80" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="825.0" y="39.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">按同号站对核验</text>
+<text x="825.0" y="66.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">L2　命中即止</text>
+<path d="M263 44 H347" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="306" y="31" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">通过</text>
+<path d="M609 44 H693" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="652" y="31" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">未命中</text>
+<path d="M133 85 V127" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="148" y="114" font-size="17" font-weight="400" fill="#000000" text-anchor="start">未通过</text>
+<path d="M825 85 V127" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="803" y="114" font-size="18" font-weight="400" fill="#000000" text-anchor="end">无同号有向站对</text>
+<rect x="455" y="130" width="499" height="72" rx="4" fill="#896540" fill-opacity="0.065" stroke="#896540" stroke-width="1.8"/>
+<text x="704.5" y="173.82" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">不存在同号，或能排除全部同号异线？</text>
+<path d="M455 166 H265" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="358" y="152" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">否：线路冲突</text>
+<rect x="4" y="130" width="258" height="72" rx="4" fill="#8C3D4B" fill-opacity="0.065" stroke="#8C3D4B" stroke-width="1.8"/>
+<text x="133.0" y="161.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">拒绝绘线</text>
+<text x="133.0" y="188.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">保留车次及失败原因</text>
+<path d="M825 203 V255" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="845" y="237" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">是</text>
+<rect x="695" y="258" width="259" height="80" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="824.5" y="293.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">L3　比较全程</text>
+<text x="824.5" y="320.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">站序与乘车方向</text>
+<rect x="354" y="258" width="257" height="80" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="482.5" y="293.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">L4　比较区间</text>
+<text x="482.5" y="320.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">连续且有序的停站</text>
+<path d="M694 298 H614" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="653" y="285" font-size="17" font-weight="400" fill="#000000" text-anchor="middle">无候选</text>
+<rect x="4" y="258" width="264" height="80" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="136.0" y="293.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">同层候选逐一裁剪</text>
+<text x="136.0" y="320.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">坐标一致才绘制参考线</text>
+<path d="M353 298 H271" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<path d="M824 339 V388 H135 V341" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar06)"/>
+<text x="479" y="380" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">有全程候选：不再尝试区间匹配</text>
+</svg>

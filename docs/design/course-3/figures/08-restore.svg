@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="144" viewBox="0 0 960 144" font-family="'Times New Roman', SimSun, '宋体', serif"><title>本地铁路库的准备与校验</title><defs><marker id="ar08" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="144" fill="white"/>
+<rect x="4" y="4" width="229" height="58" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="118.5" y="40.51" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">固定 GTFS 整包</text>
+<rect x="4" y="82" width="229" height="58" rx="4" fill="#896540" fill-opacity="0.065" stroke="#896540" stroke-width="1.8"/>
+<text x="118.5" y="118.51" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">补充轨迹包</text>
+<path d="M234 33 H259 V72 H300" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar08)"/>
+<path d="M234 111 H259 V72" stroke="#4E6279" stroke-width="2.5" fill="none"/>
+<rect x="303" y="35" width="163" height="74" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="384.5" y="80.13" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">核对摘要</text>
+<path d="M467 72 H511" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar08)"/>
+<rect x="514" y="35" width="228" height="74" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="628.0" y="67.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">执行迁移与导入</text>
+<text x="628.0" y="94.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">先整包，再补轨</text>
+<path d="M743 72 H786" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar08)"/>
+<rect x="789" y="35" width="167" height="74" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="872.5" y="67.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">回读校验</text>
+<text x="872.5" y="94.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">11,806 趟</text>
+</svg>

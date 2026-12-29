@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="380" viewBox="0 0 960 380" font-family="'Times New Roman', SimSun, '宋体', serif"><title>共享规划服务与候选的使用者</title><defs><marker id="ar01" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="380" fill="white"/>
+<rect x="4" y="5" width="451" height="80" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="229.5" y="40.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">手动编辑</text>
+<text x="229.5" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">城市与指定车站、停留天数、席别</text>
+<rect x="505" y="5" width="451" height="80" rx="4" fill="#705B83" fill-opacity="0.065" stroke="#705B83" stroke-width="1.8"/>
+<text x="730.5" y="40.0" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">对话输入</text>
+<text x="730.5" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">意图解析、缺项补问、操作授权</text>
+<path d="M230 86 V123" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<path d="M730 86 V123" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="4" y="126" width="952" height="103" rx="4" fill="#4E6279" fill-opacity="0.16" stroke="#4E6279" stroke-width="2.4"/>
+<text x="480.0" y="172.5" font-size="26" font-weight="700" fill="#000000" text-anchor="middle">共享规划服务　LiveOptions → LivePlanner</text>
+<text x="480.0" y="199.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">校验站对和日期　／　计算换乘与续程　／　汇总同席别报价　／　返回候选和来源</text>
+<path d="M152 229 V277" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="4" y="280" width="296" height="93" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="152.0" y="321.5" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">候选比较</text>
+<text x="152.0" y="348.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">换乘、用时、票态与缺价</text>
+<path d="M480 229 V277" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="332" y="280" width="296" height="93" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="480.0" y="321.5" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">地图预览</text>
+<text x="480.0" y="348.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">经停核验、区间裁剪、三维</text>
+<path d="M808 229 V277" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar01)"/>
+<rect x="660" y="280" width="296" height="93" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="808.0" y="321.5" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">账号保存</text>
+<text x="808.0" y="348.5" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">选中引用、本人快照、重开</text>
+</svg>

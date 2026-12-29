@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="174" viewBox="0 0 960 174" font-family="'Times New Roman', SimSun, '宋体', serif"><title>语言模型输出的权限边界</title><defs><marker id="ar13" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="174" fill="white"/>
+<rect x="4" y="4" width="198" height="78" rx="4" fill="#705B83" fill-opacity="0.065" stroke="#705B83" stroke-width="1.8"/>
+<text x="103.0" y="38.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">模型解析</text>
+<text x="103.0" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">地点、日期、偏好</text>
+<rect x="254" y="4" width="198" height="78" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="353.0" y="38.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">服务端校验</text>
+<text x="353.0" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">操作与授权范围</text>
+<path d="M202 43.0 H251" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<rect x="506" y="4" width="198" height="78" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="605.0" y="38.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">铁路工具</text>
+<text x="605.0" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">查车并核对费用</text>
+<path d="M452 43.0 H503" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<rect x="757" y="4" width="198" height="78" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="856.0" y="38.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">返回候选</text>
+<text x="856.0" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">回执与来源</text>
+<path d="M704 43.0 H754" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<path d="M353 83 V140 H454" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar13)"/>
+<rect x="457" y="109" width="361" height="61" rx="4" fill="#8C3D4B" fill-opacity="0.065" stroke="#8C3D4B" stroke-width="1.8"/>
+<text x="637.5" y="147.01" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">越权或字段无效：拒绝执行</text>
+</svg>

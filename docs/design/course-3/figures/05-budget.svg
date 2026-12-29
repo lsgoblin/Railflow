@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="221" viewBox="0 0 960 221" font-family="'Times New Roman', SimSun, '宋体', serif"><title>缓存优先与数据库共享调用预算</title><defs><marker id="ar05" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="221" fill="white"/>
+<rect x="4" y="5" width="211" height="76" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="109.5" y="38.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">相同请求在途？</text>
+<text x="109.5" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">按参数识别</text>
+<path d="M216 43 h31" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="233" y="31" font-size="17" font-weight="400" fill="#000000" text-anchor="middle">否</text>
+<path d="M109 82 V148" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="129" y="123" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">是</text>
+<rect x="251" y="5" width="211" height="76" rx="4" fill="#505E88" fill-opacity="0.065" stroke="#505E88" stroke-width="1.8"/>
+<text x="356.5" y="38.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">本地缓存有效？</text>
+<text x="356.5" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">核对类型与时间</text>
+<path d="M463 43 h31" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="480" y="31" font-size="17" font-weight="400" fill="#000000" text-anchor="middle">否</text>
+<path d="M356 82 V148" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="376" y="123" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">是</text>
+<rect x="498" y="5" width="211" height="76" rx="4" fill="#896540" fill-opacity="0.065" stroke="#896540" stroke-width="1.8"/>
+<text x="603.5" y="38.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">额度预占成功？</text>
+<text x="603.5" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">数据库条件更新</text>
+<path d="M710 43 h31" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="727" y="31" font-size="17" font-weight="400" fill="#000000" text-anchor="middle">是</text>
+<path d="M603 82 V148" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar05)"/>
+<text x="623" y="123" font-size="18" font-weight="400" fill="#000000" text-anchor="middle">否</text>
+<rect x="745" y="5" width="211" height="76" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="850.5" y="38.0" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">请求上游</text>
+<text x="850.5" y="65.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">校验并缓存响应</text>
+<rect x="4" y="151" width="211" height="60" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="109.5" y="188.51" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">共用在途结果</text>
+<rect x="251" y="151" width="211" height="60" rx="4" fill="#456D68" fill-opacity="0.065" stroke="#456D68" stroke-width="1.8"/>
+<text x="356.5" y="188.51" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">返回有效缓存</text>
+<rect x="498" y="151" width="211" height="60" rx="4" fill="#8C3D4B" fill-opacity="0.065" stroke="#8C3D4B" stroke-width="1.8"/>
+<text x="603.5" y="188.51" font-size="21" font-weight="700" fill="#000000" text-anchor="middle">限流或额度不足</text>
+</svg>

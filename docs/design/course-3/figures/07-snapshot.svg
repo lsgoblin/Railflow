@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="232" viewBox="0 0 960 232" font-family="'Times New Roman', SimSun, '宋体', serif"><title>快照持久化与票价、余票隔离</title><defs><marker id="ar07" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#4E6279"/></marker></defs><rect width="960" height="232" fill="white"/>
+<rect x="4" y="4" width="240" height="82" rx="4" fill="#416B80" fill-opacity="0.065" stroke="#416B80" stroke-width="1.8"/>
+<text x="124.0" y="40.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">会话候选</text>
+<text x="124.0" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">完整方案引用</text>
+<rect x="338" y="4" width="266" height="82" rx="4" fill="#705B83" fill-opacity="0.065" stroke="#705B83" stroke-width="1.8"/>
+<text x="471.0" y="40.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">身份与选择核验</text>
+<text x="471.0" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">Session、账号及引用</text>
+<path d="M244 45.0 H335" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar07)"/>
+<rect x="697" y="4" width="258" height="82" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="826.0" y="40.0" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">本人行程快照</text>
+<text x="826.0" y="67.0" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">条件、车次、站对、时刻</text>
+<path d="M604 45.0 H694" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar07)"/>
+<path d="M124 87 V154" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar07)"/>
+<text x="140" y="129" font-size="19" font-weight="400" fill="#000000" text-anchor="start">不写入快照</text>
+<rect x="4" y="157" width="240" height="67" rx="4" fill="#965255" fill-opacity="0.065" stroke="#965255" stroke-width="1.8"/>
+<text x="124.0" y="198.32" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">余票与公布价</text>
+<path d="M826 87 V154" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar07)"/>
+<text x="866" y="129" font-size="19" font-weight="400" fill="#000000" text-anchor="middle">重开</text>
+<rect x="697" y="157" width="258" height="67" rx="4" fill="#3F6B57" fill-opacity="0.065" stroke="#3F6B57" stroke-width="1.8"/>
+<text x="826.0" y="198.63" font-size="23" font-weight="700" fill="#000000" text-anchor="middle">恢复原选择</text>
+<path d="M696 190 H607" stroke="#4E6279" stroke-width="2.5" fill="none" marker-end="url(#ar07)"/>
+<rect x="338" y="157" width="266" height="67" rx="4" fill="#9C5B35" fill-opacity="0.065" stroke="#9C5B35" stroke-width="1.8"/>
+<text x="471.0" y="198.32" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">按需重新查价查票</text>
+</svg>
