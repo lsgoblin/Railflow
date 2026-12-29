@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>丰沙线 · 永定河谷 | RailFlow 机车驾驶</title>
+<link rel="stylesheet" href="cab.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<main id="cab" aria-label="丰沙线普速电力机车">
+  <canvas id="world" aria-label="丰沙线雁翅以西，列车前窗"></canvas>
+  <canvas id="instruments" width="1672" height="941" aria-hidden="true"></canvas>
+  <div id="shade"></div>
+  <div class="hud" id="location"><b>丰沙线</b><span id="place">永定河谷</span><span id="km">0.00 km</span></div>
+  <nav class="hud">
+    <button id="pause" title="暂停或继续 (P)">暂停</button>
+    <button id="reset" title="回到起点 (R)">重置</button>
+    <button id="sound" aria-pressed="false">声音关</button>
+    <button id="full">全屏</button>
+    <button id="help">操作</button>
+  </nav>
+  <div id="status" role="status">正在载入丰沙线地形…</div>
+  <div id="controls">
+    <button data-power="1"><kbd>W</kbd> 牵引</button>
+    <button data-power="0"><kbd>空格</kbd> 惰行</button>
+    <button data-power="-1"><kbd>S</kbd> 制动</button>
+  </div>
+  <output id="reading" aria-label="速度与挡位"></output>
+  <a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+  <dialog>
+    <h1>丰沙线 · 永定河谷</h1>
+    <p>雁翅以西约 6.38 公里，途经 4 座桥、8 段隧道。固定前视，手动驾驶，演示限速 80 km/h。</p>
+    <p>按 <b>W</b> 加一挡牵引，按 <b>S</b> 加一挡制动。切换方向会先卸掉原挡位，各有五挡。<b>空格</b> 回零滑行。也可点击下方三个按钮，按住连续加挡。</p>
+    <p><b>P</b> 暂停或继续　<b>R</b> 回到起点　<b>F</b> 全屏</p>
+    <p>分段体验</p>
+    <div id="chapters"></div>
+    <small>轨迹、桥隧范围、架空供电和河道来自 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors (ODbL)</a>。山体采用本机 Copernicus DEM GLO-30。轨面坡度、切坡、河宽、设施间距、景观和驾驶台均为模拟，未复刻具体车型或实测工况。</small>
+    <button id="close">返回驾驶室</button>
+  </dialog>
+</main>
+<script type="module" src="cab.js"></script>
+</body>
+</html>

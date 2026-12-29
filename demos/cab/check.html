@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>丰沙线驾驶回归</title>
+<style>body{background:#111;color:#eee}canvas{width:min(100%,960px);aspect-ratio:2.4}pre{white-space:pre-wrap}</style>
+<pre id="report">启动回归…</pre><canvas></canvas>
+<script type="module">
+import {Drive} from './drive.js';
+import {loadRoute} from './route.js';
+import {renderer} from './render.js';
+import {buildScene} from './scenery.js';
+const report=document.querySelector('#report');
+const log=s=>report.textContent+='\n'+s;
+function test(value,label) {
+  if(!value) throw Error(label);
+  log('通过 '+label);
+}
+try {
+  const route=await loadRoute(),d=new Drive(route.length);
+  test(route.length>6370&&route.length<6385 && route.sections.length===22 &&
+       route.tunnels.length===8 && route.sections.filter(w=>w.type==='bridge').length===4,
+       '22 段 / 4 桥 / 8 隧 / '+route.length.toFixed(1)+' m');
+  let last=route.frame(0),jump=0,turn=0;
+  for(let i=1;i<=route.length;i++) {
+    const f=route.frame(i);
+    jump=Math.max(jump,Math.hypot(f.x-last.x,f.z-last.z));
+    turn=Math.max(turn,Math.hypot(f.dx-last.dx,f.dz-last.dz));
+    last=f;
+  }
+  test(jump<1.1&&turn<.04,'逐米连续性，最大步长 '+jump.toFixed(3)+' m，最大方向向量差 '+turn.toFixed(4));
+  test(route.dem(0,0)>100&&route.dem(0,0)<2000,'地形读取');
+  d.setNotch(7);d.advance(15);
+  const from=d.speed,at=d.distance;
+  test(from>5&&d.notch===5,'牵引与上限');
+  d.paused=true;d.advance(20);d.setNotch(-5);
+  test(d.distance===at&&d.speed===from&&d.notch===5,'暂停');
+  d.paused=false;d.setNotch(0);d.advance(10);
+  test(d.speed<from&&d.speed>0&&d.distance>at,'惰行');
+  d.setNotch(-8);d.advance(14);
+  const stop=d.distance;d.advance(10);
+  test(d.notch===-5&&d.speed===0&&d.distance===stop,'制动后不倒退');
+  d.reset();d.setNotch(5);d.advance(60);
+  test(Math.abs(d.speed*3.6-80)<.001,'演示速度上限');
+  d.advance(300);
+  test(d.ended&&d.speed===0&&d.distance===route.length,'抵达区间终点');
+  d.reset();test(!d.ended&&!d.distance&&!d.speed&&!d.notch,'重置');
+  const canvas=document.querySelector('canvas'),scene=await renderer(canvas);
+  const gl=canvas.getContext('webgl2');
+  await buildScene(route,scene.upload);
+  const frame=()=>new Promise(requestAnimationFrame);
+  await frame();
+  const samples=new Uint8Array(4);
+  for(const t of route.portals.concat([0,route.length])) {
+    scene.draw(route.frame(t),0,0);
+    gl.readPixels(gl.drawingBufferWidth>>1,gl.drawingBufferHeight>>1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,samples);
+    if(!samples[3]||gl.getError()!==gl.NO_ERROR) throw Error('WebGL '+t);
+    await frame();
+  }
+  log('通过 16 个洞口及首尾帧 WebGL 错误检查');
+  const start=performance.now();
+  for(let n=0;n<50;n++) {
+    scene.draw(route.frame(780+n*.4),0,0);
+    await frame();
+  }
+  log('实际前窗 '+canvas.width+'×'+canvas.height+' 短测 '+(50000/(performance.now()-start)).toFixed(1)+' FPS');
+  log('PASS');
+} catch(e) {log('FAIL '+e.stack);}
+</script>
+</html>
